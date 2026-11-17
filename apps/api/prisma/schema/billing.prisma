@@ -1,0 +1,173 @@
+// Plans, subscriptions, payments, Razorpay webhooks and banner slots.
+
+enum PlanCode {
+  free
+  basic
+  premium
+
+  @@map("plan_code")
+}
+
+/// Admin-editable plan limits and prices (A-09). Defaults live in
+/// packages/shared/src/plans.ts and are seeded.
+model Plan {
+  id                   String   @id @default(uuid(7)) @db.Uuid
+  code                 PlanCode @unique
+  name                 String
+  priceMonthly         Int      @map("price_monthly") // paise, excl. GST
+  maxOfferItems        Int      @map("max_offer_items")
+  maxCoupons           Int      @map("max_coupons")
+  maxBanners           Int      @map("max_banners")
+  pickupOrders         Boolean  @map("pickup_orders")
+  deliveryAddonAllowed Boolean  @map("delivery_addon_allowed")
+  priorityRanking      Boolean  @map("priority_ranking")
+  notifyFollowers      Boolean  @map("notify_followers")
+  allInsights          Boolean  @map("all_insights")
+  razorpayPlanId       String?  @unique @map("razorpay_plan_id")
+  isActive             Boolean  @default(true) @map("is_active")
+  sortOrder            Int      @default(0) @map("sort_order")
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  subscriptions Subscription[]
+
+  @@map("plans")
+}
+
+enum SubscriptionStatus {
+  pending // created, awaiting first payment
+  active
+  past_due // payment failed, in grace period
+  cancelled
+  expired
+
+  @@map("subscription_status")
+}
+
+/// A shop's paid plan (S-04, A-06). Free shops have no active subscription.
+model Subscription {
+  id                      String             @id @default(uuid(7)) @db.Uuid
+  shopId                  String             @map("shop_id") @db.Uuid
+  planId                  String             @map("plan_id") @db.Uuid
+  status                  SubscriptionStatus @default(pending)
+  razorpaySubscriptionId  String?            @unique @map("razorpay_subscription_id")
+  currentPeriodStart      DateTime?          @map("current_period_start") @db.Timestamptz(3)
+  currentPeriodEnd        DateTime?          @map("current_period_end") @db.Timestamptz(3)
+  graceUntil              DateTime?          @map("grace_until") @db.Timestamptz(3)
+  cancelAtPeriodEnd       Boolean            @default(false) @map("cancel_at_period_end")
+  deliveryAddonActive     Boolean            @default(false) @map("delivery_addon_active")
+  deliveryAddonRazorpayId String?            @unique @map("delivery_addon_razorpay_id")
+  cancelledAt             DateTime?          @map("cancelled_at") @db.Timestamptz(3)
+  createdAt               DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt               DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  shop     Shop      @relation(fields: [shopId], references: [id])
+  plan     Plan      @relation(fields: [planId], references: [id])
+  payments Payment[]
+
+  @@index([shopId, status])
+  @@index([status, currentPeriodEnd])
+  @@map("subscriptions")
+}
+
+enum PaymentPurpose {
+  subscription
+  delivery_addon
+  banner
+
+  @@map("payment_purpose")
+}
+
+enum PaymentStatus {
+  created
+  paid
+  failed
+  refunded
+  partially_refunded
+
+  @@map("payment_status")
+}
+
+/// Every Razorpay payment (A-07). Amounts come from Razorpay, never the client.
+model Payment {
+  id                String         @id @default(uuid(7)) @db.Uuid
+  shopId            String         @map("shop_id") @db.Uuid
+  subscriptionId    String?        @map("subscription_id") @db.Uuid
+  bannerId          String?        @map("banner_id") @db.Uuid
+  purpose           PaymentPurpose
+  amount            Int // paise, incl. GST
+  gstAmount         Int            @default(0) @map("gst_amount") // paise
+  refundedAmount    Int            @default(0) @map("refunded_amount") // paise
+  currency          String         @default("INR")
+  method            String? // upi, card, netbanking…
+  status            PaymentStatus  @default(created)
+  razorpayPaymentId String?        @unique @map("razorpay_payment_id")
+  razorpayOrderId   String?        @map("razorpay_order_id")
+  invoiceNumber     String?        @unique @map("invoice_number")
+  invoiceKey        String?        @map("invoice_key") // private object key
+  failureReason     String?        @map("failure_reason")
+  paidAt            DateTime?      @map("paid_at") @db.Timestamptz(3)
+  refundedAt        DateTime?      @map("refunded_at") @db.Timestamptz(3)
+  createdAt         DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  shop         Shop          @relation(fields: [shopId], references: [id])
+  subscription Subscription? @relation(fields: [subscriptionId], references: [id])
+  banner       Banner?       @relation(fields: [bannerId], references: [id])
+
+  @@index([shopId, createdAt])
+  @@index([status, createdAt])
+  @@map("payments")
+}
+
+/// Razorpay webhook log keyed by event ID, so a repeat is processed once (rule 11).
+model WebhookEvent {
+  id          String    @id // Razorpay event id (x-razorpay-event-id)
+  provider    String    @default("razorpay")
+  event       String
+  payload     Json
+  receivedAt  DateTime  @default(now()) @map("received_at") @db.Timestamptz(3)
+  processedAt DateTime? @map("processed_at") @db.Timestamptz(3)
+  error       String?
+
+  @@index([processedAt])
+  @@map("webhook_events")
+}
+
+enum BannerStatus {
+  pending_review
+  active
+  paused
+  rejected
+  removed
+
+  @@map("banner_status")
+}
+
+/// Offer banners shown first in an area's feed (U-04). Premium: 3 per shop.
+model Banner {
+  id           String       @id @default(uuid(7)) @db.Uuid
+  shopId       String       @map("shop_id") @db.Uuid
+  areaId       String       @map("area_id") @db.Uuid
+  offerId      String?      @map("offer_id") @db.Uuid
+  image        String
+  startsAt     DateTime     @map("starts_at") @db.Timestamptz(3)
+  endsAt       DateTime     @map("ends_at") @db.Timestamptz(3)
+  status       BannerStatus @default(pending_review)
+  statusReason String?      @map("status_reason")
+  sortOrder    Int          @default(0) @map("sort_order")
+  reviewedById String?      @map("reviewed_by_id") @db.Uuid
+  reviewedAt   DateTime?    @map("reviewed_at") @db.Timestamptz(3)
+  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  shop       Shop      @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  area       Area      @relation(fields: [areaId], references: [id])
+  offer      Offer?    @relation(fields: [offerId], references: [id], onDelete: SetNull)
+  reviewedBy User?     @relation(fields: [reviewedById], references: [id], onDelete: SetNull)
+  payments   Payment[]
+
+  @@index([areaId, status, startsAt, endsAt])
+  @@index([shopId])
+  @@map("banners")
+}

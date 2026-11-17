@@ -1,0 +1,11 @@
+**/node_modules
+**/dist
+**/coverage
+**/.turbo
+**/*.tsbuildinfo
+apps/api/src/generated
+.git
+.env
+.env.*
+!.env.example
+docs

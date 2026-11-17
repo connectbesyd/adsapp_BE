@@ -1,0 +1,124 @@
+# Local development services for Adsapp.
+#   docker compose -f infra/docker/docker-compose.yml up -d     (or: pnpm infra:up)
+# The API and worker run on the host with `pnpm dev`; this file only provides
+# their dependencies. Set COMPOSE_PROFILES=app to also run the API image.
+name: adsapp
+
+services:
+  postgres:
+    image: postgis/postgis:17-3.5
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: adsapp
+      POSTGRES_USER: adsapp
+      POSTGRES_PASSWORD: adsapp
+    ports:
+      - '5434:5432' # host 5434 avoids clashing with a local Postgres
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U adsapp -d adsapp']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  valkey:
+    image: valkey/valkey:8-alpine
+    restart: unless-stopped
+    # noeviction: BullMQ queues must never be evicted (PRD §13.2)
+    command: ['valkey-server', '--appendonly', 'yes', '--maxmemory-policy', 'noeviction']
+    ports:
+      - '6380:6379' # host 6380 avoids clashing with a local Redis
+    volumes:
+      - valkey-data:/data
+    healthcheck:
+      test: ['CMD', 'valkey-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # S3-compatible object store for local uploads (DigitalOcean Spaces in production).
+  # MinIO images are no longer published on Docker Hub, so SeaweedFS is used.
+  # Local S3 runs without auth; any access key/secret is accepted.
+  seaweedfs:
+    image: chrislusf/seaweedfs:latest
+    restart: unless-stopped
+    command: ['server', '-dir=/data', '-s3', '-s3.port=8333', '-ip.bind=0.0.0.0']
+    ports:
+      - '9000:8333' # S3 API (S3_ENDPOINT=http://localhost:9000)
+      - '8888:8888' # filer UI: browse uploaded files
+    volumes:
+      - seaweedfs-data:/data
+    healthcheck:
+      test: ['CMD', 'wget', '-qO-', 'http://localhost:8333/healthz']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # One-shot: create the media bucket (no-op if it already exists).
+  s3-init:
+    image: chrislusf/seaweedfs:latest
+    depends_on:
+      seaweedfs:
+        condition: service_healthy
+    entrypoint:
+      - /bin/sh
+      - -c
+      - echo "s3.bucket.create -name adsapp-media" | weed shell -master=seaweedfs:9333 || true
+    restart: 'no'
+
+  mailpit:
+    image: axllent/mailpit:latest
+    restart: unless-stopped
+    ports:
+      - '1025:1025' # SMTP
+      - '8025:8025' # web UI
+    healthcheck:
+      test: ['CMD', '/mailpit', 'readyz']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Optional: run the production image against the services above.
+  #   COMPOSE_PROFILES=app docker compose -f infra/docker/docker-compose.yml up -d --build
+  api:
+    profiles: ['app']
+    build:
+      context: ../..
+      dockerfile: infra/docker/api.Dockerfile
+    env_file: ../../.env
+    environment:
+      DATABASE_URL: postgresql://adsapp:adsapp@postgres:5432/adsapp
+      REDIS_URL: redis://valkey:6379
+      S3_ENDPOINT: http://seaweedfs:8333
+      SMTP_HOST: mailpit
+    ports:
+      - '4000:4000'
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+
+  worker:
+    profiles: ['app']
+    build:
+      context: ../..
+      dockerfile: infra/docker/api.Dockerfile
+    command: ['node', 'dist/worker.js']
+    env_file: ../../.env
+    environment:
+      DATABASE_URL: postgresql://adsapp:adsapp@postgres:5432/adsapp
+      REDIS_URL: redis://valkey:6379
+      S3_ENDPOINT: http://seaweedfs:8333
+      SMTP_HOST: mailpit
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
+  valkey-data:
+  seaweedfs-data:

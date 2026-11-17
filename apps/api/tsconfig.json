@@ -1,0 +1,9 @@
+{
+  "extends": "@adsapp/config/tsconfig.nest.json",
+  "compilerOptions": {
+    "outDir": "dist",
+    "baseUrl": ".",
+    "types": ["node", "jest"]
+  },
+  "include": ["src", "prisma", "test", "prisma.config.ts"]
+}

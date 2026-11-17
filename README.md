@@ -1,0 +1,114 @@
+# Adsapp
+
+Local shop discovery and offers platform. End users find nearby shops, offers, coupons and banners within a radius of up to 30 km, follow shops, order and redeem coupons in store. Shop owners register themselves, publish offers and coupons, take orders and track followers, visitors and buyers. Company admins run the platform.
+
+- **Spec:** [`docs/PRD.md`](docs/PRD.md) (PRD v1.1)
+- **Working with Claude Code:** [`CLAUDE.md`](CLAUDE.md) and the skills in [`.claude/skills/`](.claude/skills)
+- **MVP:** responsive web app + shop owner dashboard + admin panel, live **3 December 2026**
+- **Phase 2:** Android/iOS app, AI Offer Creative Studio, online order payment, reviews, video offers
+
+## Architecture
+
+```
+Browsers (PWA) ──► Cloudflare ──► App server(s): Next.js web + admin, NestJS API
+                                        │
+                     Worker (BullMQ) ───┤
+                                        ▼
+             PostgreSQL + PostGIS · Valkey (cache, queues) · Spaces + CDN
+             ── all in DigitalOcean BLR1, private VPC
+
+Outside services: Razorpay · MSG91 SMS OTP · transactional email · Firebase FCM · Google Maps
+```
+
+App servers are stateless, so the platform scales by adding servers behind a load balancer and resizing the managed database. Details: PRD §12–13.
+
+## Repository layout
+
+This repository is the **backend**. The Next.js web app (end users + shop dashboard) and the admin panel live in the frontend repository.
+
+| Path              | What it is                                                                                                                   |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `apps/api`        | NestJS — REST API (`src/main.ts`) and background worker (`src/worker.ts`); Prisma schema and migrations in `apps/api/prisma` |
+| `packages/shared` | zod schemas, enums, plan defaults, error codes                                                                               |
+| `packages/config` | eslint, tsconfig and prettier presets                                                                                        |
+| `infra/docker`    | `api.Dockerfile` (one image for API and worker) and local `docker-compose.yml`                                               |
+| `infra/deploy`    | staging and production compose files, Caddy config (to be added)                                                             |
+| `docs`            | PRD and other project documents                                                                                              |
+
+## Prerequisites
+
+- Node.js LTS (22 or newer) and pnpm (`corepack enable`)
+- Docker with Compose
+- Accounts for production only: DigitalOcean, Cloudflare, Razorpay, MSG91 (DLT-registered), email provider, Google Maps Platform, Firebase
+
+## Getting started
+
+```bash
+git clone <repo-url> adsapp-backend && cd adsapp-backend
+cp .env.example .env                                       # local defaults work as-is
+corepack enable && pnpm install
+docker compose -f infra/docker/docker-compose.yml up -d   # PostGIS, Valkey, SeaweedFS (S3), Mailpit
+pnpm db:migrate
+pnpm db:seed
+pnpm dev                                                   # API on :4000 (worker: pnpm --filter api dev:worker)
+curl localhost:4000/health                                 # {"status":"ok","db":"up","valkey":"up"}
+```
+
+| Service                                   | Local URL / port                                                       |
+| ----------------------------------------- | ---------------------------------------------------------------------- |
+| API + OpenAPI docs                        | http://localhost:4000, http://localhost:4000/docs (JSON: `/docs-json`) |
+| PostgreSQL + PostGIS                      | `localhost:5434` (user/pass/db `adsapp`)                               |
+| Valkey                                    | `localhost:6380`                                                       |
+| S3 API (SeaweedFS, bucket `adsapp-media`) | http://localhost:9000 — browse files at http://localhost:8888          |
+| Mailpit (email OTPs)                      | SMTP `localhost:1025`, UI http://localhost:8025                        |
+
+Postgres and Valkey use non-default host ports so they don't clash with local installs. MinIO images are no longer published on Docker Hub, so SeaweedFS provides the local S3 API (production uses DigitalOcean Spaces). The frontends run on :3000 (web) and :3001 (admin) and are allowed by `CORS_ORIGINS`.
+
+To run the production image locally against these services: `COMPOSE_PROFILES=app docker compose -f infra/docker/docker-compose.yml up -d --build`.
+
+In development, SMS OTPs are written to the API log (`SMS_ENABLED=false`) and email OTPs land in Mailpit. Seed data creates a super admin, a pilot area, categories, the three plans and demo shops; credentials are printed by `pnpm db:seed`.
+
+## Scripts
+
+| Command                             | What it does                                                                                    |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `pnpm dev`                          | Run the API (and `packages/shared` build) in watch mode; worker: `pnpm --filter api dev:worker` |
+| `pnpm build`                        | Build every app                                                                                 |
+| `pnpm typecheck`                    | TypeScript check across the monorepo                                                            |
+| `pnpm lint`                         | ESLint + Prettier check                                                                         |
+| `pnpm test`                         | Unit tests (Jest)                                                                               |
+| `pnpm db:migrate`                   | Create/apply Prisma migrations (development)                                                    |
+| `pnpm db:deploy`                    | Apply migrations (staging/production)                                                           |
+| `pnpm db:seed`                      | Seed reference and demo data                                                                    |
+| `pnpm db:reset`                     | Drop, re-migrate and re-seed the **local** database                                             |
+| `pnpm db:generate`                  | Regenerate the Prisma client (also runs on `pnpm install`)                                      |
+| `pnpm infra:up` / `pnpm infra:down` | Start / stop the local Docker services                                                          |
+
+## Environments
+
+| Environment | Where                                                                                                   | Deploys                           |
+| ----------- | ------------------------------------------------------------------------------------------------------- | --------------------------------- |
+| Local       | Docker Compose on your machine                                                                          | —                                 |
+| Staging     | `staging.adsapp.in`, one Droplet with its own Postgres and Valkey containers                            | Automatically on merge to `main`  |
+| Production  | `adsapp.in`, `admin.adsapp.in`, `api.adsapp.in` on DigitalOcean BLR1 with managed PostgreSQL and Valkey | Manual approval in GitHub Actions |
+
+Deploy steps and infrastructure setup: PRD §13 and the `deploy-digitalocean` skill.
+
+## Working rules
+
+- Branch from `main`; one feature per pull request; at least one review.
+- Commit messages follow Conventional Commits and cite PRD IDs: `feat(orders): status timeline [S-12]`.
+- `pnpm typecheck && pnpm lint && pnpm test` must pass before merge.
+- No secrets in the repo. Every environment variable is listed in `.env.example`.
+- MVP scope is frozen; anything new goes to Phase 2 unless the client signs off.
+
+## Key business rules (summary)
+
+- Radius 1–30 km; only live shops and live offers appear.
+- Shop owners verify both phone and email by OTP; already-registered numbers or emails are stopped before an OTP is sent.
+- A published shop goes live automatically after 1 hour — no admin approval.
+- Plans: Free = listing only; Basic = 20 offer items, 3 coupons, pickup orders; Premium = 80 offer items, 3 offer banners, priority ranking. Home delivery is a paid add-on on Basic and Premium.
+- Coupons are one per user and redeemed only by the shop, by QR or code.
+- Reports from 3 different users auto-pause a shop until a manager reviews it.
+
+Full rules: `CLAUDE.md` and `docs/PRD.md`.

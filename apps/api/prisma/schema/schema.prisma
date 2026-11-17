@@ -1,0 +1,22 @@
+// Adsapp database schema — PostgreSQL + PostGIS. Split by domain across the
+// files in this folder; the connection URL lives in prisma.config.ts.
+//
+// Conventions
+// - Tables and columns are snake_case in SQL (@@map / @map) so raw PostGIS
+//   queries read naturally; models and fields are PascalCase / camelCase in TS.
+// - IDs are UUID v7 (time-ordered). High-volume logs use bigint identities.
+// - Money is integer paise. Timestamps are timestamptz (UTC).
+// - Locations are geography(Point, 4326) with GiST indexes. Prisma Client
+//   cannot read or write them: use $queryRaw / $executeRaw tagged templates.
+//   They are nullable so Prisma `create` still works; set them with SQL.
+// - Never edit an applied migration; add a new one.
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../../src/generated/prisma"
+  moduleFormat = "cjs"
+}
+
+datasource db {
+  provider = "postgresql"
+}

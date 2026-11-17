@@ -1,0 +1,54 @@
+// Reference data managed by admins (A-10): cities, areas and categories.
+
+model City {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  name      String
+  state     String
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  areas Area[]
+
+  @@unique([name, state])
+  @@map("cities")
+}
+
+/// A service area (pilot area first). Modelled as a centre point + radius;
+/// banners show to users whose search circle overlaps the area circle.
+model Area {
+  id        String                                @id @default(uuid(7)) @db.Uuid
+  cityId    String                                @map("city_id") @db.Uuid
+  name      String
+  slug      String                                @unique
+  centre    Unsupported("geography(Point,4326)")?
+  radiusM   Int                                   @default(5000) @map("radius_m")
+  isActive  Boolean                               @default(true) @map("is_active")
+  createdAt DateTime                              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime                              @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  city    City     @relation(fields: [cityId], references: [id])
+  shops   Shop[]
+  banners Banner[]
+
+  @@unique([cityId, name])
+  @@index([centre], type: Gist)
+  @@map("areas")
+}
+
+model Category {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  name      String   @unique
+  slug      String   @unique
+  icon      String?
+  /// Food categories show the FSSAI field in the shop wizard.
+  isFood    Boolean  @default(false) @map("is_food")
+  sortOrder Int      @default(0) @map("sort_order")
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  shops Shop[]
+
+  @@map("categories")
+}

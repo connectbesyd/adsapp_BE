@@ -1,0 +1,626 @@
+# Adsapp — Product Requirements Document (PRD) v1.1
+
+Nov 9, 2026 · @Sharon
+
+Adsapp is a location-based marketplace where end users on a phone, tablet or laptop find nearby shops, their offers, coupons and banners, follow shops, place orders and redeem coupons in store. This v1.1 PRD fixes the scope for a **web MVP live in 20 days, by 3 December 2026**, on a DigitalOcean setup built to scale; the native apps and the AI Offer Creative Studio follow in Phase 2.
+
+| Item | Detail |
+| --- | --- |
+| Product | Adsapp — Local Shop Discovery & Offers Platform |
+| Document | PRD v1.1 — replaces v1.0 and the scope in proposal PR-2026-002 |
+| Prepared by | Sharon |
+| Prepared for | \[CLIENT COMPANY NAME\] |
+| MVP window | 20 days: 14 November – 3 December 2026 |
+| MVP surfaces | Responsive web app (PWA) for end users, shop owner dashboard, admin panel |
+| Phase 2 | Android + iOS app, AI Offer Creative Studio, online payment for orders, reviews, video offers |
+| Backend | NestJS API, PostgreSQL + PostGIS, Valkey, Spaces — DigitalOcean Bengaluru (BLR1) |
+| Status | Draft for client review |
+
+## 1. Product overview
+
+### Problem
+
+Most small shops promote offers through walk-in footfall, word of mouth and WhatsApp status, so their offers reach only people who already know them. Customers have no single place to see which nearby shops have a live deal right now. Shops also cannot see who is interested in them or which offers actually bring buyers.
+
+### Solution
+
+- **End users:** open Adsapp on any device, allow location, choose a radius up to 30 km, and see banners, nearby shops, offers and coupons, nearest first. Follow shops to get their new offers as notifications. Log in by phone or email OTP only to order or claim a coupon.
+- **Shop owners:** verify their phone and email by OTP, register the shop with full details and go live at once, add offers, coupons and in-store items, take orders, redeem coupons by code or QR, and track followers, visitors, clicks and buyers on charts.
+- **Company admins:** three roles — super admin, manager and support — monitor and moderate shops, manage plans, subscriptions and payments, and help users.
+- **Premium shops (Phase 2):** the AI Offer Creative Studio turns an offer into a poster or banner, paid per image with credits.
+
+### Vision
+
+Become the default "what's on offer near me" app for a town, starting with one dense pilot area and expanding city by city without a rebuild.
+
+## 2. Goals, success metrics and non-goals
+
+Success means the web MVP is live on 3 December 2026 with a pilot area dense enough that users come back, and shops that renew because they can see followers, coupon use and orders. Targets marked \[TARGET\] are set with the company before day 3.
+
+### Goals
+
+1. Ship a working, responsive web MVP for end users, shop owners and admins in 20 days.
+2. Let end users find live offers, coupons and shops within a chosen radius of up to 30 km, with no login to browse.
+3. Let shops turn interest into sales: followers, orders and fraud-proof coupons redeemed only at the shop.
+4. Earn revenue from day one through paid plans and banner slots.
+5. Build on a scalable backend so the native apps, new cities and more traffic need no rebuild.
+
+### Success metrics
+
+| Metric | Definition | 90-day target |
+| --- | --- | --- |
+| Live shops in pilot area | Shops with status live | \[TARGET\] (plan: 100–200) |
+| Paid conversion | Shops on Basic or Premium ÷ live shops | \[TARGET\] % |
+| Weekly active users | Unique users or devices that open a shop, offer or coupon in a week | \[TARGET\] |
+| Follows per shop | Average followers per live shop | \[TARGET\] |
+| Coupon claim rate | Coupons claimed ÷ coupon views | \[TARGET\] % |
+| Redemption rate | Coupons redeemed ÷ coupons claimed | \[TARGET\] % |
+| Orders per week | Orders placed across all shops | \[TARGET\] |
+| Plan renewal | Shops renewing after first paid month | \[TARGET\] % |
+| Nearby search speed | Feed response at 30 km radius, 95th percentile | under 500 ms server time; under 2 s on 4G |
+
+### Non-goals for the 20-day MVP
+
+- Native Android and iOS apps (Phase 2; the PWA installs on phones meanwhile).
+- Online card or UPI payment for orders (MVP orders are paid on delivery or at the shop).
+- Third-party delivery partners; table or service booking.
+- Ratings and reviews, video offers and the AI Offer Creative Studio (Phase 2).
+- Loyalty points, referrals, Malayalam interface, multi-branch shops (add-ons).
+
+## 3. Users, roles and permissions
+
+Adsapp has three sides — end users, shop owners and company admins — and every permission is checked on the server, never in the browser. Guests have no account; a user row is created at the first OTP login.
+
+| Role | Side | Main work |
+| --- | --- | --- |
+| Guest | End user | Browses banners, shops, offers, coupons and items within a radius |
+| End user (logged in) | End user | Follows shops, gets offer notifications, claims coupons, places and tracks orders |
+| Shop owner | Shop | Shop profile, plan, offers, coupons, items, orders, coupon redemption, analytics |
+| Super admin | Company | Everything, including admin accounts, plan prices, refunds and system settings |
+| Manager | Company | Day-to-day operations: monitoring new shops, moderation, areas, categories, banners, reports |
+| Support | Company | Helps users and shops: look-ups, profile fixes on request, tickets |
+
+### Admin privilege matrix
+
+| Permission | Super admin | Manager | Support |
+| --- | --- | --- | --- |
+| Create, edit or disable admin accounts and roles | Yes | No | No |
+| Change plan prices, limits and system settings | Yes | No | No |
+| Pause, suspend or restore shops | Yes | Yes | No |
+| Hide or remove offers, coupons, items, banners | Yes | Yes | Request only |
+| Manage cities, areas and categories | Yes | Yes | No |
+| View subscriptions and payments | Yes | Yes | View only, no amounts export |
+| Issue refunds, extend or cancel subscriptions | Yes | Request only | No |
+| Edit a shop's profile on the owner's request | Yes | Yes | Yes (logged) |
+| Look up users, orders and coupons | Yes | Yes | Yes |
+| Handle support tickets | Yes | Yes | Yes |
+| Export reports (CSV) | Yes | Yes | No |
+| View activity log | Yes | Own team | Own actions |
+
+Every admin action is written to the activity log with who, what and when; a request from Manager or Support goes to a Super admin queue for approval.
+
+### Personas
+
+- **Rani, 34, owns a ladies' boutique.** Posts on WhatsApp status today; wants walk-ins and phone orders during festival sales and wants to know who is interested. Main features: offers, coupons, followers chart, orders.
+- **Arjun, 22, college student.** Looks for food and clothing deals within 5 km of campus on his phone, sometimes on a laptop. Will not install an app or sign up just to look. Main features: radius feed, follow, coupon wallet.
+- **Company ops manager.** Checks new shops and reported content daily, watches subscriptions and failed payments, and assigns tickets to support staff. Main features: admin panel, subscriptions and payments views.
+
+## 4. Plans and monetisation
+
+Adsapp earns from monthly shop plans, the Delivery add-on, extra banner slots and, from Phase 2, AI credit packs. Free is a listing only; offer items, coupons, orders and offer banners need a paid plan. All prices and limits are admin-editable, so the values below are defaults the company confirms before day 3.
+
+| Feature | Free | Basic | Premium |
+| --- | --- | --- | --- |
+| Price per month | ₹0 | \[BASIC PRICE\] | \[PREMIUM PRICE\] |
+| Shop listing: shop photo, banner image, Google Map location, timings, call and WhatsApp | Yes | Yes | Yes |
+| Shown in nearby search; users can follow | Yes | Yes | Yes |
+| Offer items | 0 | 20 | 80 |
+| Coupons | 0 | 3 | \[N\] (at least 3) |
+| Offer banners in the area feed | 0 | 0 | 3 |
+| Priority ranking in search | No | No | Yes |
+| Pickup orders | No | Yes | Yes |
+| Home delivery | No | Delivery add-on | Delivery add-on |
+| Followers notified of new offers | — | Yes | Yes |
+| Insights charts | Visitors and followers | All charts | All charts |
+| AI Offer Creative Studio (Phase 2) | No | No | Yes |
+| Free AI credits each month (Phase 2) | 0 | 0 | \[N\] (default 10) |
+| Video offers (Phase 2) | No | No | Yes |
+
+**Delivery add-on** — \[DELIVERY ADD-ON PRICE\] per month, for Basic and Premium shops. It turns on home delivery for orders, with the shop's own delivery radius, fee and minimum order value. Shops without it can still take pickup orders.
+
+### AI credits
+
+- 1 credit = 1 generated image at standard size. A request for 4 variations costs 4 credits; an upscale or high-resolution export costs \[N\] extra.
+- Premium plan credits are granted on each renewal date and **expire at the end of that billing period**. Purchased credits are valid for 12 months.
+- Credits are spent oldest-expiring first: monthly credits before purchased ones.
+- A failed or blocked generation refunds its credits automatically.
+- If a Premium plan lapses, purchased credits are kept but frozen until the shop renews Premium.
+- Credit packs are one-time Razorpay payments with a GST invoice.
+
+| Credit pack | Credits | Price (incl. GST) |
+| --- | --- | --- |
+| Starter | 20 | \[PRICE\] |
+| Festival | 60 | \[PRICE\] |
+| Pro | 150 | \[PRICE\] |
+
+Pricing rule: a credit's price should be at least 3× the AI provider's cost per image, so payment fees, failed retries and storage are covered. The final pack prices are set once the provider is chosen (section 12).
+
+## 5. Key user journeys
+
+End users browse freely and log in only at the moment of value — follow, claim a coupon or order; shops go live automatically 1 hour after they finish registration and publish only what their plan allows.
+
+### End user: find, follow, order and redeem
+
+1. Open Adsapp in the browser on a phone, tablet or laptop, or from the installed home-screen app. No login.
+2. Allow location, or type an area or drop a pin on the map.
+3. Choose a radius: 1, 3, 5, 10, 20 or 30 km. Default 5 km; 30 km is the maximum.
+4. See banners for that area first, then offers and coupons, and the shops running them, nearest first; switch between list and map; filter by category, offers only, coupons only, open now.
+5. Tap a coupon or a shop to open the shop page: all its offers, coupons and items, with items on offer listed first; filter and sort them. A Report button on every shop and offer lets users flag fake or unwanted stores.
+6. Tap **Follow**. From now on, every new offer or coupon from that shop arrives as a notification (in-app bell, plus browser push if allowed).
+7. Tap **Get coupon** or **Order**. If not logged in, verify a phone number or email by OTP, then return to the same screen.
+8. Coupon: it appears in the wallet with a unique code and QR. At the counter the shop owner scans the QR or types the code in the dashboard; it is redeemed instantly on every device.
+9. Order: add items to the cart, choose delivery or pickup, place the order (paid on delivery or at the shop in the MVP), and follow its status on the order timeline.
+
+### Shop owner: go live and sell
+
+1. Enter a mobile number and verify it by SMS OTP, then enter an email address and verify it by email OTP. Both are required. If either is already registered, the owner is asked to log in instead before any OTP is sent.
+2. Fill in the shop details wizard: basics, location, photos, timings and contact, orders and delivery.
+3. Preview the shop page and tap **Publish my shop**. The shop goes live automatically 1 hour later — no admin confirmation.
+4. Choose Free, Basic or Premium and pay through Razorpay.
+5. Add store items, offer items with an offer price, offers and the coupons attached to them.
+6. Followers are notified automatically when a new offer or coupon goes live.
+7. Receive orders: accept or reject, move them through preparing, ready, out for delivery and delivered; see the full order history with a timeline for each order.
+8. Redeem coupons in the Redeem space: scan the customer's QR with the camera or type the code.
+9. Watch the charts: followers, visitors, coupon clicks, item clicks and buyers over time.
+
+### Company admin: run the platform
+
+1. A manager checks newly registered shops and reported content, and pauses or suspends any shop that breaks the rules.
+2. Managers and super admins watch subscriptions (active, expiring, payment failed) and every payment.
+3. Managers moderate reported offers and banners; support staff answer tickets and look up users, coupons and orders.
+4. A super admin handles refunds, plan prices, settings and admin accounts.
+
+## 6. Functional requirements — end user web app
+
+One responsive web app serves phones (from 360 px), tablets and laptops and installs to the home screen as a PWA. Priority: **P0** = in the 20-day MVP, **P1** = Phase 2, **P2** = later or pending a company decision.
+
+| ID | Requirement | Acceptance criteria | Priority |
+| --- | --- | --- | --- |
+| U-01 | Responsive on every device | Layouts for phone, tablet and laptop; bottom navigation on phones, side navigation on laptops | P0 |
+| U-02 | Location | Browser GPS on consent; if denied or on a laptop, type an area or drop a pin; last location remembered on the device | P0 |
+| U-03 | Radius selector | 1, 3, 5, 10, 20, 30 km; default 5 km; server rejects anything above 30 km | P0 |
+| U-04 | Area banners first | Active banners whose area overlaps the user's radius show at the top, rotating; tap opens the shop or offer | P0 |
+| U-05 | Offers and coupons feed | Live offers and coupons from live shops inside the radius, nearest first, distance shown; 20 per page, infinite scroll | P0 |
+| U-06 | Shops list and map | Same results grouped by shop; map view with pins; tap a pin for a shop card | P0 |
+| U-07 | Filters and search | Category, offers only, coupons only, open now; search by shop, item or offer name; sort by distance or newest | P0 |
+| U-08 | Shop page | Photos, logo, timings, open/closed now, map, call and WhatsApp, follower count, Follow button, offers, coupons and items | P0 |
+| U-09 | Offer items first | Items on offer listed before other items; filter by category and price; sort by price or discount | P0 |
+| U-10 | Guest browsing | Everything above works without login | P0 |
+| U-11 | OTP login at moment of value | Phone (SMS OTP) or email OTP asked only on Follow, Get coupon or Order; user returns to the same screen | P0 |
+| U-12 | Follow and unfollow shops | One tap; followed shops listed in the profile | P0 |
+| U-13 | Notifications from followed shops | New offer or coupon from a followed shop creates an in-app notification (bell with unread count) and a browser push if allowed; tap opens the offer | P0 |
+| U-14 | Claim coupon | One coupon per user per offer; blocked when the limit is reached or the offer expired; claim counted for the shop | P0 |
+| U-15 | Coupon wallet | Active, redeemed and expired coupons; each active one shows its code and QR; shows the shop's distance and timings | P0 |
+| U-16 | Cart and order | Cart from one shop at a time; quantity; delivery (saved address) or pickup; note to shop; order placed with payment on delivery or at the shop | P0 |
+| U-17 | Order tracking | Order list and detail with a status timeline: placed, accepted, preparing, ready or out for delivery, delivered or picked up, cancelled or rejected | P0 |
+| U-18 | Profile | Name, phone, email, saved addresses, followed shops, notification settings, delete account | P0 |
+| U-19 | Share | Share a shop or offer link on WhatsApp; shared link opens the page directly | P0 |
+| U-20 | Consent and privacy | Consent at first login; privacy policy; account deletion removes personal data | P0 |
+| U-20a | Report a fake or unwanted shop | Report button on every shop page and offer. Reasons: fake shop, shop not at this location, offer or coupon not honoured, banned or wrong items, offensive content, duplicate, other (with a note and optional photo). OTP login required; one report per user per shop every 30 days. The user sees "Thanks, our team will check" and is told the outcome. Reports from 3 different users pause the shop automatically until a manager reviews it | P0 |
+| U-21 | Online payment for orders | UPI or card at checkout, settled to the shop | P1 |
+| U-22 | Ratings and reviews | Only after a redeemed coupon or delivered order | P1 |
+| U-23 | Native app | All P0 features in the Android and iOS app | P1 |
+
+## 7. Functional requirements — shop owner dashboard
+
+The shop owner dashboard is a responsive part of the same web app, laid out for a phone at the counter and a laptop at the desk; in Phase 2 it becomes Shop mode in the mobile app on the same API.
+
+### Shop registration
+
+Shop owners register themselves and go live automatically 1 hour after publishing — there is no admin confirmation. Trust comes from two verified contacts, a complete shop profile, and fast action on user reports.
+
+**Step 1 — Verify the owner (about 1 minute)**
+
+1. Enter the mobile number. Adsapp first checks whether it is already registered: if it is, the owner sees "This number already has a shop on Adsapp" with **Log in instead**, and no OTP is sent. If not, the SMS OTP is sent and the owner types the 6 digits.
+2. Enter the email address. The same check runs first: a registered email shows **Log in instead**. If not, the email OTP is sent and the owner types the 6 digits.
+
+Both must be verified before the shop form opens. In the MVP each phone number and each email can own one shop.
+
+**Step 2 — Shop details wizard (4–6 minutes, progress bar, saved after every step)**
+
+1. **Basics:** shop name, category picked from icons, short description, logo (optional), GSTIN (optional), FSSAI number (shown for food shops).
+2. **Location:** a "Use my location" button drops the pin; the owner drags to adjust, and the address fills in automatically.
+3. **Photos:** "Take a photo of your shop front with the name board visible." On a phone the camera opens directly. This photo is required. The owner can also add a banner image for the top of the shop page and up to \[N\] more photos.
+4. **Timings and contact:** opening hours per day (default 9 AM–9 PM), weekly holiday, WhatsApp number prefilled from the verified phone, optional landline.
+5. **Orders:** pickup on or off; delivery radius, fee and minimum order value. These apply only on a paid plan, and home delivery needs the Delivery add-on.
+6. **Preview and publish:** the shop page exactly as end users will see it; accept the shop terms; tap **Publish my shop**.
+
+Tapping **Publish my shop** starts a 1-hour wait; when it ends, the shop goes live automatically, with no admin confirmation. During the wait the owner sees "Your shop goes live at \[time\]" with a countdown and can keep adding items, offers and coupons, which all go live together with the shop. Edits during the wait do not restart the timer. When the hour is up the owner gets: "Your shop is live! Share it on WhatsApp."
+
+**Shop status**
+
+| Status shown to the owner | Meaning | What the owner can do | Visible to end users |
+| --- | --- | --- | --- |
+| Setting up | Verification or wizard not finished | Continue where they stopped | No |
+| Going live | Published; waiting out the 1-hour timer | See the countdown; add items, offers and coupons | No |
+| Live | Published by the owner | Everything the plan allows | Yes |
+| Paused | Paused by a manager, or by 3 user reports | See the reason; fix it or contact support | No |
+| Suspended | Fraud or banned items | Contact support to appeal | No |
+
+**Safety after going live**
+
+- End users can report a shop or an offer; reports from 3 different users pause the shop automatically until a manager looks at it.
+- Managers see a **New shops** list (last 7 days) with the shop-front photo, map pin for spot checks, with shops still waiting to go live at the top, so an obviously fake shop can be paused before anyone sees it, and can pause, suspend or restore any shop with a reason.
+- Changes to the shop name, location or category apply at once and show up in the managers' New shops list.
+- Shops signed up by the company's field team use the same form, filled in by the field executive with the owner's phone and email OTPs.
+
+**Messages to the owner** — by SMS, email and in-app; each SMS text is registered as a DLT template
+
+- Live: "Your shop \[name\] is live on Adsapp! Add your first offer."
+- Paused or suspended: "\[Reason\]. Contact support if you think this is a mistake."
+
+### Dashboard areas
+
+| Area | What the owner sees and does |
+| --- | --- |
+| Home | Today's orders, coupons redeemed today, new followers, shop status and plan, quick links |
+| Orders | New orders with sound alert, order history, filters by status and date, order detail with timeline |
+| Redeem | Camera QR scanner and code entry, last 20 redemptions |
+| Offers & coupons | Create, schedule, pause and end offers; attach coupons; see claims and redemptions per offer |
+| Items | Store catalogue: items in stock, offer items, prices, photos, availability |
+| Insights | Charts of followers, visitors, coupon clicks, item clicks and buyers |
+| Shop profile | Details, photos, timings, delivery and pickup settings |
+| Plan & billing | Current plan, limits used, upgrade, invoices, banner slot purchase |
+| Help | Raise and track support tickets |
+
+### Requirements
+
+| ID | Requirement | Acceptance criteria | Priority |
+| --- | --- | --- | --- |
+| S-01 | Owner sign-up | Phone OTP and email OTP, both required; one phone and one email per shop in the MVP; an already-registered phone or email is caught before any OTP is sent, with Log in instead | P0 |
+| S-02 | Shop registration | Name, category, area, address, map pin, timings, up to \[N\] photos, logo, contact, delivery radius and fee, pickup on/off; plus orders and delivery settings, collected through the shop details wizard; the shop goes live automatically 1 hour after the owner taps Publish (Shop registration, above) | P0 |
+| S-03 | Shop status | One status card: setting up, going live (with countdown), live, paused, suspended | P0 |
+| S-04 | Plan and payment | Free, Basic, Premium through Razorpay subscription; GST invoice by email; auto-renewal; downgrade after a \[N\]-day grace period | P0 |
+| S-05 | Plan limits | Adding beyond max offers, items or banners is blocked on the server with an upgrade prompt | P0 |
+| S-06 | Items | Add, edit, hide; name, photo, category, price, optional offer price, in stock on/off; bulk add by CSV | P0 |
+| S-07 | Offer items listed first | Items with an offer price are flagged and appear first on the shop page and in item filters | P0 |
+| S-08 | Offers | Title, poster, discount type (% / flat / buy-X-get-Y / free item), terms, valid from–to, linked items; auto-expiry | P0 |
+| S-09 | Coupons for offers | Turn on coupons for an offer; total limit, per-user limit (default 1), expiry; terms locked once the first coupon is claimed | P0 |
+| S-10 | Notify followers | Publishing an offer or coupon notifies all followers automatically; max \[N\] follower notifications per shop per day | P0 |
+| S-11 | Receive orders | New-order alert (sound + browser push); accept or reject with a reason; set preparing, ready for pickup, out for delivery, delivered, cancelled | P0 |
+| S-12 | Order history and timeline | List with filters (status, date, delivery or pickup); detail shows items, customer name and phone, address, notes, total, payment method and a timestamped status timeline | P0 |
+| S-13 | Redeem space | Scan QR with the device camera or type the code; shows offer, user's first name and validity; one tap confirms; a second scan fails with "already redeemed" | P0 |
+| S-14 | Insights charts | Daily line charts for followers, visitors (unique shop page views), coupon clicks, item clicks and buyers; ranges 7, 30, 90 days; totals and change vs previous period | P0 |
+| S-15 | Per-offer stats | Views, coupon clicks, claims, redemptions, orders per offer | P0 |
+| S-16 | Support tickets | Raise a ticket and see replies | P0 |
+| S-17 | Banner slot purchase | Choose area and dates, pay, banner goes to admin review | P1 |
+| S-18 | Staff logins | Separate counter staff who can only redeem and handle orders | P1 |
+| S-19 | AI Offer Creative Studio | Section 9 | P1 |
+
+"Buyers" counts unique users who placed a delivered order or redeemed a coupon at the shop in the period.
+
+## 8. Functional requirements — admin panel
+
+The company runs the platform from one admin panel with three roles — super admin, manager and support — whose rights are set out in the privilege matrix in section 3. Every action is written to the activity log.
+
+| ID | Requirement | Acceptance criteria | Priority |
+| --- | --- | --- | --- |
+| A-01 | Admin login | Email + password plus OTP; role checked on every request; idle logout after 30 minutes; IP and device logged | P0 |
+| A-02 | Admin accounts and roles | Super admin creates, edits and disables admins and assigns super admin, manager or support | P0 |
+| A-03 | Overview dashboard | New shops, paused shops, active subscriptions, revenue this month, orders and coupons today, open tickets | P0 |
+| A-04 | New shop monitoring | Shops waiting to go live (at the top) and shops that went live in the last 7 days, with shop-front photo and map pin, plus shops auto-paused by reports; pause, suspend or restore with a reason; owner notified by SMS, email and in-app | P0 |
+| A-05 | Shops directory | Search and filter by area, category, plan, status; open a shop's profile, offers, items, orders and stats | P0 |
+| A-06 | Subscriptions | Every subscription with shop, plan, status (active, past due, cancelled, expired), start, next renewal and amount; "expiring in 7 days" and "payment failed" views; super admin can extend or cancel | P0 |
+| A-07 | Payments | Every Razorpay payment with date, shop, type (plan or banner), amount, GST, method, status (paid, failed, refunded), Razorpay ID and invoice; super admin issues refunds | P0 |
+| A-08 | Revenue reports | By day, month, plan and area; CSV export | P0 |
+| A-09 | Plans and limits | Prices, max offer items, coupons, banner slots, Delivery add-on price (super admin only) | P0 |
+| A-10 | Cities, areas, categories | Add, edit, activate or deactivate | P0 |
+| A-11 | Moderation | Reports queue grouped by shop with reasons, count and reporters, auto-paused shops first; actions: dismiss, warn the owner, remove content, pause or suspend the shop, restore; reporter and owner notified; users who file repeated false reports lose the report option | P0 |
+| A-12 | Users | Search end users and owners; see their orders, coupons and follows; block; delete on request | P0 |
+| A-13 | Order and coupon look-up | By order ID, coupon code or phone number, with full timeline | P0 |
+| A-14 | Support tickets | From users and shops; assign to staff; open, in progress, resolved; internal notes | P0 |
+| A-15 | Approval requests | Refunds and removals requested by managers or support wait in a super admin queue | P0 |
+| A-16 | Activity log | Who, what, when, before and after values; filters; kept 1 year | P0 |
+| A-17 | Banner slot management | Slots per area, prices, booking calendar, banner review | P1 |
+| A-18 | Bulk add shops | CSV import for the field team | P1 |
+| A-19 | AI Studio settings and review queue | Section 9 | P1 |
+
+## 9. AI Offer Creative Studio (Phase 2 — Premium, paid by credits)
+
+Premium shops generate ready-to-post offer images by spending credits; Adsapp makes money on every image and shops get better-looking offers, which should lift claim rates. The Studio is new scope beyond proposal PR-2026-002 and is quoted as an add-on.
+
+### Key design decision: AI makes the picture, Adsapp writes the words
+
+Image models often misspell text, invent prices and cannot reliably render Malayalam. So the AI generates only the visual (background, scene, styled product shot), and Adsapp lays the offer text on top using its own templates: title, discount, price, validity, shop name, logo and an optional QR. This keeps every price and date exactly as the shop entered it, lets owners fix text without spending another credit, and makes Malayalam text possible later with no change to the AI.
+
+### Who can use it
+
+- Shops on the Premium plan with status live.
+- Basic shops see the Studio with a lock and an "Upgrade to Premium" prompt.
+- Admin can turn the Studio off globally or for one shop.
+
+### Formats
+
+| Format | Size (px) | Used for |
+| --- | --- | --- |
+| Offer poster | 1080 × 1350 (4:5) | Offer page in Adsapp, Instagram feed |
+| Square post | 1080 × 1080 | WhatsApp, Facebook, Instagram |
+| Story / status | 1080 × 1920 (9:16) | WhatsApp status, Instagram story |
+| Area banner | 1600 × 600 | Premium banner slot on the Adsapp home feed |
+
+### Requirements
+
+| ID | Requirement | Acceptance criteria | Priority |
+| --- | --- | --- | --- |
+| AI-01 | Start from an offer or blank | "Create with AI" on an offer pre-fills its details; a blank start asks for a headline and discount | P1 |
+| AI-02 | Guided input | Format, style (festive, minimal, bold sale, premium, food close-up, fashion), colour mood, festival theme (Onam, Vishu, Diwali, Christmas, Eid, none), optional description of up to 300 characters | P1 |
+| AI-03 | Product photo (optional) | Upload a product photo; AI places it in a styled scene or cleans the background; JPG/PNG up to 10 MB | P1 |
+| AI-04 | Variations | 1, 2 or 4 variations per request; cost shown as credits before confirming | P1 |
+| AI-05 | Credit check and hold | Credits are held at submit, charged on success, released on failure or a safety block | P1 |
+| AI-06 | Background generation | Jobs run in a queue; status shows queued → generating → ready; owner can leave and get a notification | P1 |
+| AI-07 | Text layer editor | Edit headline, discount, price, validity, shop name, logo position and QR on/off; colours follow the template; no credit used | P1 |
+| AI-08 | Regenerate | Re-run with the same or edited settings; costs credits again | P1 |
+| AI-09 | Save to media library | Final image saved as JPG/WebP with an "AI-generated" tag in its metadata | P1 |
+| AI-10 | Use the image | Set as offer poster, submit as banner (goes to admin review), download, or share to WhatsApp | P1 |
+| AI-11 | Credit wallet | Balance split into monthly and purchased credits with expiry dates; full history of grants, purchases, spends and refunds | P1 |
+| AI-12 | Buy credit pack | Razorpay one-time payment; credits added only after payment signature is verified; GST invoice emailed | P1 |
+| AI-13 | Low-credit alert | Notify at \[N\] credits left and at zero | P1 |
+| AI-14 | Daily cap | Maximum \[N\] generations per shop per day (default 40) to limit abuse and cost spikes | P1 |
+| AI-15 | Report a result | Owner can report a bad or wrong image; credits refunded if admin agrees | P1 |
+| AI-16 | Malayalam text layer | Malayalam headline and terms in the text layer | P2 (with Malayalam add-on) |
+
+### Safety and content rules
+
+- The prompt Adsapp sends is built by the server from the owner's choices; the owner's free text is checked against a blocklist before it is added.
+- No real people's faces from uploads, no celebrities, no other brands' logos or characters, no adult, violent, political or religious-hate content, no alcohol or tobacco offers unless allowed by admin for that category.
+- The provider's own safety filter result is respected; a blocked request refunds credits and shows a plain reason.
+- Every result passes an automatic image safety check; anything flagged waits in the admin review queue and cannot be published until approved.
+- Images made in the Studio carry a visible "AI-generated image" tag in the customer app and a metadata label in the file, in line with India's IT Rules on synthetically generated content (exact requirement to be confirmed by the company's legal advisor).
+- The shop is responsible for the offer being genuine; the Studio's terms say so at first use.
+
+### Cost controls
+
+- The AI provider is called only from the backend; API keys never reach the app.
+- Monthly spend alert and hard cap set by admin; above the cap the Studio pauses and shows "Try again later".
+- Images are stored in DigitalOcean Spaces; unsaved variations are deleted after 7 days.
+- Each job logs provider, model, cost and time taken so the company can see margin per credit.
+
+### Edge cases
+
+- Provider down or timing out after 90 s: job fails, credits released, owner can retry.
+- Owner downgrades mid-job: the job finishes; new jobs are blocked.
+- Payment succeeds but the webhook is late: credits appear as "pending" and are added when the signature is verified.
+- Two jobs submitted at once with too few credits: the server holds credits atomically, so the second job is refused.
+
+## 10. Data model and business rules
+
+One PostgreSQL database holds every table; locations are PostGIS points so radius search runs inside the database. The tables below are the MVP set; the AI Studio tables from section 9 are added in Phase 2.
+
+| Table | Key fields | Notes |
+| --- | --- | --- |
+| User | id, phone, phone\_verified\_at, email, email\_verified\_at, name, role (user, owner, super\_admin, manager, support), status, created\_at | Phone and email each unique; guests have no row |
+| AdminCredential | user\_id, password\_hash, otp\_required, last\_login\_ip | Admin roles only |
+| Address | user\_id, label, line, area, location (point), is\_default | Saved delivery addresses |
+| City / Area | city, area, boundary or centre point, is\_active | Pilot area first |
+| Category | name, icon, sort\_order |  |
+| Shop | owner\_id, area\_id, category\_id, name, location (point), timings, photos, signboard\_photo, status (setting up, going live, live, paused, suspended), status\_reason, published\_at, went\_live\_at, gstin, fssai\_no, delivery\_radius\_km, delivery\_fee, pickup\_enabled, follower\_count | Visible only when live |
+| Plan / Subscription | limits; shop\_id, plan\_id, razorpay\_subscription\_id, status, current\_period\_end, delivery\_addon\_active |  |
+| Payment | for (subscription, banner), amount, gst, method, razorpay\_payment\_id, status, invoice\_url |  |
+| Item | shop\_id, name, photo, category, price, offer\_price, in\_stock, is\_hidden | Offer items = offer\_price not null |
+| Offer | shop\_id, title, poster, discount\_type, discount\_value, terms, valid\_from, valid\_to, status, item\_ids |  |
+| Coupon (template) | offer\_id, total\_limit, per\_user\_limit, claimed\_count, expires\_at | One per offer |
+| CouponClaim | coupon\_id, user\_id, code, qr\_payload, status (issued, redeemed, expired), redeemed\_by, redeemed\_at | Unique (coupon\_id, user\_id) |
+| Follow | user\_id, shop\_id, created\_at | Unique pair |
+| Notification | user\_id, type, shop\_id, offer\_id, title, body, read\_at | Bell list |
+| PushSubscription | user\_id, fcm\_token, device, last\_seen | Browser push |
+| Order | shop\_id, user\_id, fulfilment (delivery, pickup), address, subtotal, delivery\_fee, total, payment\_method (on delivery, at shop), status, note |  |
+| OrderItem | order\_id, item\_id, name, price\_at\_order, quantity | Price copied at order time |
+| OrderStatusEvent | order\_id, status, actor\_id, reason, created\_at | Drives the order timeline |
+| Banner | shop\_id, area\_id, image, starts\_at, ends\_at, status |  |
+| ShopEvent | shop\_id, user\_or\_device\_id, type (visit, coupon\_click, item\_click, follow, claim, redeem, order), ref\_id, created\_at | Raw events, partitioned by month |
+| ShopDailyStats | shop\_id, date, followers, visitors, coupon\_clicks, item\_clicks, buyers, orders, redemptions | Rolled up from ShopEvent; feeds the charts |
+| SupportTicket / ActivityLog | as in v1.0 |  |
+| Report | reporter\_id, target\_type (shop, offer, coupon, item), target\_id, reason, note, photo, status (open, dismissed, actioned), handled\_by, handled\_at | One open report per user per target; 3 open reports from different users pause the shop |
+
+### Rules the API enforces
+
+- Radius search returns only live shops, live offers, active coupons and active banners within at most 30 km, nearest first.
+- Plan limits are checked every time a shop adds an offer, item, coupon or banner.
+- Claiming is one row per user per coupon; redeeming is one atomic update, so a second scan fails.
+- A shop can only redeem coupons and see orders that belong to it.
+- Every order status change writes an OrderStatusEvent; status can only move forward along the allowed path.
+- Item price is copied into OrderItem, so later price edits never change an existing order.
+- Visitors are counted once per user or device per shop per day.
+
+## 11. Non-functional requirements
+
+| Area | Requirement |
+| --- | --- |
+| Performance | Radius feed under 500 ms server time at the 95th percentile for 30 km; first page load under 3 s on a mid-range Android on 4G; images served from CDN as WebP in 3 sizes |
+| Capacity at launch | 10,000 monthly active users, 500 shops, 50 requests a second at peak, with no code change |
+| Scale path | 10× traffic by adding API servers and resizing the database, with no rewrite (section 12) |
+| Notifications | A new offer reaches the in-app bell of all followers within 1 minute; push sent in batches |
+| Availability | 99.5% monthly uptime; browsing works even if SMS, push or payments are down |
+| Security | OTP login, short-lived access tokens with refresh, server-side role checks, rate limits on OTP, follow, claim and order; database and cache reachable only on the private network |
+| Payments | Card and UPI data handled only by Razorpay; every webhook verified by signature and processed once |
+| Privacy | Data hosted in India (Bengaluru); consent, privacy policy and account deletion per the Digital Personal Data Protection Act, 2023; phone numbers shown to shops only for their own orders |
+| Devices | Android 9+ Chrome, iOS 16.4+ Safari (needed for web push from the home-screen app), latest desktop Chrome, Edge, Safari, Firefox; 360 px to 1920 px wide |
+| Accessibility | Text contrast 4.5:1, tap targets 44 px, readable at 200% zoom, keyboard use on laptop |
+| Backups | Daily database backups with 7-day point-in-time restore; media in Spaces; a restore tested before launch |
+| Monitoring | Error tracking, uptime checks, server and database alerts, billing alerts (section 13) |
+| Audit | Activity log for admin actions, refunds and order status changes, kept 1 year |
+
+## 12. System architecture and scalability
+
+Adsapp runs as stateless Docker containers behind Cloudflare, with all state in managed services — PostgreSQL + PostGIS for data, Valkey for cache and queues, Spaces for files — so it grows by adding app servers and resizing services, not by rewriting code.
+
+&#91;embedded content: Adsapp architecture · DigitalOcean BLR1 + outside services\]
+
+Browsers load pages through Cloudflare and images straight from the Spaces CDN. The API and worker call SMS, email, payment, push and map services over the internet, and Razorpay calls back into the API by webhook.
+
+### Technology stack
+
+| Layer | Technology | Why |
+| --- | --- | --- |
+| Web app | Next.js (React), PWA, server-rendered shop and offer pages | One codebase for phone, tablet and laptop; shareable, search-friendly pages |
+| API | Node.js, NestJS, TypeScript, REST with OpenAPI docs | Shared by web, admin and the Phase 2 mobile app |
+| Worker | Same codebase running BullMQ job processors | Notifications, image resizing, SMS, email, analytics rollups |
+| Database | DigitalOcean Managed PostgreSQL + PostGIS, connection pool | Radius search, transactions, automatic backups |
+| Cache and queues | DigitalOcean Managed Caching for Valkey (Redis-compatible) | Feed cache, OTP and rate-limit counters, job queues |
+| Files | DigitalOcean Spaces with built-in CDN | Photos, posters, banners, invoices |
+| Edge | Cloudflare (free plan) | DNS, SSL, firewall, caching of static files |
+| Login | SMS OTP via MSG91, email OTP via a transactional email service, JWT access + refresh tokens |  |
+| Payments | Razorpay Subscriptions and Payments | Plans and banner slots |
+| Maps | Browser geolocation, Google Maps JavaScript API and Places |  |
+| Push | Firebase Cloud Messaging web push | Follower notifications, new-order alerts |
+| Deploy and monitor | Docker, GitHub Actions, container registry, DigitalOcean Monitoring, Sentry, UptimeRobot |  |
+
+### Design rules that make it scale
+
+1. **Stateless app servers.** No sessions or files on a server: tokens live in the browser, files in Spaces, shared state in Valkey. Any server can answer any request, so a second server behind the load balancer doubles capacity.
+2. **Radius search inside the database.** Locations are `geography(Point, 4326)` columns with a GiST index; queries use `ST_DWithin` with the radius capped at 30,000 m, ordered by distance and paginated. Results for a rounded location (about 1 km) and radius are cached in Valkey for 60 seconds.
+3. **Uploads go straight to Spaces.** The API issues a short-lived pre-signed URL, the browser uploads directly, and the worker makes WebP sizes; pages load images from the CDN.
+4. **Slow work goes to the queue.** Follower notifications, push, SMS, email, image processing, rollups and each shop's go-live 1 hour after publishing run on the worker, so the API answers fast; a shop with 5,000 followers is notified in batches of 500.
+5. **Events in, rollups out.** Visits and clicks are written to ShopEvent in batches; a job rolls them into ShopDailyStats every 15 minutes; dashboard charts read only the rollup.
+6. **Pooled database connections.** The API connects through the managed database's connection pool, never one connection per request.
+7. **Private network.** Database and Valkey accept connections only from app servers inside the VPC; servers accept web traffic only from Cloudflare.
+8. **Idempotent money.** Razorpay webhooks are verified by signature and stored by event ID, so a repeat never double-counts.
+9. **One image, many environments.** The same Docker image runs in staging and production; secrets come from environment variables, never from code.
+
+### Scaling stages
+
+| Stage | Trigger | What changes |
+| --- | --- | --- |
+| Launch (MVP) | Up to about 10,000 monthly active users | 1 app server, 1 worker, 1 GiB database, 1 GiB Valkey |
+| Growth | App server CPU above 70% for a week, or the mobile app launch | 2–3 app servers behind a load balancer, larger worker, 2–4 GiB database with a standby node |
+| Scale | 100,000+ monthly users or several cities | Read replica for feed queries, larger Valkey, autoscaling on App Platform or Kubernetes, events moved to a separate analytics store |
+
+### Choosing the AI image provider (Phase 2)
+
+Candidates include OpenAI's image API, Google's Imagen / Gemini image models, and FLUX models through a hosted API such as Replicate or fal.ai. The choice is made on a 30-image test using real Kerala shop products, scored on scene quality, keeping an uploaded product recognisable, cost per 1080 px image, speed under 30 s, built-in safety filtering with a commercial licence, and a policy of not training on uploads.
+
+## 13. Infrastructure and services: setup and correct use
+
+At launch Adsapp needs about **$83 a month on DigitalOcean** plus usage-based SMS, email and map fees — roughly **₹9,000–11,500 a month in total**. Every account is opened in the company's name; all DigitalOcean resources sit in the Bengaluru region (BLR1) so data stays in India.
+
+### 13.1 DigitalOcean resources at launch
+
+| Resource | Size | Used for | US$ / month |
+| --- | --- | --- | --- |
+| Production app Droplet | Basic, 2 vCPU / 4 GiB | Next.js web and NestJS API containers | 24.00 |
+| Worker Droplet | Basic, 1 vCPU / 2 GiB | Queue jobs, image resizing, notifications, rollups | 12.00 |
+| Staging Droplet | Basic, 1 vCPU / 2 GiB | Full test copy, with its own PostgreSQL and Valkey in Docker | 12.00 |
+| Managed PostgreSQL | 1 vCPU / 1 GiB, 10 GiB disk, single node | All data, PostGIS radius search | 15.15 |
+| Managed Caching for Valkey | 1 vCPU / 1 GiB | Feed cache, OTP and rate limits, job queues | 15.00 |
+| Spaces + CDN | 250 GiB storage and 1 TiB transfer included | Photos, posters, banners, invoices | 5.00 |
+| **Total** |  |  | **≈ 83 (≈ ₹8,700 with 18% GST at ₹88 per $)** |
+
+Droplet backups are not bought: app and worker servers hold no data and are rebuilt from Docker images in minutes, while the managed database has automatic daily backups with point-in-time restore. At the Growth stage add a second app Droplet ($24), a load balancer (about $12), a 2 GiB database ($30.45) and a standby node. Prices: [Droplets](https://www.digitalocean.com/pricing/droplets), [Managed Databases](https://www.digitalocean.com/pricing/managed-databases), [Spaces](https://docs.digitalocean.com/products/spaces/details/pricing).
+
+### 13.2 Setting up DigitalOcean correctly (days 1–2)
+
+1. **Account.** Create a DigitalOcean Team in the company's name; add developers as members, turn on two-factor login for everyone, and set a billing alert at about $120.
+2. **Project and network.** Create a project "Adsapp" and a VPC in BLR1 for production; staging gets its own VPC. Every resource below goes into that VPC.
+3. **PostgreSQL.** Create the cluster in BLR1 inside the VPC; under Trusted sources allow only the app and worker Droplets; create database `adsapp` and an app user (never use `doadmin` in the app); run `CREATE EXTENSION postgis;`; create a connection pool in transaction mode and give the API the pool's private connection string with SSL required.
+4. **Valkey.** Create Managed Caching for Valkey in the same VPC with the same trusted sources; set the eviction policy to `noeviction`, because BullMQ queues must never be dropped; give every cache key an expiry so memory stays bounded; connect over TLS.
+5. **Spaces.** Create bucket `adsapp-media` in BLR1 with file listing off and the CDN on; create an access key limited to this bucket; add a CORS rule that allows uploads only from the Adsapp domains; make generated image sizes public-read, keep invoices private and serve them through short-lived signed links.
+6. **Droplets.** Ubuntu LTS with Docker, in BLR1 and the VPC; SSH keys only, no passwords; the monitoring agent on; a non-root deploy user; automatic security updates on.
+7. **Cloud Firewall.** App Droplet: ports 80 and 443 only from Cloudflare's IP ranges, SSH only from the team's IPs. Worker: no public inbound ports at all.
+8. **Cloudflare.** Point `adsapp.in`, `api.adsapp.in` and `admin.adsapp.in` at the app Droplet with the proxy on; SSL mode Full (strict) with a Cloudflare origin certificate on the server's reverse proxy; turn on the managed firewall rules and a rate limit on the OTP endpoint.
+9. **Deploys.** GitHub Actions runs tests, builds one Docker image per merge, pushes it to a container registry, deploys to staging automatically and to production after a manual approval; database migrations run as their own step before new containers start.
+10. **Monitoring.** DigitalOcean alerts for CPU above 80% for 5 minutes, memory above 85%, disk above 80%, and database CPU and connections; Sentry in web, API and worker; UptimeRobot checks the site, API health and admin every minute.
+11. **Restore test.** Before launch, restore the database to a new cluster from a backup and confirm the app runs on it.
+
+### 13.3 Outside services
+
+| Service | Used for | How to set it up and use it correctly | Cost |
+| --- | --- | --- | --- |
+| MSG91 (SMS) | Phone OTP, order alerts to shops | Register the company as a principal entity on a DLT portal on **day 1**, then a 6-letter sender ID (e.g. ADSAPP) and the OTP template; link the DLT IDs in MSG91. 6-digit OTP, 5-minute expiry, max 3 per number per 10 minutes. Until DLT is approved, email OTP is the fallback | About ₹0.15–0.25 per SMS + GST; DLT entity fee on some portals about ₹5,000 + GST ([1](https://echai.ventures/d2c/d2c-whatsapp-sms/which-sms-marketing-platform-should-a-small-business-use), [2](https://richautomate.in/blog/sms-api-pricing-india-2026)) |
+| Transactional email (Amazon SES Mumbai or Brevo) | Email OTP, invoices, order and approval emails | Verify the domain with SPF, DKIM and DMARC; send from `no-reply@adsapp.in`; keep transactional mail separate from any marketing | About ₹0–500 a month at pilot volume |
+| Razorpay | Plan subscriptions, banner payments | Complete company KYC from day 1; build in test mode; create plans through the Subscriptions API; webhook to `/webhooks/razorpay` with a secret; verify every signature; switch keys to live after KYC | Per-payment fee + GST, billed by Razorpay |
+| Google Maps Platform | Map view, place search, address autocomplete | Use browser geolocation for "my location"; separate browser and server keys; restrict the browser key to Adsapp domains and only Maps JavaScript and Places; set daily quotas and a budget alert; cache geocoding results | Free monthly usage, then per request |
+| Firebase Cloud Messaging | Browser push to followers and shops | Create a project and web app, add the VAPID key and a service worker to the PWA, store tokens in PushSubscription, delete tokens that fail. On iPhone, push works only after the user adds Adsapp to the Home Screen | Free |
+| Cloudflare, Sentry, UptimeRobot | Edge security, errors, uptime | Free plans are enough for the pilot | Free |
+| Domain | `adsapp.in` or the brand's choice | Registered in the company's name, DNS on Cloudflare | About ₹1,000–1,200 a year |
+
+### 13.4 Monthly running cost
+
+| Item | Pilot (MVP) | Growth stage |
+| --- | --- | --- |
+| DigitalOcean, incl. 18% GST | ≈ ₹8,700 | ≈ ₹15,000–19,000 |
+| SMS OTP and alerts | ≈ ₹500–1,500 | ≈ ₹2,500–5,000 |
+| Transactional email | ₹0–500 | ≈ ₹500 |
+| Google Maps beyond free usage | ₹0–1,000 | ₹0–3,000 |
+| **Total per month** | **≈ ₹9,000–11,500** | **≈ ₹18,000–27,500** |
+
+Estimates at November 2026 prices and ₹88 per US$; actual bills follow usage. Razorpay fees, the domain and one-time DLT fees are extra.
+
+## 14. 20-day delivery plan
+
+The web MVP — end user app, shop owner dashboard and admin panel with every P0 requirement — goes live on 3 December 2026. Twenty days is tight but workable for a team of three only if the scope above is frozen on day 3 and anything new moves to Phase 2.
+
+&#91;embedded content: 20-day MVP plan · 14 Nov – 3 Dec 2026\]
+
+Work runs in parallel from day 3; staging gets a working build every evening, and the company sees a demo on days 7, 14 and 18.
+
+### Who builds what
+
+| Developer | Days 1–7 (14–20 Nov) | Days 8–14 (21–27 Nov) | Days 15–20 (28 Nov – 3 Dec) |
+| --- | --- | --- | --- |
+| Project lead / backend | DigitalOcean setup, schema, OTP login, shops, items, offers, coupons API | Follow, notifications, queues, orders API, Razorpay plans | Rollups, admin APIs, load test, security checks, production deploy |
+| Frontend developer 1 | Design system, location and radius, feed, list and map, shop page | Follow, coupon wallet, cart, order tracking, notification bell, push | PWA install, cross-device testing, polish |
+| Frontend developer 2 | Owner sign-up, shop registration, items, offers and coupons screens | Orders board with timeline, Redeem scanner, insights charts | Admin panel, subscriptions and payments views, testing |
+
+### What the 20 days depend on
+
+- Company decisions by day 3: plan prices and limits, categories, pilot area, logo and colours.
+- DLT registration and Razorpay KYC started on day 1 in the company's name; if DLT is not approved by launch, phone OTP starts later and email OTP is used meanwhile.
+- Feedback on each demo within 24 hours.
+- No new features after the feature freeze on 28 November (day 15); the last three working days are for testing and fixes only.
+
+### After go-live
+
+| Release | Timing | Scope |
+| --- | --- | --- |
+| Pilot support | 3–17 Dec 2026 | Daily fixes, shop onboarding help, performance tuning |
+| Phase 2a — mobile app | About 8 weeks from mid-December | Android and iOS app with Shop mode on the same API |
+| Phase 2b — growth features | Alongside 2a | Online order payment, reviews, video offers, banner purchase, staff logins, AI Offer Creative Studio |
+
+## 15. Risks, open questions and sign-off
+
+### Risks
+
+| Risk | Impact | Mitigation |
+| --- | --- | --- |
+| 20-day timeline slips | Late launch | Scope frozen on day 3; daily staging builds; demos on days 7, 14, 18; P1 items stay out |
+| DLT approval takes longer than 20 days | No SMS OTP at launch | Start on day 1; email OTP works from day 1 as the fallback |
+| Razorpay KYC delayed | Paid plans cannot be bought online | Start on day 1; a super admin activates plans manually until payments are live |
+| Too few shops at launch | Users do not come back | One dense pilot area; bulk add by CSV; field team signs the first 100–200 shops |
+| Coupon misuse (screenshots, reuse) | Shops lose trust | One claim per user, shop-confirmed redemption only, atomic redeem |
+| Fake or abandoned pay-on-delivery orders | Shops waste time | OTP-verified users only; daily order limit per user; shops can reject; repeated no-shows block the user |
+| Too many notifications | Users unfollow or block push | Daily cap per shop; users can mute a shop |
+| iPhone push needs the Home Screen app | Some iOS users miss alerts | In-app bell always works; prompt to add to Home Screen; native app in Phase 2 |
+| Sudden traffic growth | Slow feed, higher bills | Feed cache, rate limits, the scaling stages in section 12, monthly cost report |
+| Fake or wrong shop listings, since shops go live without admin confirmation | Misleading offers and coupons; users lose trust | Phone and email OTP, shop-front photo, report button with auto-pause at 3 reports, daily spot checks of new shops |
+| False reports from competitors | Genuine shops paused | Only OTP-verified users can report; one report per user per shop; auto-pause needs 3 different users; managers restore within \[N\] hours; repeat false reporters lose the report option |
+
+### Open questions for the company (needed by day 3)
+
+- [ ] Prices for Basic, Premium and the Delivery add-on; Premium coupon limit; confirm that Basic and Premium shops without the add-on can take pickup orders.
+- [ ] Pilot city and area; categories; how many shops per category at launch?
+- [ ] Delivery: does every shop deliver itself, and is there a maximum delivery distance?
+- [ ] Should Free-plan shops appear in the radius feed, or only in search?
+- [ ] Daily notification limit per shop, and whether shops can pay to send more.
+- [ ] Banner price and number of slots per area.
+- [ ] How should very small shops with no smartphone at the counter redeem coupons?
+- [ ] Who is super admin, and how many managers and support staff are needed?
+- [ ] Legal review of the terms of use and privacy policy (and, for Phase 2, the AI content label).
+
+### Sign-off
+
+|  | For the company | For the developer |
+| --- | --- | --- |
+| Name |  | Sharon |
+| Designation |  |  |
+| Signature |  |  |
+| Date |  |  |

@@ -1,0 +1,228 @@
+// Shops and their catalogue: items, offers, coupons and claims.
+
+enum ShopStatus {
+  setting_up
+  going_live
+  live
+  paused
+  suspended
+
+  @@map("shop_status")
+}
+
+/// One shop per owner in the MVP (S-01). Visible to end users only when `live`.
+model Shop {
+  id              String                                @id @default(uuid(7)) @db.Uuid
+  ownerId         String                                @unique @map("owner_id") @db.Uuid
+  areaId          String?                               @map("area_id") @db.Uuid
+  categoryId      String?                               @map("category_id") @db.Uuid
+  name            String
+  /// Public URL segment for share links (U-19).
+  slug            String                                @unique
+  description     String?
+  logo            String? // media keys, rendered through mediaUrl()
+  signboardPhoto  String?                               @map("signboard_photo")
+  bannerImage     String?                               @map("banner_image")
+  photos          String[]                              @default([])
+  location        Unsupported("geography(Point,4326)")?
+  addressLine     String?                               @map("address_line")
+  landmark        String?
+  pincode         String?
+  /// { mon: [{ open: "09:00", close: "21:00" }], …, holidays: ["sun"] } — validated by zod.
+  timings         Json?
+  whatsapp        String?
+  landline        String?
+  gstin           String?
+  fssaiNo         String?                               @map("fssai_no")
+  status          ShopStatus                            @default(setting_up)
+  statusReason    String?                               @map("status_reason")
+  /// Last completed wizard step, so the owner resumes where they stopped.
+  wizardStep      Int                                   @default(0) @map("wizard_step")
+  termsAcceptedAt DateTime?                             @map("terms_accepted_at") @db.Timestamptz(3)
+  publishedAt     DateTime?                             @map("published_at") @db.Timestamptz(3)
+  wentLiveAt      DateTime?                             @map("went_live_at") @db.Timestamptz(3)
+  /// Current effective plan; kept in sync with Subscription by the billing module.
+  planCode        PlanCode                              @default(free) @map("plan_code")
+  pickupEnabled   Boolean                               @default(false) @map("pickup_enabled")
+  deliveryEnabled Boolean                               @default(false) @map("delivery_enabled")
+  deliveryRadiusM Int?                                  @map("delivery_radius_m")
+  deliveryFee     Int?                                  @map("delivery_fee") // paise
+  minOrderValue   Int?                                  @map("min_order_value") // paise
+  followerCount   Int                                   @default(0) @map("follower_count")
+  createdAt       DateTime                              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime                              @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  owner         User             @relation(fields: [ownerId], references: [id])
+  area          Area?            @relation(fields: [areaId], references: [id])
+  category      Category?        @relation(fields: [categoryId], references: [id])
+  items         Item[]
+  offers        Offer[]
+  coupons       Coupon[]
+  couponClaims  CouponClaim[]
+  followers     Follow[]
+  notifications Notification[]
+  orders        Order[]
+  banners       Banner[]
+  subscriptions Subscription[]
+  payments      Payment[]
+  reports       Report[]
+  tickets       SupportTicket[]
+  events        ShopEvent[]
+  dailyStats    ShopDailyStats[]
+
+  @@index([location], type: Gist)
+  @@index([status, categoryId])
+  @@index([areaId, status])
+  @@index([createdAt])
+  @@map("shops")
+}
+
+/// Store catalogue. An "offer item" is an item with offerPrice set (S-06, S-07).
+model Item {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  shopId      String   @map("shop_id") @db.Uuid
+  name        String
+  description String?
+  photo       String?
+  category    String? // the shop's own grouping, e.g. "Sarees"
+  price       Int // paise
+  offerPrice  Int?     @map("offer_price") // paise
+  inStock     Boolean  @default(true) @map("in_stock")
+  isHidden    Boolean  @default(false) @map("is_hidden")
+  sortOrder   Int      @default(0) @map("sort_order")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  shop       Shop        @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  offers     OfferItem[]
+  orderItems OrderItem[]
+
+  @@index([shopId, isHidden])
+  @@map("items")
+}
+
+enum DiscountType {
+  percent
+  flat
+  buy_x_get_y
+  free_item
+
+  @@map("discount_type")
+}
+
+enum OfferStatus {
+  draft
+  active
+  paused
+  ended
+  removed // by a manager (moderation)
+
+  @@map("offer_status")
+}
+
+/// An offer is shown in the feed when status = active and now is inside
+/// [validFrom, validTo] and its shop is live (S-08, U-05).
+model Offer {
+  id            String       @id @default(uuid(7)) @db.Uuid
+  shopId        String       @map("shop_id") @db.Uuid
+  title         String
+  poster        String?
+  discountType  DiscountType @map("discount_type")
+  /// percent: 1–100; flat: paise; unused for buy_x_get_y / free_item.
+  discountValue Int?         @map("discount_value")
+  buyQty        Int?         @map("buy_qty")
+  getQty        Int?         @map("get_qty")
+  terms         String?
+  validFrom     DateTime     @map("valid_from") @db.Timestamptz(3)
+  validTo       DateTime     @map("valid_to") @db.Timestamptz(3)
+  status        OfferStatus  @default(draft)
+  statusReason  String?      @map("status_reason")
+  publishedAt   DateTime?    @map("published_at") @db.Timestamptz(3)
+  /// Set when followers were notified, so a re-publish never notifies twice.
+  notifiedAt    DateTime?    @map("notified_at") @db.Timestamptz(3)
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  shop          Shop              @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  items         OfferItem[]
+  coupon        Coupon?
+  banners       Banner[]
+  notifications Notification[]
+  dailyStats    OfferDailyStats[]
+
+  @@index([shopId, status])
+  @@index([status, validTo])
+  @@map("offers")
+}
+
+model OfferItem {
+  offerId String @map("offer_id") @db.Uuid
+  itemId  String @map("item_id") @db.Uuid
+
+  offer Offer @relation(fields: [offerId], references: [id], onDelete: Cascade)
+  item  Item  @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  @@id([offerId, itemId])
+  @@index([itemId])
+  @@map("offer_items")
+}
+
+/// Coupon template, one per offer (S-09). Claims are capped by totalLimit with
+/// a conditional UPDATE on claimedCount; terms lock at the first claim.
+/// Per-user limit is 1 in the MVP, enforced by the unique key on CouponClaim.
+model Coupon {
+  id            String    @id @default(uuid(7)) @db.Uuid
+  offerId       String    @unique @map("offer_id") @db.Uuid
+  shopId        String    @map("shop_id") @db.Uuid
+  totalLimit    Int       @map("total_limit")
+  claimedCount  Int       @default(0) @map("claimed_count")
+  redeemedCount Int       @default(0) @map("redeemed_count")
+  expiresAt     DateTime  @map("expires_at") @db.Timestamptz(3)
+  isActive      Boolean   @default(true) @map("is_active")
+  lockedAt      DateTime? @map("locked_at") @db.Timestamptz(3)
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  offer  Offer         @relation(fields: [offerId], references: [id], onDelete: Cascade)
+  shop   Shop          @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  claims CouponClaim[]
+
+  @@index([shopId, isActive])
+  @@map("coupons")
+}
+
+enum CouponClaimStatus {
+  issued
+  redeemed
+  expired
+
+  @@map("coupon_claim_status")
+}
+
+/// A user's coupon in the wallet (U-14, U-15). Redeem is one conditional
+/// UPDATE … WHERE status = 'issued' AND shop_id = :shop (S-13).
+model CouponClaim {
+  id           String            @id @default(uuid(7)) @db.Uuid
+  couponId     String            @map("coupon_id") @db.Uuid
+  userId       String            @map("user_id") @db.Uuid
+  shopId       String            @map("shop_id") @db.Uuid
+  /// Short human code typed at the counter.
+  code         String            @unique
+  /// Opaque token encoded in the QR (never the raw claim id).
+  qrToken      String            @unique @map("qr_token")
+  status       CouponClaimStatus @default(issued)
+  expiresAt    DateTime          @map("expires_at") @db.Timestamptz(3)
+  redeemedById String?           @map("redeemed_by_id") @db.Uuid
+  redeemedAt   DateTime?         @map("redeemed_at") @db.Timestamptz(3)
+  createdAt    DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  coupon     Coupon @relation(fields: [couponId], references: [id], onDelete: Cascade)
+  user       User   @relation("ClaimUser", fields: [userId], references: [id], onDelete: Cascade)
+  shop       Shop   @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  redeemedBy User?  @relation("ClaimRedeemer", fields: [redeemedById], references: [id], onDelete: SetNull)
+
+  @@unique([couponId, userId])
+  @@index([userId, status])
+  @@index([shopId, redeemedAt])
+  @@map("coupon_claims")
+}

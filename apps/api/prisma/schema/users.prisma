@@ -1,0 +1,138 @@
+// Accounts, sessions, addresses and devices. Guests have no row; a User is
+// created at the first OTP login. One table for every role.
+
+enum UserRole {
+  user
+  owner
+  super_admin
+  manager
+  support
+
+  @@map("user_role")
+}
+
+enum UserStatus {
+  active
+  blocked
+  deleted
+
+  @@map("user_status")
+}
+
+model User {
+  id              String     @id @default(uuid(7)) @db.Uuid
+  phone           String?    @unique // E.164, e.g. +919876543210
+  phoneVerifiedAt DateTime?  @map("phone_verified_at") @db.Timestamptz(3)
+  email           String?    @unique // stored lower-case
+  emailVerifiedAt DateTime?  @map("email_verified_at") @db.Timestamptz(3)
+  name            String?
+  role            UserRole   @default(user)
+  status          UserStatus @default(active)
+  /// Lost the report option after repeated dismissed reports (U-20a, A-11).
+  canReport       Boolean    @default(true) @map("can_report")
+  /// DPDP consent given at first login (U-20).
+  consentAt       DateTime?  @map("consent_at") @db.Timestamptz(3)
+  lastLoginAt     DateTime?  @map("last_login_at") @db.Timestamptz(3)
+  deletedAt       DateTime?  @map("deleted_at") @db.Timestamptz(3)
+  createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  adminCredential   AdminCredential?
+  sessions          Session[]
+  addresses         Address[]
+  pushSubscriptions PushSubscription[]
+  shop              Shop?
+  follows           Follow[]
+  couponClaims      CouponClaim[]      @relation("ClaimUser")
+  redeemedClaims    CouponClaim[]      @relation("ClaimRedeemer")
+  notifications     Notification[]
+  orders            Order[]
+  orderEvents       OrderStatusEvent[]
+  reports           Report[]           @relation("Reporter")
+  handledReports    Report[]           @relation("ReportHandler")
+  tickets           SupportTicket[]    @relation("TicketCreator")
+  assignedTickets   SupportTicket[]    @relation("TicketAssignee")
+  ticketMessages    TicketMessage[]
+  activityLogs      ActivityLog[]
+  approvalRequests  ApprovalRequest[]  @relation("ApprovalRequester")
+  approvalDecisions ApprovalRequest[]  @relation("ApprovalDecider")
+  reviewedBanners   Banner[]
+  settingsUpdated   Setting[]
+
+  @@index([role, status])
+  @@map("users")
+}
+
+/// Admin-only login factors: email + password (argon2) + OTP (A-01).
+model AdminCredential {
+  userId            String    @id @map("user_id") @db.Uuid
+  passwordHash      String    @map("password_hash")
+  otpRequired       Boolean   @default(true) @map("otp_required")
+  failedAttempts    Int       @default(0) @map("failed_attempts")
+  lockedUntil       DateTime? @map("locked_until") @db.Timestamptz(3)
+  lastLoginIp       String?   @map("last_login_ip")
+  lastLoginAt       DateTime? @map("last_login_at") @db.Timestamptz(3)
+  passwordChangedAt DateTime  @default(now()) @map("password_changed_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("admin_credentials")
+}
+
+/// One row per refresh token. Rotation: each use revokes the row and creates
+/// a successor in the same family; reuse of a revoked token revokes the family.
+model Session {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  userId       String    @map("user_id") @db.Uuid
+  familyId     String    @map("family_id") @db.Uuid
+  tokenHash    String    @unique @map("token_hash")
+  expiresAt    DateTime  @map("expires_at") @db.Timestamptz(3)
+  revokedAt    DateTime? @map("revoked_at") @db.Timestamptz(3)
+  replacedById String?   @map("replaced_by_id") @db.Uuid
+  ip           String?
+  userAgent    String?   @map("user_agent")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
+  @@map("sessions")
+}
+
+/// Saved delivery addresses (U-16, U-18).
+model Address {
+  id        String                                @id @default(uuid(7)) @db.Uuid
+  userId    String                                @map("user_id") @db.Uuid
+  label     String // Home, Work, …
+  line      String
+  landmark  String?
+  area      String
+  pincode   String?
+  location  Unsupported("geography(Point,4326)")?
+  isDefault Boolean                               @default(false) @map("is_default")
+  createdAt DateTime                              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime                              @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  orders Order[]
+
+  @@index([userId])
+  @@map("addresses")
+}
+
+/// Browser push tokens (FCM). Tokens that fail are deleted.
+model PushSubscription {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  fcmToken  String   @unique @map("fcm_token")
+  device    String?
+  userAgent String?  @map("user_agent")
+  lastSeen  DateTime @default(now()) @map("last_seen") @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("push_subscriptions")
+}

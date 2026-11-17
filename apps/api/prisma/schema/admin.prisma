@@ -1,0 +1,123 @@
+// Company operations: support tickets, approvals, activity log, settings.
+
+enum TicketStatus {
+  open
+  in_progress
+  resolved
+
+  @@map("ticket_status")
+}
+
+/// Raised by users or shops (S-16, A-14).
+model SupportTicket {
+  id           String       @id @default(uuid(7)) @db.Uuid
+  number       BigInt       @unique @default(autoincrement())
+  createdById  String       @map("created_by_id") @db.Uuid
+  shopId       String?      @map("shop_id") @db.Uuid
+  subject      String
+  status       TicketStatus @default(open)
+  assignedToId String?      @map("assigned_to_id") @db.Uuid
+  resolvedAt   DateTime?    @map("resolved_at") @db.Timestamptz(3)
+  createdAt    DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  createdBy  User            @relation("TicketCreator", fields: [createdById], references: [id])
+  shop       Shop?           @relation(fields: [shopId], references: [id], onDelete: SetNull)
+  assignedTo User?           @relation("TicketAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  messages   TicketMessage[]
+
+  @@index([status, createdAt])
+  @@index([assignedToId, status])
+  @@index([createdById])
+  @@map("support_tickets")
+}
+
+model TicketMessage {
+  id          String   @id @default(uuid(7)) @db.Uuid
+  ticketId    String   @map("ticket_id") @db.Uuid
+  authorId    String   @map("author_id") @db.Uuid
+  body        String
+  /// Internal notes are visible to admins only.
+  isInternal  Boolean  @default(false) @map("is_internal")
+  attachments String[] @default([])
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  ticket SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  author User          @relation(fields: [authorId], references: [id])
+
+  @@index([ticketId, createdAt])
+  @@map("ticket_messages")
+}
+
+enum ApprovalType {
+  refund
+  remove_content
+  extend_subscription
+  cancel_subscription
+
+  @@map("approval_type")
+}
+
+enum ApprovalStatus {
+  pending
+  approved
+  rejected
+
+  @@map("approval_status")
+}
+
+/// "Request only" actions by managers or support wait for a super admin (A-15).
+model ApprovalRequest {
+  id            String         @id @default(uuid(7)) @db.Uuid
+  type          ApprovalType
+  requestedById String         @map("requested_by_id") @db.Uuid
+  targetType    String         @map("target_type")
+  targetId      String         @map("target_id")
+  /// Action parameters, e.g. { amount: 49900 } for a refund.
+  payload       Json?
+  reason        String
+  status        ApprovalStatus @default(pending)
+  decidedById   String?        @map("decided_by_id") @db.Uuid
+  decidedAt     DateTime?      @map("decided_at") @db.Timestamptz(3)
+  decisionNote  String?        @map("decision_note")
+  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  requestedBy User  @relation("ApprovalRequester", fields: [requestedById], references: [id])
+  decidedBy   User? @relation("ApprovalDecider", fields: [decidedById], references: [id])
+
+  @@index([status, createdAt])
+  @@map("approval_requests")
+}
+
+/// Who did what, with before/after values (A-16, rule 10). Kept 1 year.
+model ActivityLog {
+  id         BigInt   @id @default(autoincrement())
+  actorId    String?  @map("actor_id") @db.Uuid // null = system job
+  action     String // e.g. "shop.pause", "order.status", "payment.refund"
+  targetType String   @map("target_type")
+  targetId   String   @map("target_id")
+  before     Json?
+  after      Json?
+  ip         String?
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([actorId, createdAt])
+  @@index([targetType, targetId])
+  @@index([createdAt])
+  @@map("activity_logs")
+}
+
+/// System settings editable by a super admin (A-09), e.g. delivery add-on
+/// price, daily follower-notification cap, coupon grace days.
+model Setting {
+  key         String   @id
+  value       Json
+  updatedById String?  @map("updated_by_id") @db.Uuid
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  updatedBy User? @relation(fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@map("settings")
+}

@@ -1,0 +1,71 @@
+// Events in, rollups out (PRD §12 rule 5). Raw events are written in batches
+// by the worker; a job every 15 minutes rolls them up; charts read rollups only.
+
+enum ShopEventType {
+  visit
+  offer_view
+  coupon_click
+  item_click
+  follow
+  claim
+  redeem
+  order
+
+  @@map("shop_event_type")
+}
+
+/// Raw analytics events. Visits are de-duplicated per user/device per shop per
+/// day before insert (Valkey). Monthly partitioning can be added at the Scale
+/// stage without changing this shape.
+model ShopEvent {
+  id        BigInt        @id @default(autoincrement())
+  shopId    String        @map("shop_id") @db.Uuid
+  /// User id when logged in, otherwise an anonymous device id.
+  actorKey  String        @map("actor_key")
+  type      ShopEventType
+  /// Offer, item, coupon or order the event is about.
+  refId     String?       @map("ref_id") @db.Uuid
+  createdAt DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  @@index([shopId, createdAt])
+  @@index([createdAt])
+  @@map("shop_events")
+}
+
+/// Daily totals per shop for the insights charts (S-14).
+model ShopDailyStats {
+  shopId         String   @map("shop_id") @db.Uuid
+  date           DateTime @db.Date // Asia/Kolkata calendar day
+  newFollowers   Int      @default(0) @map("new_followers")
+  followersTotal Int      @default(0) @map("followers_total")
+  visitors       Int      @default(0)
+  couponClicks   Int      @default(0) @map("coupon_clicks")
+  itemClicks     Int      @default(0) @map("item_clicks")
+  claims         Int      @default(0)
+  redemptions    Int      @default(0)
+  orders         Int      @default(0)
+  buyers         Int      @default(0)
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  @@id([shopId, date])
+  @@map("shop_daily_stats")
+}
+
+/// Daily totals per offer (S-15).
+model OfferDailyStats {
+  offerId      String   @map("offer_id") @db.Uuid
+  date         DateTime @db.Date
+  views        Int      @default(0)
+  couponClicks Int      @default(0) @map("coupon_clicks")
+  claims       Int      @default(0)
+  redemptions  Int      @default(0)
+  orders       Int      @default(0)
+
+  offer Offer @relation(fields: [offerId], references: [id], onDelete: Cascade)
+
+  @@id([offerId, date])
+  @@map("offer_daily_stats")
+}
