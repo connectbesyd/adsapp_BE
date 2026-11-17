@@ -1,0 +1,155 @@
+import { ErrorCode } from '@adsapp/shared';
+import type { AppError } from '../../common/errors/app-error';
+import type { RateLimitService } from '../../common/rate-limit/rate-limit.service';
+import type { PrismaService } from '../../infra/prisma/prisma.service';
+import { argOf } from '../../testing/mock-args';
+import type { GoogleIdentityService } from './google/google-identity.service';
+import type { OtpService } from './otp/otp.service';
+import type { TokenService } from './tokens/token.service';
+import { UserAuthService } from './user-auth.service';
+
+const client = { ip: '1.2.3.4', userAgent: 'jest' };
+const GOOGLE = { sub: 'g-123', email: 'asha@gmail.com', name: 'Asha' };
+
+type Row = Record<string, unknown> & { id: string };
+
+describe('UserAuthService (U-11)', () => {
+  let bySub: Row | null;
+  let byEmail: Row | null;
+  let byPhone: Row | null;
+  const user = {
+    findUnique: jest.fn(
+      ({ where }: { where: { googleSub?: string; email?: string; phone?: string } }) =>
+        Promise.resolve(where.googleSub ? bySub : where.phone ? byPhone : byEmail),
+    ),
+    update: jest.fn(),
+    create: jest.fn(),
+  };
+  const otp = { send: jest.fn(), verify: jest.fn() };
+  const tokens = {
+    issue: jest.fn().mockResolvedValue({
+      accessToken: 'at',
+      expiresIn: 900,
+      refreshToken: 'rt',
+      refreshExpiresAt: new Date(),
+      userId: 'u1',
+    }),
+  };
+  const rateLimit = { consumePerIp: jest.fn() };
+  const google = { verify: jest.fn() };
+  let service: UserAuthService;
+  const errorCode = (promise: Promise<unknown>) => promise.catch((e: AppError) => e.code);
+  const account = (row: Partial<Row> = {}): Row => ({
+    id: 'u1',
+    role: 'user',
+    status: 'active',
+    name: null,
+    phone: null,
+    email: GOOGLE.email,
+    googleSub: null,
+    emailVerifiedAt: null,
+    phoneVerifiedAt: null,
+    ...row,
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    bySub = null;
+    byEmail = null;
+    byPhone = null;
+    google.verify.mockResolvedValue(GOOGLE);
+    user.create.mockImplementation(({ data }: { data: Row }) =>
+      Promise.resolve({ ...account(), ...data }),
+    );
+    user.update.mockResolvedValue(account());
+    service = new UserAuthService(
+      { user } as unknown as PrismaService,
+      otp as unknown as OtpService,
+      tokens as unknown as TokenService,
+      rateLimit as unknown as RateLimitService,
+      google as unknown as GoogleIdentityService,
+    );
+  });
+
+  describe('OTP login', () => {
+    it('creates the account at the first login with the contact verified and consent recorded', async () => {
+      const outcome = await service.verifyOtp(
+        { channel: 'sms', phone: '+919000000001' },
+        '123456',
+        client,
+      );
+      expect(otp.verify).toHaveBeenCalledWith(
+        { purpose: 'login', channel: 'sms', to: '+919000000001' },
+        '123456',
+      );
+      const { data } = argOf<{ data: Row }>(user.create);
+      expect(data.phoneVerifiedAt).toBeInstanceOf(Date);
+      expect(data.consentAt).toBeInstanceOf(Date);
+      expect(outcome.result.isNewUser).toBe(true);
+    });
+
+    it('refuses admins and blocked accounts', async () => {
+      byPhone = account({ role: 'support' });
+      await expect(
+        errorCode(service.verifyOtp({ channel: 'sms', phone: '+919000000001' }, '1', client)),
+      ).resolves.toBe(ErrorCode.ADMIN_LOGIN_REQUIRED);
+      byPhone = account({ status: 'blocked' });
+      await expect(
+        errorCode(service.verifyOtp({ channel: 'sms', phone: '+919000000001' }, '1', client)),
+      ).resolves.toBe(ErrorCode.ACCOUNT_BLOCKED);
+      expect(tokens.issue).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Continue with Google', () => {
+    it('creates a new account with the Google email, id and name', async () => {
+      const outcome = await service.loginWithGoogle('id-token', client);
+
+      const { data } = argOf<{ data: Row }>(user.create);
+      expect(data).toMatchObject({ email: GOOGLE.email, googleSub: 'g-123', name: 'Asha' });
+      expect(data.emailVerifiedAt).toBeInstanceOf(Date);
+      expect(data.consentAt).toBeInstanceOf(Date);
+      expect(outcome.result.isNewUser).toBe(true);
+    });
+
+    it('logs in the account already linked to this Google id', async () => {
+      bySub = account({ googleSub: 'g-123', email: 'old@gmail.com' });
+      const outcome = await service.loginWithGoogle('id-token', client);
+
+      expect(user.create).not.toHaveBeenCalled();
+      expect(argOf(user.update)).toMatchObject({ where: { id: 'u1' } });
+      expect(outcome.result.isNewUser).toBe(false);
+    });
+
+    it('links an existing email account (e.g. an owner who used email OTP) to Google', async () => {
+      byEmail = account({ id: 'u5', role: 'owner', name: 'Kept name' });
+      await service.loginWithGoogle('id-token', client);
+
+      const { where, data } = argOf<{ where: Row; data: Row }>(user.update);
+      expect(where).toEqual({ id: 'u5' });
+      expect(data.googleSub).toBe('g-123');
+      expect(data.emailVerifiedAt).toBeInstanceOf(Date);
+      expect(data).not.toHaveProperty('name');
+    });
+
+    it('refuses an email already linked to a different Google account', async () => {
+      byEmail = account({ googleSub: 'g-other' });
+      await expect(errorCode(service.loginWithGoogle('id-token', client))).resolves.toBe(
+        ErrorCode.EMAIL_IN_USE,
+      );
+    });
+
+    it('refuses admin accounts', async () => {
+      byEmail = account({ role: 'super_admin' });
+      await expect(errorCode(service.loginWithGoogle('id-token', client))).resolves.toBe(
+        ErrorCode.ADMIN_LOGIN_REQUIRED,
+      );
+    });
+
+    it('does not touch the database when Google rejects the token', async () => {
+      google.verify.mockRejectedValue(new Error('GOOGLE_TOKEN_INVALID'));
+      await expect(service.loginWithGoogle('bad', client)).rejects.toThrow('GOOGLE_TOKEN_INVALID');
+      expect(user.findUnique).not.toHaveBeenCalled();
+    });
+  });
+});

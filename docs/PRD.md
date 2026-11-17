@@ -24,8 +24,8 @@ Most small shops promote offers through walk-in footfall, word of mouth and What
 
 ### Solution
 
-- **End users:** open Adsapp on any device, allow location, choose a radius up to 30 km, and see banners, nearby shops, offers and coupons, nearest first. Follow shops to get their new offers as notifications. Log in by phone or email OTP only to order or claim a coupon.
-- **Shop owners:** verify their phone and email by OTP, register the shop with full details and go live at once, add offers, coupons and in-store items, take orders, redeem coupons by code or QR, and track followers, visitors, clicks and buyers on charts.
+- **End users:** open Adsapp on any device, allow location, choose a radius up to 30 km, and see banners, nearby shops, offers and coupons, nearest first. Follow shops to get their new offers as notifications. Log in by phone OTP, email OTP or Google only to order or claim a coupon.
+- **Shop owners:** verify their phone by OTP and their email with Google (or an email OTP), register the shop with full details and go live at once, add offers, coupons and in-store items, take orders, redeem coupons by code or QR, and track followers, visitors, clicks and buyers on charts.
 - **Company admins:** three roles — super admin, manager and support — monitor and moderate shops, manage plans, subscriptions and payments, and help users.
 - **Premium shops (Phase 2):** the AI Offer Creative Studio turns an offer into a poster or banner, paid per image with credits.
 
@@ -119,6 +119,7 @@ Adsapp earns from monthly shop plans, the Delivery add-on, extra banner slots an
 | Offer banners in the area feed | 0 | 0 | 3 |
 | Priority ranking in search | No | No | Yes |
 | Pickup orders | No | Yes | Yes |
+| Logins: owner (shop admin) + staff | Owner only | Owner + 1 staff | Owner + 1 staff |
 | Home delivery | No | Delivery add-on | Delivery add-on |
 | Followers notified of new offers | — | Yes | Yes |
 | Insights charts | Visitors and followers | All charts | All charts |
@@ -157,7 +158,7 @@ End users browse freely and log in only at the moment of value — follow, claim
 4. See banners for that area first, then offers and coupons, and the shops running them, nearest first; switch between list and map; filter by category, offers only, coupons only, open now.
 5. Tap a coupon or a shop to open the shop page: all its offers, coupons and items, with items on offer listed first; filter and sort them. A Report button on every shop and offer lets users flag fake or unwanted stores.
 6. Tap **Follow**. From now on, every new offer or coupon from that shop arrives as a notification (in-app bell, plus browser push if allowed).
-7. Tap **Get coupon** or **Order**. If not logged in, verify a phone number or email by OTP, then return to the same screen.
+7. Tap **Get coupon** or **Order**. If not logged in, verify a phone number or email by OTP, or continue with Google, then return to the same screen.
 8. Coupon: it appears in the wallet with a unique code and QR. At the counter the shop owner scans the QR or types the code in the dashboard; it is redeemed instantly on every device.
 9. Order: add items to the cart, choose delivery or pickup, place the order (paid on delivery or at the shop in the MVP), and follow its status on the order timeline.
 
@@ -187,7 +188,7 @@ One responsive web app serves phones (from 360 px), tablets and laptops and inst
 | ID | Requirement | Acceptance criteria | Priority |
 | --- | --- | --- | --- |
 | U-01 | Responsive on every device | Layouts for phone, tablet and laptop; bottom navigation on phones, side navigation on laptops | P0 |
-| U-02 | Location | Browser GPS on consent; if denied or on a laptop, type an area or drop a pin; last location remembered on the device | P0 |
+| U-02 | Location | Browser GPS on consent; if denied or on a laptop, type an area or drop a pin; logged-in users can also pick one of their saved locations; last location remembered on the device | P0 |
 | U-03 | Radius selector | 1, 3, 5, 10, 20, 30 km; default 5 km; server rejects anything above 30 km | P0 |
 | U-04 | Area banners first | Active banners whose area overlaps the user's radius show at the top, rotating; tap opens the shop or offer | P0 |
 | U-05 | Offers and coupons feed | Live offers and coupons from live shops inside the radius, nearest first, distance shown; 20 per page, infinite scroll | P0 |
@@ -196,14 +197,14 @@ One responsive web app serves phones (from 360 px), tablets and laptops and inst
 | U-08 | Shop page | Photos, logo, timings, open/closed now, map, call and WhatsApp, follower count, Follow button, offers, coupons and items | P0 |
 | U-09 | Offer items first | Items on offer listed before other items; filter by category and price; sort by price or discount | P0 |
 | U-10 | Guest browsing | Everything above works without login | P0 |
-| U-11 | OTP login at moment of value | Phone (SMS OTP) or email OTP asked only on Follow, Get coupon or Order; user returns to the same screen | P0 |
+| U-11 | Login at moment of value | Phone (SMS OTP), email OTP or Continue with Google, asked only on Follow, Get coupon or Order; user returns to the same screen | P0 |
 | U-12 | Follow and unfollow shops | One tap; followed shops listed in the profile | P0 |
 | U-13 | Notifications from followed shops | New offer or coupon from a followed shop creates an in-app notification (bell with unread count) and a browser push if allowed; tap opens the offer | P0 |
 | U-14 | Claim coupon | One coupon per user per offer; blocked when the limit is reached or the offer expired; claim counted for the shop | P0 |
 | U-15 | Coupon wallet | Active, redeemed and expired coupons; each active one shows its code and QR; shows the shop's distance and timings | P0 |
 | U-16 | Cart and order | Cart from one shop at a time; quantity; delivery (saved address) or pickup; note to shop; order placed with payment on delivery or at the shop | P0 |
 | U-17 | Order tracking | Order list and detail with a status timeline: placed, accepted, preparing, ready or out for delivery, delivered or picked up, cancelled or rejected | P0 |
-| U-18 | Profile | Name, phone, email, saved addresses, followed shops, notification settings, delete account | P0 |
+| U-18 | Profile | Name, phone, email, saved locations (Home, Work, …: a map pin plus address, used to browse nearby shops and as delivery addresses), followed shops, notification settings, delete account | P0 |
 | U-19 | Share | Share a shop or offer link on WhatsApp; shared link opens the page directly | P0 |
 | U-20 | Consent and privacy | Consent at first login; privacy policy; account deletion removes personal data | P0 |
 | U-20a | Report a fake or unwanted shop | Report button on every shop page and offer. Reasons: fake shop, shop not at this location, offer or coupon not honoured, banned or wrong items, offensive content, duplicate, other (with a note and optional photo). OTP login required; one report per user per shop every 30 days. The user sees "Thanks, our team will check" and is told the outcome. Reports from 3 different users pause the shop automatically until a manager reviews it | P0 |
@@ -222,14 +223,14 @@ Shop owners register themselves and go live automatically 1 hour after publishin
 **Step 1 — Verify the owner (about 1 minute)**
 
 1. Enter the mobile number. Adsapp first checks whether it is already registered: if it is, the owner sees "This number already has a shop on Adsapp" with **Log in instead**, and no OTP is sent. If not, the SMS OTP is sent and the owner types the 6 digits.
-2. Enter the email address. The same check runs first: a registered email shows **Log in instead**. If not, the email OTP is sent and the owner types the 6 digits.
+2. Verify the email: tap **Continue with Google** (preferred, one tap), or enter the email address and type the 6-digit email OTP. The same check runs first: an email or Google account that is already registered shows **Log in instead**.
 
-Both must be verified before the shop form opens. In the MVP each phone number and each email can own one shop.
+Both the phone and the email must be verified before the shop form opens. In the MVP each phone number and each email can own one shop.
 
 **Step 2 — Shop details wizard (4–6 minutes, progress bar, saved after every step)**
 
-1. **Basics:** shop name, category picked from icons, short description, logo (optional), GSTIN (optional), FSSAI number (shown for food shops).
-2. **Location:** a "Use my location" button drops the pin; the owner drags to adjust, and the address fills in automatically.
+1. **Basics:** shop name, category picked from icons, short description, logo (optional). No registration documents (GSTIN, FSSAI) are collected.
+2. **Location:** a "Use my location" button drops the pin from the phone's GPS, or the owner searches for the place; the owner drags to adjust, and the address fills in automatically. The shop's area is assigned automatically from the pin.
 3. **Photos:** "Take a photo of your shop front with the name board visible." On a phone the camera opens directly. This photo is required. The owner can also add a banner image for the top of the shop page and up to \[N\] more photos.
 4. **Timings and contact:** opening hours per day (default 9 AM–9 PM), weekly holiday, WhatsApp number prefilled from the verified phone, optional landline.
 5. **Orders:** pickup on or off; delivery radius, fee and minimum order value. These apply only on a paid plan, and home delivery needs the Delivery add-on.
@@ -277,7 +278,7 @@ Tapping **Publish my shop** starts a 1-hour wait; when it ends, the shop goes li
 
 | ID | Requirement | Acceptance criteria | Priority |
 | --- | --- | --- | --- |
-| S-01 | Owner sign-up | Phone OTP and email OTP, both required; one phone and one email per shop in the MVP; an already-registered phone or email is caught before any OTP is sent, with Log in instead | P0 |
+| S-01 | Owner sign-up | Phone OTP required, plus the email verified by Continue with Google or email OTP; one phone and one email per shop in the MVP; an already-registered phone or email is caught before any OTP is sent, with Log in instead | P0 |
 | S-02 | Shop registration | Name, category, area, address, map pin, timings, up to \[N\] photos, logo, contact, delivery radius and fee, pickup on/off; plus orders and delivery settings, collected through the shop details wizard; the shop goes live automatically 1 hour after the owner taps Publish (Shop registration, above) | P0 |
 | S-03 | Shop status | One status card: setting up, going live (with countdown), live, paused, suspended | P0 |
 | S-04 | Plan and payment | Free, Basic, Premium through Razorpay subscription; GST invoice by email; auto-renewal; downgrade after a \[N\]-day grace period | P0 |
@@ -294,7 +295,7 @@ Tapping **Publish my shop** starts a 1-hour wait; when it ends, the shop goes li
 | S-15 | Per-offer stats | Views, coupon clicks, claims, redemptions, orders per offer | P0 |
 | S-16 | Support tickets | Raise a ticket and see replies | P0 |
 | S-17 | Banner slot purchase | Choose area and dates, pay, banner goes to admin review | P1 |
-| S-18 | Staff logins | Separate counter staff who can only redeem and handle orders | P1 |
+| S-18 | Staff logins | The owner is the shop admin and adds staff logins within the plan limit (Free 0, Basic 1, Premium 1). Staff log in with their own phone or Google and can manage items, offers and coupons, handle orders and redeem coupons; they cannot change the shop profile, plan or payments, see insights, or manage staff. Removing a staff member ends their access at once | P0 |
 | S-19 | AI Offer Creative Studio | Section 9 | P1 |
 
 "Buyers" counts unique users who placed a delivered order or redeemed a coupon at the shop in the period.
@@ -400,10 +401,10 @@ One PostgreSQL database holds every table; locations are PostGIS points so radiu
 | --- | --- | --- |
 | User | id, phone, phone\_verified\_at, email, email\_verified\_at, name, role (user, owner, super\_admin, manager, support), status, created\_at | Phone and email each unique; guests have no row |
 | AdminCredential | user\_id, password\_hash, otp\_required, last\_login\_ip | Admin roles only |
-| Address | user\_id, label, line, area, location (point), is\_default | Saved delivery addresses |
+| Address | user\_id, label, location (point, required), line, area, landmark, pincode, is\_default | Saved locations: browse from them and deliver to them |
 | City / Area | city, area, boundary or centre point, is\_active | Pilot area first |
 | Category | name, icon, sort\_order |  |
-| Shop | owner\_id, area\_id, category\_id, name, location (point), timings, photos, signboard\_photo, status (setting up, going live, live, paused, suspended), status\_reason, published\_at, went\_live\_at, gstin, fssai\_no, delivery\_radius\_km, delivery\_fee, pickup\_enabled, follower\_count | Visible only when live |
+| Shop | owner\_id, area\_id, category\_id, name, location (point), timings, photos, signboard\_photo, status (setting up, going live, live, paused, suspended), status\_reason, published\_at, went\_live\_at, delivery\_radius\_km, delivery\_fee, pickup\_enabled, follower\_count | Visible only when live |
 | Plan / Subscription | limits; shop\_id, plan\_id, razorpay\_subscription\_id, status, current\_period\_end, delivery\_addon\_active |  |
 | Payment | for (subscription, banner), amount, gst, method, razorpay\_payment\_id, status, invoice\_url |  |
 | Item | shop\_id, name, photo, category, price, offer\_price, in\_stock, is\_hidden | Offer items = offer\_price not null |
@@ -469,7 +470,7 @@ Browsers load pages through Cloudflare and images straight from the Spaces CDN. 
 | Cache and queues | DigitalOcean Managed Caching for Valkey (Redis-compatible) | Feed cache, OTP and rate-limit counters, job queues |
 | Files | DigitalOcean Spaces with built-in CDN | Photos, posters, banners, invoices |
 | Edge | Cloudflare (free plan) | DNS, SSL, firewall, caching of static files |
-| Login | SMS OTP via MSG91, email OTP via a transactional email service, JWT access + refresh tokens |  |
+| Login | SMS OTP via MSG91, email OTP via a transactional email service, Sign in with Google (Google Identity Services), JWT access + refresh tokens |  |
 | Payments | Razorpay Subscriptions and Payments | Plans and banner slots |
 | Maps | Browser geolocation, Google Maps JavaScript API and Places |  |
 | Push | Firebase Cloud Messaging web push | Follower notifications, new-order alerts |
@@ -584,7 +585,7 @@ Work runs in parallel from day 3; staging gets a working build every evening, an
 | --- | --- | --- |
 | Pilot support | 3–17 Dec 2026 | Daily fixes, shop onboarding help, performance tuning |
 | Phase 2a — mobile app | About 8 weeks from mid-December | Android and iOS app with Shop mode on the same API |
-| Phase 2b — growth features | Alongside 2a | Online order payment, reviews, video offers, banner purchase, staff logins, AI Offer Creative Studio |
+| Phase 2b — growth features | Alongside 2a | Online order payment, reviews, video offers, banner purchase, AI Offer Creative Studio |
 
 ## 15. Risks, open questions and sign-off
 
@@ -601,7 +602,7 @@ Work runs in parallel from day 3; staging gets a working build every evening, an
 | Too many notifications | Users unfollow or block push | Daily cap per shop; users can mute a shop |
 | iPhone push needs the Home Screen app | Some iOS users miss alerts | In-app bell always works; prompt to add to Home Screen; native app in Phase 2 |
 | Sudden traffic growth | Slow feed, higher bills | Feed cache, rate limits, the scaling stages in section 12, monthly cost report |
-| Fake or wrong shop listings, since shops go live without admin confirmation | Misleading offers and coupons; users lose trust | Phone and email OTP, shop-front photo, report button with auto-pause at 3 reports, daily spot checks of new shops |
+| Fake or wrong shop listings, since shops go live without admin confirmation | Misleading offers and coupons; users lose trust | Verified phone and email (OTP or Google), shop-front photo, report button with auto-pause at 3 reports, daily spot checks of new shops |
 | False reports from competitors | Genuine shops paused | Only OTP-verified users can report; one report per user per shop; auto-pause needs 3 different users; managers restore within \[N\] hours; repeat false reporters lose the report option |
 
 ### Open questions for the company (needed by day 3)

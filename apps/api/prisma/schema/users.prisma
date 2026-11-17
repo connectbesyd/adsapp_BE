@@ -3,7 +3,10 @@
 
 enum UserRole {
   user
+  /// Registered a shop; the shop's admin (S-01).
   owner
+  /// Shop staff login added by the owner (S-18); see ShopStaff.
+  staff
   super_admin
   manager
   support
@@ -25,6 +28,8 @@ model User {
   phoneVerifiedAt DateTime?  @map("phone_verified_at") @db.Timestamptz(3)
   email           String?    @unique // stored lower-case
   emailVerifiedAt DateTime?  @map("email_verified_at") @db.Timestamptz(3)
+  /// Google account id (`sub` of the ID token) after "Continue with Google".
+  googleSub       String?    @unique @map("google_sub")
   name            String?
   role            UserRole   @default(user)
   status          UserStatus @default(active)
@@ -42,6 +47,8 @@ model User {
   addresses         Address[]
   pushSubscriptions PushSubscription[]
   shop              Shop?
+  staffOf           ShopStaff?         @relation("StaffMember")
+  staffAdded        ShopStaff[]        @relation("StaffAddedBy")
   follows           Follow[]
   couponClaims      CouponClaim[]      @relation("ClaimUser")
   redeemedClaims    CouponClaim[]      @relation("ClaimRedeemer")
@@ -100,19 +107,24 @@ model Session {
   @@map("sessions")
 }
 
-/// Saved delivery addresses (U-16, U-18).
+/// A user's saved locations (U-18): "Home", "Work", "Mom's place"… Picked
+/// to browse nearby shops from (instead of current GPS) and as the delivery
+/// address for orders (U-16). The map pin is required; the address text is
+/// filled from the pin (reverse geocoding in the browser) and edited by the
+/// user. Orders check line/area are present before delivery and keep a copy.
+/// Insert/update with $executeRaw (the location column is PostGIS).
 model Address {
-  id        String                                @id @default(uuid(7)) @db.Uuid
-  userId    String                                @map("user_id") @db.Uuid
+  id        String                               @id @default(uuid(7)) @db.Uuid
+  userId    String                               @map("user_id") @db.Uuid
   label     String // Home, Work, …
-  line      String
+  line      String?
   landmark  String?
-  area      String
+  area      String? // locality name, e.g. "Kakkanad"
   pincode   String?
-  location  Unsupported("geography(Point,4326)")?
-  isDefault Boolean                               @default(false) @map("is_default")
-  createdAt DateTime                              @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt DateTime                              @updatedAt @map("updated_at") @db.Timestamptz(3)
+  location  Unsupported("geography(Point,4326)")
+  isDefault Boolean                              @default(false) @map("is_default")
+  createdAt DateTime                             @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime                             @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
   orders Order[]

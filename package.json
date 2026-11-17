@@ -18,7 +18,8 @@
     "db:deploy": "pnpm --filter api db:deploy",
     "db:seed": "pnpm --filter api db:seed",
     "db:reset": "pnpm --filter api db:reset",
-    "db:generate": "pnpm --filter api db:generate"
+    "db:generate": "pnpm --filter api db:generate",
+    "admin:create": "pnpm --filter api admin:create"
   },
   "devDependencies": {
     "prettier": "3.10.1",

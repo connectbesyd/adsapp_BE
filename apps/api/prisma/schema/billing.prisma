@@ -18,6 +18,8 @@ model Plan {
   maxOfferItems        Int      @map("max_offer_items")
   maxCoupons           Int      @map("max_coupons")
   maxBanners           Int      @map("max_banners")
+  /// Staff logins besides the owner (S-18): Free 0, Basic 1, Premium 1.
+  maxStaff             Int      @default(0) @map("max_staff")
   pickupOrders         Boolean  @map("pickup_orders")
   deliveryAddonAllowed Boolean  @map("delivery_addon_allowed")
   priorityRanking      Boolean  @map("priority_ranking")

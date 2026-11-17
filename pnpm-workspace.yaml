@@ -4,6 +4,7 @@ packages:
 allowBuilds:
   '@parcel/watcher': true
   '@prisma/engines': true
+  argon2: true
   '@scarf/scarf': false # telemetry only
   esbuild: true
   msgpackr-extract: true

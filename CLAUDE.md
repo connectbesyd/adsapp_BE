@@ -10,7 +10,7 @@ Adsapp is a location-based local shop discovery and offers platform with three s
 - **Shop owners** — dashboard inside the same web app (`/shop/*`). Register with phone + email OTP, publish the shop (live 1 hour later, no admin approval), add offer items, offers and coupons within plan limits, take orders, redeem coupons by QR or code, see insights charts.
 - **Company admins** — separate admin app. Roles: `super_admin`, `manager`, `support`. Monitor shops, handle reports, manage plans, subscriptions and payments.
 
-**Deadline:** web MVP live on **3 December 2026**. Build only **P0** requirements. P1/P2 (native apps, AI Offer Creative Studio, online order payment, reviews, video offers, staff logins) are Phase 2 — do not build them unless asked.
+**Deadline:** web MVP live on **3 December 2026**. Build only **P0** requirements. P1/P2 (native apps, AI Offer Creative Studio, online order payment, reviews, video offers) are Phase 2 — do not build them unless asked.
 
 Requirement IDs in the PRD: `U-xx` end user, `S-xx` shop owner, `A-xx` admin, `AI-xx` AI Studio (Phase 2). Reference them in commit messages and PR titles, e.g. `feat(coupons): atomic redeem [S-13]`.
 
@@ -49,6 +49,7 @@ pnpm db:seed           # categories, pilot area, plans, demo shops
 pnpm dev               # shared (watch) + API via turbo
 pnpm --filter api dev  # API only (worker: pnpm --filter api dev:worker)
 pnpm typecheck && pnpm lint && pnpm test   # run before saying a task is done
+ADMIN_EMAIL=… ADMIN_PASSWORD=… pnpm admin:create   # create/reset an admin (A-01 login needs password + email OTP)
 ```
 
 Local host ports: API 4000, Postgres **5434**, Valkey **6380**, S3 (SeaweedFS) 9000, filer UI 8888, Mailpit SMTP 1025 / UI 8025. Postgres and Valkey use non-default host ports to avoid clashing with local installs.
@@ -62,7 +63,7 @@ If a script above does not exist yet, add it to the right `package.json` instead
 - **Database:** PostgreSQL + PostGIS, Prisma ORM (v7: URL in `apps/api/prisma.config.ts`, `@prisma/adapter-pg` driver adapter, client generated to `src/generated/prisma` — import `PrismaClient` from there, not `@prisma/client`). Geography columns are `Unsupported("geography(Point,4326)")` and are queried with `$queryRaw` tagged templates only — never string-concatenated SQL.
 - **Cache and queues:** Valkey (Redis protocol) via `ioredis`; background jobs with BullMQ.
 - **Files:** DigitalOcean Spaces (S3 API, `@aws-sdk/client-s3`), pre-signed PUT uploads from the browser; SeaweedFS (S3 API) locally — MinIO images are no longer published on Docker Hub.
-- **Auth:** SMS OTP (MSG91) and email OTP (SMTP: Mailpit locally, SES/Brevo in production). JWT access token (15 min) + rotating refresh token in an httpOnly, Secure, SameSite=Lax cookie. Admins: email + password (argon2) + OTP.
+- **Auth:** SMS OTP (MSG91; until DLT approval codes are logged and test numbers in `OTP_TEST_PHONES` use `OTP_TEST_CODE`), email OTP (SMTP: Mailpit locally, SES/Brevo in production) and Sign in with Google (ID token verified with `google-auth-library` against `GOOGLE_CLIENT_IDS`). JWT access token (15 min) + rotating refresh token in an httpOnly, Secure, SameSite=Lax cookie. Admins: email + password (argon2) + OTP.
 - **Payments:** Razorpay Subscriptions (plans, Delivery add-on) and one-time payments (extra banner slots).
 - **Push:** Firebase Cloud Messaging web push. **Maps:** Google Maps JavaScript API + Places, browser only.
 - **Web:** Next.js App Router, Tailwind CSS, TanStack Query, react-hook-form + zod.
@@ -70,15 +71,16 @@ If a script above does not exist yet, add it to the right `package.json` instead
 
 ## Domain rules — enforce on the server, never trust the client
 
-1. **Radius search.** Allowed radii 1, 3, 5, 10, 20, 30 km; anything above 30 km → 400. Return only shops with status `live`, offers that are live and inside their validity window, active coupons and active banners, nearest first, 20 per page. Use `ST_DWithin` + `ST_Distance` on a GiST-indexed geography column. Cache by rounded location (~1 km) + radius + filters in Valkey for 60 s.
-2. **Shop owner sign-up.** Phone OTP **and** email OTP are both required. Check that the phone/email is not already registered **before** sending an OTP; if it is, return `ALREADY_REGISTERED` so the UI shows "Log in instead". One phone and one email per shop in the MVP. No admin approval step.
-3. **Shop lifecycle.** `setting_up → going_live → live`; `live ↔ paused`; any → `suspended`. "Publish my shop" sets `going_live` + `publishedAt` and enqueues a delayed job `shop.go-live` (delay `SHOP_GO_LIVE_DELAY_MINUTES`, default 60). The job sets `live` only if the status is still `going_live`. Edits during the wait never restart the timer.
+1. **Radius search.** The browser sends `lat/lng` (current GPS, a typed place, a dropped pin, or one of the user's saved locations); the server never stores a guest's location. Allowed radii 1, 3, 5, 10, 20, 30 km; anything above 30 km → 400. Return only shops with status `live`, offers that are live and inside their validity window, active coupons and active banners, nearest first, 20 per page. Use `ST_DWithin` + `ST_Distance` on a GiST-indexed geography column. Cache by rounded location (~1 km) + radius + filters in Valkey for 60 s.
+2. **Shop owner sign-up.** Phone OTP is required, then the email is verified by **Continue with Google** (preferred) or email OTP. Check that the phone/email/Google account is not already registered **before** sending an OTP; if it is, return `ALREADY_REGISTERED` so the UI shows "Log in instead". One phone and one email per shop in the MVP. No admin approval step.
+3. **Shop lifecycle.** The shop's pin comes from GPS or a map search in the wizard; `areaId` is assigned on the server from the pin (the active area whose circle contains it), never chosen by the owner. No registration documents (GSTIN, FSSAI) are collected. `setting_up → going_live → live`; `live ↔ paused`; any → `suspended`. "Publish my shop" sets `going_live` + `publishedAt` and enqueues a delayed job `shop.go-live` (delay `SHOP_GO_LIVE_DELAY_MINUTES`, default 60). The job sets `live` only if the status is still `going_live`. Edits during the wait never restart the timer.
 4. **Plans.** Limits are stored in the `Plan` table (admin-editable); defaults live in `packages/shared/src/plans.ts`:
-   - Free — listing only: shop photo, banner image, map location, timings, contact. 0 offer items, 0 coupons, no orders, no offer banners.
-   - Basic — 20 offer items, 3 coupons, pickup orders, Delivery add-on available.
-   - Premium — 80 offer items, coupons (limit TBD, ≥ 3), 3 offer banners in the area feed, priority ranking, Delivery add-on available.
+   - Free — listing only: shop photo, banner image, map location, timings, contact. 0 offer items, 0 coupons, no orders, no offer banners, no staff logins.
+   - Basic — 20 offer items, 3 coupons, pickup orders, Delivery add-on available, 1 staff login.
+   - Premium — 80 offer items, coupons (limit TBD, ≥ 3), 3 offer banners in the area feed, priority ranking, Delivery add-on available, 1 staff login.
    - Home delivery works only while the Delivery add-on is active.
    - Every create goes through `PlanLimitService.assertCanAdd(shopId, resource)` → `PLAN_LIMIT_REACHED` with an upgrade hint.
+   - **Shop staff (S-18).** The owner is the shop admin. Staff are separate logins (role `staff`, row in `ShopStaff`), at most `Plan.maxStaff` per shop (Free 0, Basic 1, Premium 1). Staff may manage items, offers and coupons, handle orders and redeem coupons — nothing else (`STAFF_PERMISSIONS` in `packages/shared/src/enums.ts`). Every shop-dashboard route uses `@ShopAccess(ShopPermission.X)` and takes the shop from `@CurrentShop()` — never a shop id from the URL or body. Removing staff deletes the row, sets the role back to `user` and revokes their sessions.
 5. **Coupons.** One claim per user per coupon (unique constraint). Claiming increments `claimedCount` with a conditional update that fails at the limit or after expiry. Redeeming is one conditional `UPDATE … WHERE status = 'issued' AND shop matches`; zero rows → `ALREADY_REDEEMED` / `NOT_YOUR_COUPON`. Coupon terms are locked once the first claim exists.
 6. **Orders.** One shop per cart. Allowed path: `placed → accepted → preparing → ready_for_pickup | out_for_delivery → picked_up | delivered`; `placed | accepted → rejected | cancelled`. Forward moves only; every change writes an `OrderStatusEvent`. Copy item name and price into `OrderItem`. MVP payment is on delivery or at the shop only. Store money as integer paise.
 7. **Follows and notifications.** Publishing an offer or coupon enqueues `notify.followers`: in-app `Notification` rows + FCM push, in batches of 500, capped per shop per day.
@@ -92,7 +94,9 @@ If a script above does not exist yet, add it to the right `package.json` instead
 ## Conventions
 
 - **API modules:** `apps/api/src/modules/<domain>/` with `<domain>.module.ts`, `.controller.ts`, `.service.ts`, `<domain>.service.spec.ts`. Controllers stay thin; rules live in services; DB access through `PrismaService`.
-- **Errors:** throw Nest exceptions with a machine code, `{ code: 'PLAN_LIMIT_REACHED', message }`. Codes are listed in `packages/shared/src/errors.ts`; the web apps map codes to user-facing text.
+- **Errors:** throw `AppError(ErrorCode.X, message, HttpStatus.Y, details?)` from `src/common/errors/app-error.ts`; the global `HttpErrorFilter` renders every error as `{ code, message, details? }`. Codes are listed in `packages/shared/src/errors.ts`; the web apps map codes to user-facing text.
+- **Auth on routes:** the global `AuthGuard` requires a valid access token on **every** route by default. Mark browse endpoints `@Public()`, endpoints that personalise for logged-in users `@OptionalAuth()`, and restrict by role with `@Roles(...)` (re-checked against the DB). Get the caller with `@CurrentUser()`. All from `src/modules/auth/decorators.ts`.
+- **Rate limits:** `RateLimitService.consume(key, limit, windowSeconds)` / `consumePerIp(...)` (Valkey fixed window) → `RATE_LIMITED` (429) with `retryAfter`.
 - **API client:** web and admin call the API only through the typed client in `packages/shared/src/api`, generated from OpenAPI with `pnpm api:generate`. Regenerate after changing any endpoint.
 - **Config:** read env vars only through `@nestjs/config` validated by a zod schema; every var appears in `.env.example`. No secrets in code or logs.
 - **Time:** store `timestamptz` in UTC; display in Asia/Kolkata.

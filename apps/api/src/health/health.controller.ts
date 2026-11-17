@@ -4,6 +4,7 @@ import type { Response } from 'express';
 import type Redis from 'ioredis';
 import { PrismaService } from '../infra/prisma/prisma.service';
 import { REDIS } from '../infra/redis/redis.module';
+import { Public } from '../modules/auth/decorators';
 
 type Probe = 'up' | 'down';
 
@@ -14,6 +15,7 @@ export interface HealthResult {
 }
 
 @ApiTags('health')
+@Public()
 @Controller('health')
 export class HealthController {
   constructor(

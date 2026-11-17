@@ -68,6 +68,32 @@ To run the production image locally against these services: `COMPOSE_PROFILES=ap
 
 In development, SMS OTPs are written to the API log (`SMS_ENABLED=false`) and email OTPs land in Mailpit. Seed data creates a super admin, a pilot area, categories, the three plans and demo shops; credentials are printed by `pnpm db:seed`.
 
+To create (or reset) an admin account yourself:
+
+```bash
+ADMIN_EMAIL=you@adsapp.local ADMIN_PASSWORD='at-least-12-chars' pnpm admin:create   # ADMIN_ROLE=manager|support, default super_admin
+```
+
+In the production image the same variables work with `node dist/cli/create-admin.js`.
+
+## Login (for the frontends)
+
+Full request/response schemas are in Swagger at `/docs`. Every error is `{ code, message, details? }` (codes in `packages/shared/src/errors.ts`).
+
+| Who                       | Flow                                                                                                                                                                                                                                                                                                      |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| End user (U-11)           | `POST /auth/otp/send` `{channel:'sms',phone}` or `{channel:'email',email}` → `POST /auth/otp/verify` (+ `code`, `consent:true`). Or **Continue with Google**: `POST /auth/google` `{idToken, consent:true}`. Creates the account on first login.                                                          |
+| Shop owner sign-up (S-01) | `POST /auth/owner/signup/phone` → `/phone/verify` (returns `signupToken`), then **either** `/google` `{signupToken, idToken, consent:true}` **or** `/email` → `/email/verify`. `ALREADY_REGISTERED` (409) before any OTP means "Log in instead". Owners log in later with phone OTP, email OTP or Google. |
+| Admin (A-01)              | `POST /auth/admin/login` `{email,password}` (emails an OTP, returns `challengeId`) → `POST /auth/admin/login/verify`.                                                                                                                                                                                     |
+
+- **Google:** render Google Identity Services' "Sign in with Google" button with the web client ID, and send its `credential` (an ID token) as `idToken`. The API accepts tokens for the client IDs in `GOOGLE_CLIENT_IDS`; when that's empty, Google endpoints return `GOOGLE_UNAVAILABLE`.
+- **Testing without SMS:** SMS isn't sent yet (DLT pending). Numbers listed in `OTP_TEST_PHONES` (default `9000000001`–`9000000003`) accept `OTP_TEST_CODE` (default `123456`) with no send limit. Other numbers get a random code, written to the API log. Neither works in production.
+- Login responses return `{ accessToken, expiresIn, user, isNewUser }`. Send `Authorization: Bearer <accessToken>`; it lasts 15 minutes.
+- The refresh token is an httpOnly cookie (`adsapp_rt`; admin: `adsapp_admin_rt`), so call the API with `credentials: 'include'`.
+- On app start and after a `TOKEN_EXPIRED` (401), call `POST /auth/refresh` (admin: `/auth/admin/refresh`) once and retry. `SESSION_EXPIRED` means show the login screen. Run only one refresh at a time per tab; a second refresh within 15 s is tolerated.
+- Admin sessions end after 30 minutes without a refresh. Refresh only on real user activity, not on a timer, or idle logout never happens.
+- `POST /auth/logout` (admin: `/auth/admin/logout`) ends the session; `GET /auth/me` returns the current user.
+
 ## Scripts
 
 | Command                             | What it does                                                                                    |
@@ -82,6 +108,7 @@ In development, SMS OTPs are written to the API log (`SMS_ENABLED=false`) and em
 | `pnpm db:seed`                      | Seed reference and demo data                                                                    |
 | `pnpm db:reset`                     | Drop, re-migrate and re-seed the **local** database                                             |
 | `pnpm db:generate`                  | Regenerate the Prisma client (also runs on `pnpm install`)                                      |
+| `pnpm admin:create`                 | Create or reset an admin account (see above)                                                    |
 | `pnpm infra:up` / `pnpm infra:down` | Start / stop the local Docker services                                                          |
 
 ## Environments

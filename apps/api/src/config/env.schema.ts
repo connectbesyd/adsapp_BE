@@ -1,3 +1,4 @@
+import { otpCodeSchema, phoneSchema } from '@adsapp/shared';
 import { z } from 'zod';
 
 const bool = z
@@ -5,65 +6,129 @@ const bool = z
   .default('false')
   .transform((v) => v === 'true');
 
-/**
- * Every environment variable the API/worker reads. Keep in sync with .env.example.
- * Variables for features not built yet are optional; make them required when
- * the feature that needs them lands.
- */
-export const envSchema = z.object({
-  NODE_ENV: z.enum(['development', 'test', 'staging', 'production']).default('development'),
-  PORT: z.coerce.number().int().positive().default(4000),
-  CORS_ORIGINS: z
+/** Comma-separated list: "a, b,c" → ["a", "b", "c"]. */
+const csv = (fallback = '') =>
+  z
     .string()
-    .default('http://localhost:3000,http://localhost:3001')
+    .default(fallback)
     .transform((v) =>
       v
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean),
-    ),
-  LOG_LEVEL: z.enum(['error', 'warn', 'log', 'debug', 'verbose']).default('log'),
+    );
 
-  DATABASE_URL: z.url(),
-  REDIS_URL: z.url(),
+const UNIT_SECONDS = { s: 1, m: 60, h: 3600, d: 86400 } as const;
 
-  S3_ENDPOINT: z.url().optional(),
-  S3_REGION: z.string().default('blr1'),
-  S3_BUCKET: z.string().default('adsapp-media'),
-  S3_ACCESS_KEY: z.string().optional(),
-  S3_SECRET_KEY: z.string().optional(),
-  S3_FORCE_PATH_STYLE: bool,
-  MEDIA_CDN_URL: z.url().optional(),
+/** "90s", "15m", "12h", "30d" → seconds. */
+const duration = z
+  .string()
+  .regex(/^\d+[smhd]$/, 'Use a duration like 15m, 12h or 30d')
+  .transform(
+    (v) => Number(v.slice(0, -1)) * UNIT_SECONDS[v.slice(-1) as keyof typeof UNIT_SECONDS],
+  );
 
-  SMTP_HOST: z.string().optional(),
-  SMTP_PORT: z.coerce.number().int().positive().optional(),
-  SMTP_USER: z.string().optional(),
-  SMTP_PASS: z.string().optional(),
-  MAIL_FROM: z.string().optional(),
+/** HMAC/JWT secret. Production values must be long random strings. */
+const secret = z.string().min(16);
 
-  SMS_ENABLED: bool,
-  MSG91_AUTH_KEY: z.string().optional(),
-  MSG91_SENDER_ID: z.string().optional(),
-  MSG91_OTP_TEMPLATE_ID: z.string().optional(),
+/**
+ * Every environment variable the API/worker reads. Keep in sync with .env.example.
+ * Variables for features not built yet are optional; make them required when
+ * the feature that needs them lands.
+ */
+export const envSchema = z
+  .object({
+    NODE_ENV: z.enum(['development', 'test', 'staging', 'production']).default('development'),
+    PORT: z.coerce.number().int().positive().default(4000),
+    CORS_ORIGINS: csv('http://localhost:3000,http://localhost:3001'),
+    LOG_LEVEL: z.enum(['error', 'warn', 'log', 'debug', 'verbose']).default('log'),
+    /** Reverse-proxy hops in front of the API (Cloudflare + Caddy = 2). 0 = use the socket address. */
+    TRUST_PROXY: z.coerce.number().int().nonnegative().default(0),
 
-  JWT_ACCESS_SECRET: z.string().optional(),
-  JWT_REFRESH_SECRET: z.string().optional(),
-  JWT_ACCESS_TTL: z.string().default('15m'),
-  JWT_REFRESH_TTL: z.string().default('30d'),
+    DATABASE_URL: z.url(),
+    REDIS_URL: z.url(),
 
-  SHOP_GO_LIVE_DELAY_MINUTES: z.coerce.number().int().nonnegative().default(60),
+    S3_ENDPOINT: z.url().optional(),
+    S3_REGION: z.string().default('blr1'),
+    S3_BUCKET: z.string().default('adsapp-media'),
+    S3_ACCESS_KEY: z.string().optional(),
+    S3_SECRET_KEY: z.string().optional(),
+    S3_FORCE_PATH_STYLE: bool,
+    MEDIA_CDN_URL: z.url().optional(),
 
-  RAZORPAY_KEY_ID: z.string().optional(),
-  RAZORPAY_KEY_SECRET: z.string().optional(),
-  RAZORPAY_WEBHOOK_SECRET: z.string().optional(),
+    SMTP_HOST: z.string().min(1),
+    SMTP_PORT: z.coerce.number().int().positive(),
+    SMTP_USER: z.string().optional(),
+    SMTP_PASS: z.string().optional(),
+    MAIL_FROM: z.string().min(1),
 
-  FCM_PROJECT_ID: z.string().optional(),
-  FCM_CLIENT_EMAIL: z.string().optional(),
-  FCM_PRIVATE_KEY: z.string().optional(),
+    SMS_ENABLED: bool,
+    /**
+     * Testing only (refused in production): these phone numbers get OTP_TEST_CODE
+     * instead of a random code, so testers can log in without SMS.
+     */
+    OTP_TEST_PHONES: csv().pipe(z.array(phoneSchema)),
+    OTP_TEST_CODE: otpCodeSchema.default('123456'),
+    MSG91_AUTH_KEY: z.string().optional(),
+    MSG91_SENDER_ID: z.string().optional(),
+    MSG91_OTP_TEMPLATE_ID: z.string().optional(),
 
-  GOOGLE_MAPS_SERVER_KEY: z.string().optional(),
-  SENTRY_DSN: z.string().optional(),
-});
+    JWT_ACCESS_SECRET: secret,
+    /** HMAC key for refresh-token hashes in the sessions table. */
+    JWT_REFRESH_SECRET: secret,
+    /** HMAC key for OTP hashes in Valkey. */
+    OTP_SECRET: secret,
+    JWT_ACCESS_TTL: duration.default(15 * 60),
+    /** End-user/owner refresh cookie lifetime; each refresh starts a new one. */
+    JWT_REFRESH_TTL: duration.default(30 * 86400),
+    /** Admin sessions end after this long without a refresh (A-01: 30 minutes). */
+    ADMIN_IDLE_TIMEOUT: duration.default(30 * 60),
+
+    SHOP_GO_LIVE_DELAY_MINUTES: z.coerce.number().int().nonnegative().default(60),
+
+    RAZORPAY_KEY_ID: z.string().optional(),
+    RAZORPAY_KEY_SECRET: z.string().optional(),
+    RAZORPAY_WEBHOOK_SECRET: z.string().optional(),
+
+    FCM_PROJECT_ID: z.string().optional(),
+    FCM_CLIENT_EMAIL: z.string().optional(),
+    FCM_PRIVATE_KEY: z.string().optional(),
+
+    /**
+     * OAuth client IDs whose Google ID tokens are accepted ("Continue with Google").
+     * Comma-separated; empty disables Google sign-in.
+     */
+    GOOGLE_CLIENT_IDS: csv(),
+    GOOGLE_MAPS_SERVER_KEY: z.string().optional(),
+    SENTRY_DSN: z.string().optional(),
+  })
+  .superRefine((env, ctx) => {
+    if (env.SMS_ENABLED) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['SMS_ENABLED'],
+        message: 'The MSG91 sender is not built yet; keep SMS_ENABLED=false until DLT approval',
+      });
+    }
+    if (env.NODE_ENV === 'production' && env.OTP_TEST_PHONES.length > 0) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['OTP_TEST_PHONES'],
+        message: 'Test phone numbers with a fixed OTP are not allowed in production',
+      });
+    }
+    if (env.NODE_ENV === 'production') {
+      for (const key of ['JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET', 'OTP_SECRET'] as const) {
+        if (env[key].length < 32 || env[key].startsWith('change-me')) {
+          ctx.addIssue({
+            code: 'custom',
+            path: [key],
+            message: 'Use a random secret of 32+ characters',
+          });
+        }
+      }
+    }
+  });
 
 export type Env = z.infer<typeof envSchema>;
 

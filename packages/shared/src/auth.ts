@@ -1,0 +1,126 @@
+import { z } from 'zod';
+import { UserRole } from './enums';
+
+/**
+ * Auth request/response schemas (U-11, S-01, A-01). The API validates with
+ * these; the web and admin apps can reuse them for form validation.
+ */
+
+/**
+ * Indian mobile number, normalised to E.164 (`+919876543210`).
+ * Accepts spaces/dashes and a `+91`, `91` or `0` prefix.
+ */
+export const phoneSchema = z
+  .string()
+  .trim()
+  .transform((v) => v.replace(/[\s-]/g, '').replace(/^(?:\+?91|0)(?=\d{10}$)/, ''))
+  .pipe(z.string().regex(/^[6-9]\d{9}$/, 'Enter a valid 10-digit Indian mobile number'))
+  .transform((v) => `+91${v}`);
+
+/** Email address, trimmed and lower-cased. */
+export const emailSchema = z.string().trim().toLowerCase().pipe(z.email().max(254));
+
+export const otpCodeSchema = z.string().regex(/^\d{6}$/, 'Enter the 6-digit code');
+
+/** Shown as "By continuing you agree to the Terms and Privacy Policy" (U-20). */
+const consent = z.literal(true, 'Consent to the Terms and Privacy Policy is required');
+
+// ─── End-user OTP login (U-11) ──────────────────────────────────────
+
+const smsTarget = z.object({ channel: z.literal('sms'), phone: phoneSchema });
+const emailTarget = z.object({ channel: z.literal('email'), email: emailSchema });
+
+export const otpSendSchema = z.discriminatedUnion('channel', [smsTarget, emailTarget]);
+export type OtpSendInput = z.input<typeof otpSendSchema>;
+
+export const otpVerifySchema = z.discriminatedUnion('channel', [
+  smsTarget.extend({ code: otpCodeSchema, consent }),
+  emailTarget.extend({ code: otpCodeSchema, consent }),
+]);
+export type OtpVerifyInput = z.input<typeof otpVerifySchema>;
+
+export const otpSentSchema = z.object({
+  /** Seconds until the code expires. */
+  expiresIn: z.number().int(),
+});
+export type OtpSent = z.infer<typeof otpSentSchema>;
+
+// ─── Google sign-in (end users and owners) ──────────────────────────
+
+/** The `credential` (ID token) from Google Identity Services' "Continue with Google". */
+const googleIdToken = z.string().min(20).max(4096);
+
+export const googleLoginSchema = z.object({ idToken: googleIdToken, consent });
+export type GoogleLoginInput = z.input<typeof googleLoginSchema>;
+
+// ─── Shop owner sign-up (S-01): phone OTP, then Google or email OTP ─
+
+export const ownerSignupPhoneSchema = z.object({ phone: phoneSchema });
+export const ownerSignupPhoneVerifySchema = z.object({ phone: phoneSchema, code: otpCodeSchema });
+export const ownerSignupEmailSchema = z.object({
+  signupToken: z.string().min(1),
+  email: emailSchema,
+});
+export const ownerSignupEmailVerifySchema = z.object({
+  signupToken: z.string().min(1),
+  email: emailSchema,
+  code: otpCodeSchema,
+  consent,
+});
+
+/** Alternative to the email steps: verify the email with Google instead of an OTP. */
+export const ownerSignupGoogleSchema = z.object({
+  signupToken: z.string().min(1),
+  idToken: googleIdToken,
+  consent,
+});
+
+export const ownerSignupPhoneVerifiedSchema = z.object({
+  /** Pass to the Google or email step. Valid for `expiresIn` seconds. */
+  signupToken: z.string(),
+  expiresIn: z.number().int(),
+});
+export type OwnerSignupPhoneVerified = z.infer<typeof ownerSignupPhoneVerifiedSchema>;
+
+// ─── Admin login (A-01): email + password, then email OTP ───────────
+
+export const adminLoginSchema = z.object({
+  email: emailSchema,
+  password: z.string().min(1).max(256),
+});
+export const adminLoginVerifySchema = z.object({
+  challengeId: z.string().min(1),
+  code: otpCodeSchema,
+});
+
+export const adminChallengeSchema = z.object({
+  /** Pass to POST /auth/admin/login/verify with the emailed code. */
+  challengeId: z.string(),
+  expiresIn: z.number().int(),
+});
+export type AdminChallenge = z.infer<typeof adminChallengeSchema>;
+
+// ─── Responses ──────────────────────────────────────────────────────
+
+export const authUserSchema = z.object({
+  id: z.string(),
+  role: z.enum(UserRole),
+  name: z.string().nullable(),
+  phone: z.string().nullable(),
+  email: z.string().nullable(),
+});
+export type AuthUser = z.infer<typeof authUserSchema>;
+
+/**
+ * Returned by every login/refresh endpoint. The refresh token is set as an
+ * httpOnly cookie and never appears in the body.
+ */
+export const authResultSchema = z.object({
+  accessToken: z.string(),
+  /** Seconds until the access token expires. */
+  expiresIn: z.number().int(),
+  user: authUserSchema,
+  /** True when this login created the account. */
+  isNewUser: z.boolean(),
+});
+export type AuthResult = z.infer<typeof authResultSchema>;
