@@ -10,7 +10,6 @@ import { PrismaService } from '../../infra/prisma/prisma.service';
 import { REDIS } from '../../infra/redis/redis.module';
 import { authUserSelect, type LoginOutcome, toLoginOutcome } from './auth-result';
 import { IP_LIMITS, SIGNUP_TOKEN_TTL_SECONDS } from './auth.constants';
-import { type GoogleIdentity, GoogleIdentityService } from './google/google-identity.service';
 import { OtpService } from './otp/otp.service';
 import { TokenService } from './tokens/token.service';
 
@@ -46,12 +45,12 @@ const signupExpired = () =>
   );
 
 /**
- * Shop owner sign-up (S-01, CLAUDE.md rule 2): phone OTP, then the email
- * verified by "Continue with Google" or by email OTP. Each step checks the
- * phone/email is not already registered BEFORE sending a code (or accepting
- * the Google account). Between the steps a random sign-up token in Valkey carries
- * the verified phone. An existing end-user account with the same phone is
- * upgraded to owner, so their follows and orders stay with them.
+ * Shop owner sign-up (S-01, CLAUDE.md rule 2): phone OTP, then email OTP.
+ * Shop accounts never use Google sign-in. Each step checks the phone/email is
+ * not already registered BEFORE sending a code. Between the steps a random
+ * sign-up token in Valkey carries the verified phone. An existing end-user
+ * account with the same phone is upgraded to owner, so their follows and
+ * orders stay with them.
  */
 @Injectable()
 export class OwnerSignupService {
@@ -61,7 +60,6 @@ export class OwnerSignupService {
     private readonly otp: OtpService,
     private readonly tokens: TokenService,
     private readonly rateLimit: RateLimitService,
-    private readonly google: GoogleIdentityService,
   ) {}
 
   async sendPhoneOtp(phone: string, client: ClientInfo): Promise<number> {
@@ -105,26 +103,7 @@ export class OwnerSignupService {
     return toLoginOutcome(user, tokens, isNewUser);
   }
 
-  /**
-   * Alternative to the email OTP steps: "Continue with Google" verifies the
-   * email, then creates (or upgrades) the owner account and logs in.
-   */
-  async verifyGoogle(
-    signupToken: string,
-    idToken: string,
-    client: ClientInfo,
-  ): Promise<LoginOutcome> {
-    await this.rateLimit.consumePerIp('google', client.ip, IP_LIMITS.OTP_VERIFY);
-    const { phone } = await this.ticket(signupToken);
-    const identity = await this.google.verify(idToken);
-
-    const { user, isNewUser } = await this.createOwner(phone, identity.email, identity);
-    await this.redis.del(ticketKey(signupToken));
-    const tokens = await this.tokens.issue(user, client);
-    return toLoginOutcome(user, tokens, isNewUser);
-  }
-
-  private async createOwner(phone: string, email: string, google?: GoogleIdentity) {
+  private async createOwner(phone: string, email: string) {
     const now = new Date();
     const verified = {
       phone,
@@ -132,18 +111,16 @@ export class OwnerSignupService {
       phoneVerifiedAt: now,
       emailVerifiedAt: now,
       lastLoginAt: now,
-      ...(google && { googleSub: google.sub }),
     };
     const select = { id: true, status: true, consentAt: true, name: true };
     try {
       return await this.prisma.$transaction(async (tx) => {
         // Re-check: the state may have changed since the codes were sent.
         await this.assertPhoneFree(tx, phone);
-        await this.assertEmailFree(tx, phone, email, google?.sub);
+        await this.assertEmailFree(tx, phone, email);
 
         const existing =
           (await tx.user.findUnique({ where: { phone }, select })) ??
-          (google && (await tx.user.findUnique({ where: { googleSub: google.sub }, select }))) ??
           (await tx.user.findUnique({ where: { email }, select }));
 
         if (existing) {
@@ -160,7 +137,6 @@ export class OwnerSignupService {
               ...verified,
               role: 'owner',
               consentAt: existing.consentAt ?? now,
-              name: existing.name ?? google?.name ?? null,
             },
             select: authUserSelect,
           });
@@ -168,7 +144,7 @@ export class OwnerSignupService {
         }
 
         const user = await tx.user.create({
-          data: { ...verified, role: 'owner', consentAt: now, name: google?.name ?? null },
+          data: { ...verified, role: 'owner', consentAt: now },
           select: authUserSelect,
         });
         return { user, isNewUser: true };
@@ -188,25 +164,16 @@ export class OwnerSignupService {
   }
 
   /**
-   * The email (and Google account, if used) must be unused, or belong to the
-   * same end-user account as the phone, or to an end user with no phone (that
-   * account gets the phone).
+   * The email must be unused, or belong to the same end-user account as the
+   * phone, or to an end user with no phone (that account gets the phone).
    */
-  private async assertEmailFree(
-    db: Db,
-    phone: string,
-    email: string,
-    googleSub?: string,
-  ): Promise<void> {
-    const select = { id: true, role: true, phone: true, googleSub: true };
-    const byEmail = await db.user.findUnique({ where: { email }, select });
-    const byGoogle = googleSub ? await db.user.findUnique({ where: { googleSub }, select }) : null;
-    if (byEmail && byGoogle && byEmail.id !== byGoogle.id) throw emailInUse();
-
-    const owner = byGoogle ?? byEmail;
+  private async assertEmailFree(db: Db, phone: string, email: string): Promise<void> {
+    const owner = await db.user.findUnique({
+      where: { email },
+      select: { id: true, role: true, phone: true },
+    });
     if (!owner) return;
     if (owner.role !== 'user') throw alreadyRegistered('email');
-    if (googleSub && owner.googleSub && owner.googleSub !== googleSub) throw emailInUse();
     if (owner.phone !== null && owner.phone !== phone) throw emailInUse();
     if (owner.phone === null) {
       // The phone may already belong to a different end-user account.

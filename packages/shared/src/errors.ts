@@ -46,9 +46,38 @@ export const ErrorCode = {
   /** The sign-up token expired or is invalid: restart from the phone step. */
   SIGNUP_EXPIRED: 'SIGNUP_EXPIRED',
 
+  /** A shop owner or staff account tried "Continue with Google": log in with phone or email OTP. */
+  OTP_LOGIN_REQUIRED: 'OTP_LOGIN_REQUIRED',
+
   // Shop dashboard access
   /** An owner without a shop yet called a shop route: open the shop wizard. */
   SHOP_NOT_SET_UP: 'SHOP_NOT_SET_UP',
+  /** The staff login is paused because the shop's plan has no staff logins (S-18). */
+  STAFF_DISABLED: 'STAFF_DISABLED',
+
+  // Shops (S-02, S-03)
+  /** The owner already has a shop (one shop per owner in the MVP). */
+  SHOP_ALREADY_EXISTS: 'SHOP_ALREADY_EXISTS',
+  /** The map pin is outside every active service area. */
+  OUTSIDE_SERVICE_AREA: 'OUTSIDE_SERVICE_AREA',
+  /** details: { missing: string[] } — wizard fields still needed before publishing. */
+  SHOP_INCOMPLETE: 'SHOP_INCOMPLETE',
+  /** Publish was called on a shop that is not in `setting_up`. details: { status } */
+  SHOP_ALREADY_PUBLISHED: 'SHOP_ALREADY_PUBLISHED',
+  /** The shop is suspended: only support can restore it. */
+  SHOP_SUSPENDED: 'SHOP_SUSPENDED',
+  /** The category does not exist or is inactive. */
+  CATEGORY_INVALID: 'CATEGORY_INVALID',
+  /** An uploaded file key does not belong to this shop or this field. details: { field } */
+  MEDIA_INVALID: 'MEDIA_INVALID',
+
+  // Plans (rule 4)
+  /** details: { resource, limit, plan } — show the upgrade prompt. */
+  PLAN_LIMIT_REACHED: 'PLAN_LIMIT_REACHED',
+
+  // Staff (S-18)
+  /** The phone/email belongs to an owner, admin or another shop's staff. */
+  STAFF_NOT_ELIGIBLE: 'STAFF_NOT_ELIGIBLE',
 
   // Auth — admin (A-01)
   INVALID_CREDENTIALS: 'INVALID_CREDENTIALS',

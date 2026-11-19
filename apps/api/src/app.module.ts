@@ -9,7 +9,10 @@ import { MailModule } from './infra/mail/mail.module';
 import { PrismaModule } from './infra/prisma/prisma.module';
 import { QueueModule } from './infra/queue/queue.module';
 import { RedisModule } from './infra/redis/redis.module';
+import { StorageModule } from './infra/storage/storage.module';
 import { AuthModule } from './modules/auth/auth.module';
+import { PlacesModule } from './modules/places/places.module';
+import { ShopsModule } from './modules/shops/shops.module';
 
 /** HTTP API. Domain modules from src/modules/* are added to `imports`. */
 @Module({
@@ -19,9 +22,12 @@ import { AuthModule } from './modules/auth/auth.module';
     RedisModule,
     QueueModule,
     MailModule,
+    StorageModule,
     CommonModule,
     HealthModule,
     AuthModule,
+    PlacesModule,
+    ShopsModule,
   ],
   providers: [
     { provide: APP_PIPE, useClass: ZodValidationPipe },

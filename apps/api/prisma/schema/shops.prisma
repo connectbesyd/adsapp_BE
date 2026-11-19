@@ -81,12 +81,17 @@ model Shop {
 /// not the shop profile, plan, payments, insights or staff. Each staff
 /// account belongs to one shop; the count is capped by Plan.maxStaff.
 /// Removing staff deletes the row, resets the user's role and ends sessions.
+/// When the plan drops below the staff count (e.g. downgrade to Free) the
+/// newest logins are disabled, not deleted, and re-enabled automatically when
+/// the plan allows them again (StaffService.applyPlanLimit).
 model ShopStaff {
-  id        String   @id @default(uuid(7)) @db.Uuid
-  shopId    String   @map("shop_id") @db.Uuid
-  userId    String   @unique @map("user_id") @db.Uuid
-  addedById String   @map("added_by_id") @db.Uuid
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  id         String    @id @default(uuid(7)) @db.Uuid
+  shopId     String    @map("shop_id") @db.Uuid
+  userId     String    @unique @map("user_id") @db.Uuid
+  addedById  String    @map("added_by_id") @db.Uuid
+  /// Set while the shop's plan has no room for this login; access is refused.
+  disabledAt DateTime? @map("disabled_at") @db.Timestamptz(3)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
 
   shop    Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
   user    User @relation("StaffMember", fields: [userId], references: [id], onDelete: Cascade)

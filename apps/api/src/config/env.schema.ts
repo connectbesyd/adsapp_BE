@@ -48,12 +48,14 @@ export const envSchema = z
     DATABASE_URL: z.url(),
     REDIS_URL: z.url(),
 
-    S3_ENDPOINT: z.url().optional(),
+    /** S3 API endpoint the browser uploads to (pre-signed PUT), e.g. https://blr1.digitaloceanspaces.com. */
+    S3_ENDPOINT: z.url(),
     S3_REGION: z.string().default('blr1'),
     S3_BUCKET: z.string().default('adsapp-media'),
-    S3_ACCESS_KEY: z.string().optional(),
-    S3_SECRET_KEY: z.string().optional(),
+    S3_ACCESS_KEY: z.string().min(1),
+    S3_SECRET_KEY: z.string().min(1),
     S3_FORCE_PATH_STYLE: bool,
+    /** Public base URL of the bucket (Spaces CDN). Defaults to S3_ENDPOINT/S3_BUCKET. */
     MEDIA_CDN_URL: z.url().optional(),
 
     SMTP_HOST: z.string().min(1),

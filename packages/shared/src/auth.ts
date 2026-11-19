@@ -45,7 +45,7 @@ export const otpSentSchema = z.object({
 });
 export type OtpSent = z.infer<typeof otpSentSchema>;
 
-// ─── Google sign-in (end users and owners) ──────────────────────────
+// ─── Google sign-in (end users only; shop accounts use OTP) ─────────
 
 /** The `credential` (ID token) from Google Identity Services' "Continue with Google". */
 const googleIdToken = z.string().min(20).max(4096);
@@ -53,7 +53,7 @@ const googleIdToken = z.string().min(20).max(4096);
 export const googleLoginSchema = z.object({ idToken: googleIdToken, consent });
 export type GoogleLoginInput = z.input<typeof googleLoginSchema>;
 
-// ─── Shop owner sign-up (S-01): phone OTP, then Google or email OTP ─
+// ─── Shop owner sign-up (S-01): phone OTP, then email OTP ───────────
 
 export const ownerSignupPhoneSchema = z.object({ phone: phoneSchema });
 export const ownerSignupPhoneVerifySchema = z.object({ phone: phoneSchema, code: otpCodeSchema });
@@ -68,15 +68,8 @@ export const ownerSignupEmailVerifySchema = z.object({
   consent,
 });
 
-/** Alternative to the email steps: verify the email with Google instead of an OTP. */
-export const ownerSignupGoogleSchema = z.object({
-  signupToken: z.string().min(1),
-  idToken: googleIdToken,
-  consent,
-});
-
 export const ownerSignupPhoneVerifiedSchema = z.object({
-  /** Pass to the Google or email step. Valid for `expiresIn` seconds. */
+  /** Pass to the email steps. Valid for `expiresIn` seconds. */
   signupToken: z.string(),
   expiresIn: z.number().int(),
 });

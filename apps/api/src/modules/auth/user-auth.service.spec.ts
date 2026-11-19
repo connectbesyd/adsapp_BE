@@ -99,6 +99,14 @@ describe('UserAuthService (U-11)', () => {
       ).resolves.toBe(ErrorCode.ACCOUNT_BLOCKED);
       expect(tokens.issue).not.toHaveBeenCalled();
     });
+
+    it('records consent at the first login of an account created by a shop owner (staff)', async () => {
+      byPhone = account({ role: 'staff', phone: '+919000000002', consentAt: null });
+      await service.verifyOtp({ channel: 'sms', phone: '+919000000002' }, '123456', client);
+      const { data } = argOf<{ data: Row }>(user.update);
+      expect(data.consentAt).toBeInstanceOf(Date);
+      expect(data.phoneVerifiedAt).toBeInstanceOf(Date);
+    });
   });
 
   describe('Continue with Google', () => {
@@ -121,8 +129,8 @@ describe('UserAuthService (U-11)', () => {
       expect(outcome.result.isNewUser).toBe(false);
     });
 
-    it('links an existing email account (e.g. an owner who used email OTP) to Google', async () => {
-      byEmail = account({ id: 'u5', role: 'owner', name: 'Kept name' });
+    it('links an existing end-user email account to Google', async () => {
+      byEmail = account({ id: 'u5', name: 'Kept name' });
       await service.loginWithGoogle('id-token', client);
 
       const { where, data } = argOf<{ where: Row; data: Row }>(user.update);
@@ -137,6 +145,22 @@ describe('UserAuthService (U-11)', () => {
       await expect(errorCode(service.loginWithGoogle('id-token', client))).resolves.toBe(
         ErrorCode.EMAIL_IN_USE,
       );
+    });
+
+    it('refuses shop owner and staff accounts: they log in by OTP', async () => {
+      for (const role of ['owner', 'staff']) {
+        byEmail = account({ role });
+        await expect(errorCode(service.loginWithGoogle('id-token', client))).resolves.toBe(
+          ErrorCode.OTP_LOGIN_REQUIRED,
+        );
+        bySub = account({ role, googleSub: 'g-123' });
+        await expect(errorCode(service.loginWithGoogle('id-token', client))).resolves.toBe(
+          ErrorCode.OTP_LOGIN_REQUIRED,
+        );
+        bySub = null;
+      }
+      expect(user.update).not.toHaveBeenCalled();
+      expect(tokens.issue).not.toHaveBeenCalled();
     });
 
     it('refuses admin accounts', async () => {

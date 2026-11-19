@@ -15,9 +15,10 @@ import { TokenService } from './tokens/token.service';
 type Contact = z.output<typeof otpSendSchema>;
 
 /**
- * End-user login (U-11) by phone OTP, email OTP or "Continue with Google".
- * Works for end users and shop owners; the account is created at the first
- * successful login with consent recorded (U-20).
+ * Login (U-11) by phone OTP, email OTP or "Continue with Google". End users
+ * may use all three; shop owners and staff only the OTPs (Google returns
+ * OTP_LOGIN_REQUIRED). The account is created at the first successful login
+ * with consent recorded (U-20).
  */
 @Injectable()
 export class UserAuthService {
@@ -67,6 +68,13 @@ export class UserAuthService {
 
     if (existing) {
       assertEndUserAccount(existing);
+      if (existing.role === 'owner' || existing.role === 'staff') {
+        throw new AppError(
+          ErrorCode.OTP_LOGIN_REQUIRED,
+          'Shop accounts log in with their phone number or email code.',
+          HttpStatus.FORBIDDEN,
+        );
+      }
       if (existing.googleSub && existing.googleSub !== google.sub) {
         throw new AppError(
           ErrorCode.EMAIL_IN_USE,
@@ -114,7 +122,13 @@ export class UserAuthService {
     const where = contact.channel === 'sms' ? { phone: contact.phone } : { email: contact.email };
     const existing = await this.prisma.user.findUnique({
       where,
-      select: { ...authUserSelect, status: true, phoneVerifiedAt: true, emailVerifiedAt: true },
+      select: {
+        ...authUserSelect,
+        status: true,
+        consentAt: true,
+        phoneVerifiedAt: true,
+        emailVerifiedAt: true,
+      },
     });
 
     if (existing) {
@@ -123,6 +137,8 @@ export class UserAuthService {
         where: { id: existing.id },
         data: {
           lastLoginAt: now,
+          // Staff accounts are created by the owner; consent is given at their first login.
+          ...(!existing.consentAt && { consentAt: now }),
           ...(contact.channel === 'sms' && !existing.phoneVerifiedAt && { phoneVerifiedAt: now }),
           ...(contact.channel === 'email' && !existing.emailVerifiedAt && { emailVerifiedAt: now }),
         },

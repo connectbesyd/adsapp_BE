@@ -1,0 +1,180 @@
+import { Body, Controller, Get, HttpCode, Post, Put } from '@nestjs/common';
+import {
+  ApiBearerAuth,
+  ApiConflictResponse,
+  ApiCreatedResponse,
+  ApiOkResponse,
+  ApiOperation,
+  ApiTags,
+  ApiUnprocessableEntityResponse,
+} from '@nestjs/swagger';
+import {
+  type OwnerShop,
+  ShopPermission,
+  type ShopStatusCard,
+  type UploadTicket,
+} from '@adsapp/shared';
+import {
+  CurrentShop,
+  CurrentUser,
+  type RequestUser,
+  Roles,
+  ShopAccess,
+  type ShopAccessContext,
+} from '../auth/decorators';
+import { ShopLifecycleService } from './shop-lifecycle.service';
+import { ShopMediaService } from './shop-media.service';
+import { ShopProfileService } from './shop-profile.service';
+import {
+  OwnerShopDto,
+  PublishShopDto,
+  ShopBasicsDto,
+  ShopContactDto,
+  ShopLocationDto,
+  ShopOrdersDto,
+  ShopPhotosDto,
+  ShopStatusCardDto,
+  ShopUploadDto,
+  UploadTicketDto,
+} from './shops.dto';
+
+/**
+ * The owner's shop (S-02, S-03): the details wizard, uploads, publish and the
+ * status card. After publishing, the same step endpoints edit the Shop
+ * profile. The shop always comes from the caller (@CurrentShop), never the URL.
+ */
+@ApiTags('shop dashboard')
+@ApiBearerAuth()
+@Controller('shop')
+export class ShopController {
+  constructor(
+    private readonly profile: ShopProfileService,
+    private readonly lifecycle: ShopLifecycleService,
+    private readonly media: ShopMediaService,
+  ) {}
+
+  @Post()
+  @Roles('owner')
+  @ApiOperation({
+    summary: 'Wizard step 1 (Basics): create the shop',
+    description:
+      'One shop per owner. Status starts as setting_up. WhatsApp defaults to the verified phone. Upload the logo afterwards and save it with PUT /shop/basics.',
+  })
+  @ApiCreatedResponse({ type: OwnerShopDto })
+  @ApiConflictResponse({ description: 'SHOP_ALREADY_EXISTS' })
+  create(@CurrentUser() user: RequestUser, @Body() body: ShopBasicsDto): Promise<OwnerShop> {
+    return this.profile.create(user.id, body);
+  }
+
+  @Get()
+  @ShopAccess(ShopPermission.VIEW_SHOP)
+  @ApiOperation({ summary: 'The shop, with its status card (dashboard, wizard preview)' })
+  @ApiOkResponse({ type: OwnerShopDto })
+  get(@CurrentShop() shop: ShopAccessContext): Promise<OwnerShop> {
+    return this.profile.get(shop.shopId);
+  }
+
+  @Get('status')
+  @ShopAccess(ShopPermission.VIEW_SHOP)
+  @ApiOperation({
+    summary: 'The status card (S-03)',
+    description:
+      'setting_up (with the fields still missing), going_live (with goLiveAt for the countdown), live, paused or suspended (with the reason).',
+  })
+  @ApiOkResponse({ type: ShopStatusCardDto })
+  status(@CurrentShop() shop: ShopAccessContext): Promise<ShopStatusCard> {
+    return this.lifecycle.statusCard(shop.shopId);
+  }
+
+  @Put('basics')
+  @ShopAccess(ShopPermission.MANAGE_PROFILE)
+  @ApiOperation({ summary: 'Wizard step 1 (Basics): name, category, description, logo' })
+  @ApiOkResponse({ type: OwnerShopDto })
+  basics(@CurrentShop() shop: ShopAccessContext, @Body() body: ShopBasicsDto): Promise<OwnerShop> {
+    return this.profile.updateBasics(shop.shopId, body);
+  }
+
+  @Put('location')
+  @ShopAccess(ShopPermission.MANAGE_PROFILE)
+  @ApiOperation({
+    summary: 'Wizard step 2 (Location): map pin and address',
+    description: 'The area is assigned from the pin.',
+  })
+  @ApiOkResponse({ type: OwnerShopDto })
+  @ApiUnprocessableEntityResponse({ description: 'OUTSIDE_SERVICE_AREA' })
+  location(
+    @CurrentShop() shop: ShopAccessContext,
+    @Body() body: ShopLocationDto,
+  ): Promise<OwnerShop> {
+    return this.profile.updateLocation(shop.shopId, body);
+  }
+
+  @Put('photos')
+  @ShopAccess(ShopPermission.MANAGE_PROFILE)
+  @ApiOperation({
+    summary: 'Wizard step 3 (Photos): shop-front photo (required), banner, gallery',
+    description: 'Send the keys returned by POST /shop/uploads after each upload succeeds.',
+  })
+  @ApiOkResponse({ type: OwnerShopDto })
+  @ApiUnprocessableEntityResponse({ description: 'MEDIA_INVALID' })
+  photos(@CurrentShop() shop: ShopAccessContext, @Body() body: ShopPhotosDto): Promise<OwnerShop> {
+    return this.profile.updatePhotos(shop.shopId, body);
+  }
+
+  @Put('contact')
+  @ShopAccess(ShopPermission.MANAGE_PROFILE)
+  @ApiOperation({ summary: 'Wizard step 4 (Timings and contact)' })
+  @ApiOkResponse({ type: OwnerShopDto })
+  contact(
+    @CurrentShop() shop: ShopAccessContext,
+    @Body() body: ShopContactDto,
+  ): Promise<OwnerShop> {
+    return this.profile.updateContact(shop.shopId, body);
+  }
+
+  @Put('orders')
+  @ShopAccess(ShopPermission.MANAGE_PROFILE)
+  @ApiOperation({
+    summary: 'Wizard step 5 (Orders): pickup and delivery settings',
+    description:
+      'Saved on any plan; they apply only on a paid plan, and delivery only with the Delivery add-on.',
+  })
+  @ApiOkResponse({ type: OwnerShopDto })
+  orders(@CurrentShop() shop: ShopAccessContext, @Body() body: ShopOrdersDto): Promise<OwnerShop> {
+    return this.profile.updateOrders(shop.shopId, body);
+  }
+
+  @Post('uploads')
+  @HttpCode(200)
+  @ShopAccess(ShopPermission.MANAGE_PROFILE)
+  @ApiOperation({
+    summary: 'Get a pre-signed URL to upload a shop image',
+    description:
+      'PUT the file to uploadUrl with the given headers (exactly `size` bytes), then save the key in the matching step.',
+  })
+  @ApiOkResponse({ type: UploadTicketDto })
+  upload(
+    @CurrentShop() shop: ShopAccessContext,
+    @Body() body: ShopUploadDto,
+  ): Promise<UploadTicket> {
+    return this.media.createUpload(shop.shopId, body);
+  }
+
+  @Post('publish')
+  @HttpCode(200)
+  @ShopAccess(ShopPermission.MANAGE_PROFILE)
+  @ApiOperation({
+    summary: 'Wizard step 6: "Publish my shop"',
+    description:
+      'Moves setting_up → going_live; the shop goes live automatically after the wait (default 1 hour). No admin approval.',
+  })
+  @ApiOkResponse({ type: ShopStatusCardDto })
+  @ApiConflictResponse({ description: 'SHOP_ALREADY_PUBLISHED' })
+  @ApiUnprocessableEntityResponse({ description: 'SHOP_INCOMPLETE { missing }' })
+  publish(
+    @CurrentShop() shop: ShopAccessContext,
+    @Body() _body: PublishShopDto,
+  ): Promise<ShopStatusCard> {
+    return this.lifecycle.publish(shop.shopId);
+  }
+}

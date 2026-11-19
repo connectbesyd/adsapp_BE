@@ -25,7 +25,7 @@ Most small shops promote offers through walk-in footfall, word of mouth and What
 ### Solution
 
 - **End users:** open Adsapp on any device, allow location, choose a radius up to 30 km, and see banners, nearby shops, offers and coupons, nearest first. Follow shops to get their new offers as notifications. Log in by phone OTP, email OTP or Google only to order or claim a coupon.
-- **Shop owners:** verify their phone by OTP and their email with Google (or an email OTP), register the shop with full details and go live at once, add offers, coupons and in-store items, take orders, redeem coupons by code or QR, and track followers, visitors, clicks and buyers on charts.
+- **Shop owners:** verify their phone and their email by OTP, register the shop with full details and go live at once, add offers, coupons and in-store items, take orders, redeem coupons by code or QR, and track followers, visitors, clicks and buyers on charts.
 - **Company admins:** three roles — super admin, manager and support — monitor and moderate shops, manage plans, subscriptions and payments, and help users.
 - **Premium shops (Phase 2):** the AI Offer Creative Studio turns an offer into a poster or banner, paid per image with credits.
 
@@ -223,7 +223,7 @@ Shop owners register themselves and go live automatically 1 hour after publishin
 **Step 1 — Verify the owner (about 1 minute)**
 
 1. Enter the mobile number. Adsapp first checks whether it is already registered: if it is, the owner sees "This number already has a shop on Adsapp" with **Log in instead**, and no OTP is sent. If not, the SMS OTP is sent and the owner types the 6 digits.
-2. Verify the email: tap **Continue with Google** (preferred, one tap), or enter the email address and type the 6-digit email OTP. The same check runs first: an email or Google account that is already registered shows **Log in instead**.
+2. Verify the email: enter the email address and type the 6-digit email OTP. Shop accounts do not use Continue with Google. The same check runs first: an email that is already registered shows **Log in instead**.
 
 Both the phone and the email must be verified before the shop form opens. In the MVP each phone number and each email can own one shop.
 
@@ -278,7 +278,7 @@ Tapping **Publish my shop** starts a 1-hour wait; when it ends, the shop goes li
 
 | ID | Requirement | Acceptance criteria | Priority |
 | --- | --- | --- | --- |
-| S-01 | Owner sign-up | Phone OTP required, plus the email verified by Continue with Google or email OTP; one phone and one email per shop in the MVP; an already-registered phone or email is caught before any OTP is sent, with Log in instead | P0 |
+| S-01 | Owner sign-up | Phone OTP required, plus the email verified by email OTP (no Google sign-in for shop accounts); one phone and one email per shop in the MVP; an already-registered phone or email is caught before any OTP is sent, with Log in instead | P0 |
 | S-02 | Shop registration | Name, category, area, address, map pin, timings, up to \[N\] photos, logo, contact, delivery radius and fee, pickup on/off; plus orders and delivery settings, collected through the shop details wizard; the shop goes live automatically 1 hour after the owner taps Publish (Shop registration, above) | P0 |
 | S-03 | Shop status | One status card: setting up, going live (with countdown), live, paused, suspended | P0 |
 | S-04 | Plan and payment | Free, Basic, Premium through Razorpay subscription; GST invoice by email; auto-renewal; downgrade after a \[N\]-day grace period | P0 |
@@ -295,7 +295,7 @@ Tapping **Publish my shop** starts a 1-hour wait; when it ends, the shop goes li
 | S-15 | Per-offer stats | Views, coupon clicks, claims, redemptions, orders per offer | P0 |
 | S-16 | Support tickets | Raise a ticket and see replies | P0 |
 | S-17 | Banner slot purchase | Choose area and dates, pay, banner goes to admin review | P1 |
-| S-18 | Staff logins | The owner is the shop admin and adds staff logins within the plan limit (Free 0, Basic 1, Premium 1). Staff log in with their own phone or Google and can manage items, offers and coupons, handle orders and redeem coupons; they cannot change the shop profile, plan or payments, see insights, or manage staff. Removing a staff member ends their access at once | P0 |
+| S-18 | Staff logins | The owner is the shop admin and adds staff logins within the plan limit (Free 0, Basic 1, Premium 1). Staff log in with their own phone or email by OTP and can manage items, offers and coupons, handle orders and redeem coupons; they cannot change the shop profile, plan or payments, see insights, or manage staff. Removing a staff member ends their access at once. If the shop's plan drops below its staff count (e.g. downgrade to Free), the staff login is paused, not deleted, and comes back automatically when the shop renews or upgrades | P0 |
 | S-19 | AI Offer Creative Studio | Section 9 | P1 |
 
 "Buyers" counts unique users who placed a delivered order or redeemed a coupon at the shop in the period.
@@ -602,7 +602,7 @@ Work runs in parallel from day 3; staging gets a working build every evening, an
 | Too many notifications | Users unfollow or block push | Daily cap per shop; users can mute a shop |
 | iPhone push needs the Home Screen app | Some iOS users miss alerts | In-app bell always works; prompt to add to Home Screen; native app in Phase 2 |
 | Sudden traffic growth | Slow feed, higher bills | Feed cache, rate limits, the scaling stages in section 12, monthly cost report |
-| Fake or wrong shop listings, since shops go live without admin confirmation | Misleading offers and coupons; users lose trust | Verified phone and email (OTP or Google), shop-front photo, report button with auto-pause at 3 reports, daily spot checks of new shops |
+| Fake or wrong shop listings, since shops go live without admin confirmation | Misleading offers and coupons; users lose trust | Verified phone and email (OTP), shop-front photo, report button with auto-pause at 3 reports, daily spot checks of new shops |
 | False reports from competitors | Genuine shops paused | Only OTP-verified users can report; one report per user per shop; auto-pause needs 3 different users; managers restore within \[N\] hours; repeat false reporters lose the report option |
 
 ### Open questions for the company (needed by day 3)

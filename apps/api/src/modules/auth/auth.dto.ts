@@ -10,7 +10,6 @@ import {
   otpVerifySchema,
   ownerSignupEmailSchema,
   ownerSignupEmailVerifySchema,
-  ownerSignupGoogleSchema,
   ownerSignupPhoneSchema,
   ownerSignupPhoneVerifiedSchema,
   ownerSignupPhoneVerifySchema,
@@ -33,7 +32,6 @@ export const OtpVerifyDto = named(createZodDto(otpVerifySchema), 'OtpVerifyDto')
 export type OtpVerifyBody = z.output<typeof otpVerifySchema>;
 
 export class GoogleLoginDto extends createZodDto(googleLoginSchema) {}
-export class OwnerSignupGoogleDto extends createZodDto(ownerSignupGoogleSchema) {}
 export class OwnerSignupPhoneDto extends createZodDto(ownerSignupPhoneSchema) {}
 export class OwnerSignupPhoneVerifyDto extends createZodDto(ownerSignupPhoneVerifySchema) {}
 export class OwnerSignupEmailDto extends createZodDto(ownerSignupEmailSchema) {}

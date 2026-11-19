@@ -3,7 +3,6 @@ import type Redis from 'ioredis';
 import type { AppError } from '../../common/errors/app-error';
 import type { RateLimitService } from '../../common/rate-limit/rate-limit.service';
 import type { PrismaService } from '../../infra/prisma/prisma.service';
-import type { GoogleIdentityService } from './google/google-identity.service';
 import type { OtpService } from './otp/otp.service';
 import { OwnerSignupService } from './owner-signup.service';
 import type { TokenService } from './tokens/token.service';
@@ -19,18 +18,15 @@ type Row = {
   phone: string | null;
   status?: string;
   consentAt?: Date | null;
-  googleSub?: string | null;
   name?: string | null;
 };
 
 describe('OwnerSignupService (S-01, rule 2)', () => {
   let byPhone: Row | null;
   let byEmail: Row | null;
-  let byGoogle: Row | null;
   const user = {
-    findUnique: jest.fn(
-      ({ where }: { where: { phone?: string; email?: string; googleSub?: string } }) =>
-        Promise.resolve(where.phone ? byPhone : where.googleSub ? byGoogle : byEmail),
+    findUnique: jest.fn(({ where }: { where: { phone?: string; email?: string } }) =>
+      Promise.resolve(where.phone ? byPhone : byEmail),
     ),
     update: jest.fn(),
     create: jest.fn(),
@@ -51,7 +47,6 @@ describe('OwnerSignupService (S-01, rule 2)', () => {
     }),
   };
   const rateLimit = { consumePerIp: jest.fn() };
-  const google = { verify: jest.fn() };
   let service: OwnerSignupService;
   const errorCode = (promise: Promise<unknown>) => promise.catch((e: AppError) => e.code);
 
@@ -59,8 +54,6 @@ describe('OwnerSignupService (S-01, rule 2)', () => {
     jest.clearAllMocks();
     byPhone = null;
     byEmail = null;
-    byGoogle = null;
-    google.verify.mockResolvedValue({ sub: 'g-123', email: EMAIL, name: 'Asha Shop' });
     redis.get.mockResolvedValue(JSON.stringify({ phone: PHONE }));
     user.update.mockResolvedValue({
       id: 'u1',
@@ -82,7 +75,6 @@ describe('OwnerSignupService (S-01, rule 2)', () => {
       otp as unknown as OtpService,
       tokens as unknown as TokenService,
       rateLimit as unknown as RateLimitService,
-      google as unknown as GoogleIdentityService,
     );
   });
 
@@ -195,75 +187,6 @@ describe('OwnerSignupService (S-01, rule 2)', () => {
         ErrorCode.ALREADY_REGISTERED,
       );
       expect(tokens.issue).not.toHaveBeenCalled();
-    });
-  });
-
-  describe('Google step (instead of email OTP)', () => {
-    it('creates the owner with the Google email, id and name; no email OTP', async () => {
-      const outcome = await service.verifyGoogle('t', 'id-token', client);
-
-      expect(google.verify).toHaveBeenCalledWith('id-token');
-      expect(otp.verify).not.toHaveBeenCalled();
-      const { data } = argOf<{ data: Record<string, unknown> }>(user.create);
-      expect(data).toMatchObject({
-        phone: PHONE,
-        email: EMAIL,
-        googleSub: 'g-123',
-        name: 'Asha Shop',
-        role: 'owner',
-      });
-      expect(data.emailVerifiedAt).toBeInstanceOf(Date);
-      expect(outcome.result.isNewUser).toBe(true);
-      expect(redis.del).toHaveBeenCalledWith('signup:owner:t');
-    });
-
-    it('needs the phone step first', async () => {
-      redis.get.mockResolvedValue(null);
-      await expect(errorCode(service.verifyGoogle('t', 'id-token', client))).resolves.toBe(
-        ErrorCode.SIGNUP_EXPIRED,
-      );
-      expect(google.verify).not.toHaveBeenCalled();
-    });
-
-    it('returns ALREADY_REGISTERED when the Google account belongs to an owner', async () => {
-      byGoogle = { id: 'u9', role: 'owner', phone: '+919999999999', googleSub: 'g-123' };
-      await expect(errorCode(service.verifyGoogle('t', 'id-token', client))).resolves.toBe(
-        ErrorCode.ALREADY_REGISTERED,
-      );
-      expect(tokens.issue).not.toHaveBeenCalled();
-    });
-
-    it('returns EMAIL_IN_USE when the email and the Google id belong to different accounts', async () => {
-      byEmail = { id: 'u8', role: 'user', phone: null };
-      byGoogle = { id: 'u9', role: 'user', phone: null, googleSub: 'g-123' };
-      await expect(errorCode(service.verifyGoogle('t', 'id-token', client))).resolves.toBe(
-        ErrorCode.EMAIL_IN_USE,
-      );
-    });
-
-    it('returns EMAIL_IN_USE when the email is linked to another Google account', async () => {
-      byEmail = { id: 'u8', role: 'user', phone: null, googleSub: 'g-other' };
-      await expect(errorCode(service.verifyGoogle('t', 'id-token', client))).resolves.toBe(
-        ErrorCode.EMAIL_IN_USE,
-      );
-    });
-
-    it('upgrades the end user who signed in with this Google account and adds the phone', async () => {
-      byGoogle = {
-        id: 'u7',
-        role: 'user',
-        phone: null,
-        googleSub: 'g-123',
-        status: 'active',
-        name: 'Asha',
-      };
-      await service.verifyGoogle('t', 'id-token', client);
-
-      expect(user.create).not.toHaveBeenCalled();
-      expect(argOf(user.update)).toMatchObject({
-        where: { id: 'u7' },
-        data: { role: 'owner', phone: PHONE, googleSub: 'g-123', name: 'Asha' },
-      });
     });
   });
 });

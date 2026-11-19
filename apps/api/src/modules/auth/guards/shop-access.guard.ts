@@ -13,8 +13,8 @@ import { type AuthedRequest, type ShopAccessContext, SHOP_PERMISSION } from '../
  *
  * The shop always comes from the caller, never from the URL or body, so one
  * shop can't reach another shop's data. Role, status and staff membership are
- * read from the database on every request, so removing a staff member takes
- * effect immediately.
+ * read from the database on every request, so removing or disabling a staff
+ * member takes effect immediately.
  */
 @Injectable()
 export class ShopAccessGuard implements CanActivate {
@@ -46,13 +46,21 @@ export class ShopAccessGuard implements CanActivate {
         role: true,
         status: true,
         shop: { select: { id: true } },
-        staffOf: { select: { shopId: true } },
+        staffOf: { select: { shopId: true, disabledAt: true } },
       },
     });
     if (!user || user.status !== 'active') {
       throw new AppError(
         ErrorCode.ACCOUNT_BLOCKED,
         'This account is blocked.',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+
+    if (user.role === 'staff' && user.staffOf?.disabledAt) {
+      throw new AppError(
+        ErrorCode.STAFF_DISABLED,
+        "Your staff login is paused because the shop's plan doesn't include staff. Ask the shop owner to upgrade.",
         HttpStatus.FORBIDDEN,
       );
     }

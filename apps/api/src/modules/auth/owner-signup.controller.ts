@@ -10,7 +10,6 @@ import {
   OtpSentDto,
   OwnerSignupEmailDto,
   OwnerSignupEmailVerifyDto,
-  OwnerSignupGoogleDto,
   OwnerSignupPhoneDto,
   OwnerSignupPhoneVerifiedDto,
   OwnerSignupPhoneVerifyDto,
@@ -19,9 +18,9 @@ import { Public } from './decorators';
 import { OwnerSignupService } from './owner-signup.service';
 
 /**
- * Shop owner sign-up (S-01): phone → phone code → then either "Continue with
- * Google" (one call) or email → email code.
- * Already-registered phones/emails get ALREADY_REGISTERED before any code is sent.
+ * Shop owner sign-up (S-01): phone → phone code → email → email code.
+ * No Google sign-in for shop accounts. Already-registered phones/emails get
+ * ALREADY_REGISTERED before any code is sent.
  */
 @ApiTags('auth / owner sign-up')
 @Public()
@@ -53,28 +52,9 @@ export class OwnerSignupController {
     return { signupToken, expiresIn: SIGNUP_TOKEN_TTL_SECONDS };
   }
 
-  @Post('google')
-  @HttpCode(200)
-  @ApiOperation({
-    summary:
-      'Step 3 (with Google): verify the email by "Continue with Google", create the owner account and log in',
-    description:
-      'Replaces the two email OTP steps. Sets the refresh cookie. Next: the shop details wizard.',
-  })
-  @ApiOkResponse({ type: AuthResultDto })
-  @ApiConflictResponse({ description: 'ALREADY_REGISTERED or EMAIL_IN_USE' })
-  async google(
-    @Body() body: OwnerSignupGoogleDto,
-    @Req() req: Request,
-    @Res({ passthrough: true }) res: Response,
-  ): Promise<AuthResult> {
-    const outcome = await this.signup.verifyGoogle(body.signupToken, body.idToken, clientInfo(req));
-    return this.sessions.complete(res, 'user', outcome);
-  }
-
   @Post('email')
   @HttpCode(200)
-  @ApiOperation({ summary: 'Step 3 (with email OTP): check the email and send an email OTP' })
+  @ApiOperation({ summary: 'Step 3: check the email and send an email OTP' })
   @ApiOkResponse({ type: OtpSentDto })
   @ApiConflictResponse({ description: 'ALREADY_REGISTERED or EMAIL_IN_USE' })
   async email(@Body() body: OwnerSignupEmailDto, @Req() req: Request): Promise<OtpSent> {
@@ -86,7 +66,7 @@ export class OwnerSignupController {
   @Post('email/verify')
   @HttpCode(200)
   @ApiOperation({
-    summary: 'Step 4 (with email OTP): verify the email OTP, create the owner account and log in',
+    summary: 'Step 4: verify the email OTP, create the owner account and log in',
     description: 'Sets the refresh cookie. Next: the shop details wizard.',
   })
   @ApiOkResponse({ type: AuthResultDto })

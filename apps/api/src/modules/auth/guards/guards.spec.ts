@@ -153,6 +153,7 @@ describe('ShopAccessGuard (S-18)', () => {
   it('lets staff manage items/offers/coupons, orders and redemptions', async () => {
     findUnique.mockResolvedValue(staff);
     for (const permission of [
+      ShopPermission.VIEW_SHOP,
       ShopPermission.MANAGE_CATALOG,
       ShopPermission.HANDLE_ORDERS,
       ShopPermission.REDEEM_COUPONS,
@@ -180,6 +181,18 @@ describe('ShopAccessGuard (S-18)', () => {
     await expect(errorCode(run(req(), ShopPermission.REDEEM_COUPONS))).resolves.toBe(
       ErrorCode.FORBIDDEN,
     );
+  });
+
+  it('refuses staff disabled by a plan downgrade, until the plan allows them again', async () => {
+    findUnique.mockResolvedValue({
+      ...staff,
+      staffOf: { shopId: 'shop-1', disabledAt: new Date() },
+    });
+    await expect(errorCode(run(req(), ShopPermission.REDEEM_COUPONS))).resolves.toBe(
+      ErrorCode.STAFF_DISABLED,
+    );
+    findUnique.mockResolvedValue({ ...staff, staffOf: { shopId: 'shop-1', disabledAt: null } });
+    await expect(run(req(), ShopPermission.REDEEM_COUPONS)).resolves.toBe(true);
   });
 
   it('sends an owner without a shop to the wizard', async () => {
