@@ -27,8 +27,8 @@ describe('ShopProfileService (S-02)', () => {
     timings: null,
     whatsapp: '+919000000001',
     landline: null,
-    pickupEnabled: false,
     deliveryEnabled: false,
+    deliveryAddonUntil: null,
     deliveryRadiusM: null,
     deliveryFee: null,
     minOrderValue: null,
@@ -52,9 +52,11 @@ describe('ShopProfileService (S-02)', () => {
   };
   const user = { findUniqueOrThrow: jest.fn() };
   const tx = { shop, $executeRaw: jest.fn() };
+  const plan = { findUnique: jest.fn().mockResolvedValue({ deliveryAddonAllowed: true }) };
   const prisma = {
     shop,
     user,
+    plan,
     $queryRaw: jest.fn().mockResolvedValue([]),
     $transaction: jest.fn((fn: (t: typeof tx) => unknown) => fn(tx)),
   };
@@ -86,6 +88,12 @@ describe('ShopProfileService (S-02)', () => {
         data: { ownerId: 'owner', name: 'Ravi Stores', whatsapp: '+919000000001', wizardStep: 1 },
       });
       expect(result.statusCard.status).toBe('setting_up');
+      // No Delivery add-on yet: no delivery, no store items (S-06).
+      expect(result).toMatchObject({
+        deliveryAddonActive: false,
+        deliveryLive: false,
+        itemsEnabled: false,
+      });
     });
 
     it('allows one shop per owner', async () => {
@@ -133,6 +141,13 @@ describe('ShopProfileService (S-02)', () => {
       });
       expect(argOf(shop.update)).toMatchObject({
         data: { signboardPhoto: KEY('signboard'), photos: [KEY('photo')], wizardStep: 5 },
+      });
+    });
+
+    it('can be saved with no photos at all, clearing old ones', async () => {
+      await service.updatePhotos(SHOP, { photos: [] });
+      expect(argOf(shop.update)).toMatchObject({
+        data: { signboardPhoto: null, bannerImage: null, photos: [] },
       });
     });
 

@@ -1,42 +1,38 @@
 import { ErrorCode } from '@adsapp/shared';
+import * as argon2 from 'argon2';
 import type { AppError } from '../../common/errors/app-error';
 import type { PrismaService } from '../../infra/prisma/prisma.service';
 import { argOf } from '../../testing/mock-args';
 import type { TokenService } from '../auth/tokens/token.service';
-import { StaffService } from './staff.service';
+import { StaffService, usernameFromName } from './staff.service';
 
-type UserRow = {
-  id: string;
-  role: string;
-  status: string;
-  phone: string | null;
-  email: string | null;
-};
+type CreateArgs = { data: { loginId: string; passwordHash: string; userId: string } };
 
 describe('StaffService (S-18)', () => {
   let planCode: string;
   let maxStaff: number;
   let activeStaff: number;
-  let byPhone: UserRow | null;
-  let byEmail: UserRow | null;
+  let takenLoginIds: string[];
   const user = {
-    findUnique: jest.fn(({ where }: { where: { phone?: string; email?: string } }) =>
-      Promise.resolve(where.phone ? byPhone : byEmail),
-    ),
     create: jest.fn().mockResolvedValue({ id: 'new-user' }),
     update: jest.fn(),
+    findUnique: jest.fn(),
+    findFirst: jest.fn(),
   };
+  const staffRow = (loginId: string) => ({
+    id: 'st1',
+    loginId,
+    disabledAt: null,
+    createdAt: new Date(),
+    user: { name: 'Ravi Kumar', lastLoginAt: null },
+  });
   const shopStaff = {
     count: jest.fn(() => Promise.resolve(activeStaff)),
-    create: jest.fn(({ data }: { data: { userId: string } }) =>
-      Promise.resolve({
-        id: 'st1',
-        userId: data.userId,
-        disabledAt: null,
-        createdAt: new Date(),
-        user: { name: null, phone: '+919000000002', email: null, lastLoginAt: null },
-      }),
+    findUnique: jest.fn(({ where }: { where: { loginId: string } }) =>
+      Promise.resolve(takenLoginIds.includes(where.loginId) ? { id: 'other' } : null),
     ),
+    create: jest.fn(({ data }: CreateArgs) => Promise.resolve(staffRow(data.loginId))),
+    update: jest.fn(() => Promise.resolve(staffRow('ravi@raj-textiles-4k2p'))),
     findMany: jest.fn(),
     findFirst: jest.fn(),
     delete: jest.fn(),
@@ -45,7 +41,9 @@ describe('StaffService (S-18)', () => {
   const db = {
     user,
     shopStaff,
-    shop: { findUniqueOrThrow: jest.fn(() => Promise.resolve({ planCode })) },
+    shop: {
+      findUniqueOrThrow: jest.fn(() => Promise.resolve({ planCode, slug: 'raj-textiles-4k2p' })),
+    },
     plan: { findUnique: jest.fn(() => Promise.resolve({ maxStaff })) },
     $queryRaw: jest.fn(),
   };
@@ -56,22 +54,13 @@ describe('StaffService (S-18)', () => {
     tokens as unknown as TokenService,
   );
   const errorCode = (p: Promise<unknown>) => p.catch((e: AppError) => e.code);
-  const endUser = (row: Partial<UserRow> = {}): UserRow => ({
-    id: 'u2',
-    role: 'user',
-    status: 'active',
-    phone: '+919000000002',
-    email: null,
-    ...row,
-  });
 
   beforeEach(() => {
     jest.clearAllMocks();
     planCode = 'basic';
     maxStaff = 1;
     activeStaff = 0;
-    byPhone = null;
-    byEmail = null;
+    takenLoginIds = [];
   });
 
   describe('add', () => {
@@ -79,66 +68,107 @@ describe('StaffService (S-18)', () => {
       planCode = 'free';
       maxStaff = 0;
       const error = (await service
-        .add('s1', 'owner', { phone: '+919000000002' })
+        .add('s1', 'owner', { name: 'Ravi' })
         .catch((e: unknown) => e)) as AppError;
       expect(error.code).toBe(ErrorCode.PLAN_LIMIT_REACHED);
       expect(error.details).toEqual({ resource: 'staff', limit: 0, plan: 'free' });
-      expect(shopStaff.create).not.toHaveBeenCalled();
+      expect(user.create).not.toHaveBeenCalled();
     });
 
     it('is blocked when the plan limit is used up, and locks the shop row first', async () => {
       activeStaff = 1;
-      await expect(errorCode(service.add('s1', 'owner', { phone: '+919000000002' }))).resolves.toBe(
+      await expect(errorCode(service.add('s1', 'owner', { name: 'Ravi' }))).resolves.toBe(
         ErrorCode.PLAN_LIMIT_REACHED,
       );
       expect(db.$queryRaw).toHaveBeenCalled();
     });
 
-    it('creates a new staff account for an unknown phone', async () => {
-      const member = await service.add('s1', 'owner', { phone: '+919000000002', name: 'Anu' });
+    it('creates a new shop-only account with no phone or email, never touching another account', async () => {
+      const result = await service.add('s1', 'owner', { name: 'Ravi Kumar' });
+
       expect(argOf(user.create)).toEqual({
-        data: { phone: '+919000000002', email: null, name: 'Anu', role: 'staff' },
+        data: { name: 'Ravi Kumar', role: 'staff' },
         select: { id: true },
       });
-      expect(argOf(shopStaff.create)).toMatchObject({
-        data: { shopId: 's1', userId: 'new-user', addedById: 'owner' },
+      // No lookup or change of any existing account.
+      expect(user.findUnique).not.toHaveBeenCalled();
+      expect(user.findFirst).not.toHaveBeenCalled();
+      expect(user.update).not.toHaveBeenCalled();
+
+      const { data } = argOf<CreateArgs>(shopStaff.create);
+      expect(data).toMatchObject({
+        shopId: 's1',
+        userId: 'new-user',
+        addedById: 'owner',
+        loginId: 'ravi@raj-textiles-4k2p',
       });
-      expect(member.status).toBe('active');
+      expect(result.staff).toMatchObject({ loginId: 'ravi@raj-textiles-4k2p', status: 'active' });
+      expect(result.staff).not.toHaveProperty('phone');
+      expect(result.staff).not.toHaveProperty('email');
     });
 
-    it('turns an existing end user into staff and adds the missing email', async () => {
-      byPhone = endUser();
-      await service.add('s1', 'owner', { phone: '+919000000002', email: 'anu@example.com' });
-      expect(user.create).not.toHaveBeenCalled();
-      expect(argOf(user.update)).toEqual({
-        where: { id: 'u2' },
-        data: { role: 'staff', email: 'anu@example.com' },
-      });
+    it('stores only a hash of the temporary password it returns', async () => {
+      const { temporaryPassword } = await service.add('s1', 'owner', { name: 'Ravi' });
+      const { data } = argOf<CreateArgs>(shopStaff.create);
+      expect(temporaryPassword).toMatch(/^[A-Za-z2-9]{10}$/);
+      expect(data.passwordHash).not.toContain(temporaryPassword);
+      await expect(argon2.verify(data.passwordHash, temporaryPassword)).resolves.toBe(true);
     });
 
-    it('refuses owners, admins, other staff, blocked users and mismatched contacts', async () => {
-      for (const row of [
-        endUser({ role: 'owner' }),
-        endUser({ role: 'manager' }),
-        endUser({ role: 'staff' }),
-        endUser({ status: 'blocked' }),
-      ]) {
-        byPhone = row;
-        await expect(
-          errorCode(service.add('s1', 'owner', { phone: '+919000000002' })),
-        ).resolves.toBe(ErrorCode.STAFF_NOT_ELIGIBLE);
-      }
-      byPhone = endUser();
-      byEmail = endUser({ id: 'u3', email: 'x@example.com' });
+    it('adds a number when the username made from the name is taken', async () => {
+      takenLoginIds = ['ravi@raj-textiles-4k2p', 'ravi2@raj-textiles-4k2p'];
+      const result = await service.add('s1', 'owner', { name: 'Ravi' });
+      expect(result.staff.loginId).toBe('ravi3@raj-textiles-4k2p');
+    });
+
+    it('uses the username the owner typed, and refuses it when taken', async () => {
+      await service.add('s1', 'owner', { name: 'Ravi', username: 'counter1' });
+      expect(argOf<CreateArgs>(shopStaff.create).data.loginId).toBe('counter1@raj-textiles-4k2p');
+
+      takenLoginIds = ['counter1@raj-textiles-4k2p'];
       await expect(
-        errorCode(service.add('s1', 'owner', { phone: '+919000000002', email: 'x@example.com' })),
-      ).resolves.toBe(ErrorCode.STAFF_NOT_ELIGIBLE);
-      expect(shopStaff.create).not.toHaveBeenCalled();
+        errorCode(service.add('s1', 'owner', { name: 'Anu', username: 'counter1' })),
+      ).resolves.toBe(ErrorCode.STAFF_USERNAME_TAKEN);
+    });
+  });
+
+  describe('usernameFromName', () => {
+    it.each([
+      ['Ravi Kumar', 'ravi'],
+      ['  ANU  ', 'anu'],
+      ['José', 'jose'],
+      ['K. Suresh', 'suresh'],
+      ['രവി', 'staff'],
+      ['Abcdefghijklmnopqrstuvwxyz', 'abcdefghijklmnopqrst'],
+    ])('%s → %s', (name, username) => {
+      expect(usernameFromName(name)).toBe(username);
+    });
+  });
+
+  describe('resetPassword', () => {
+    it('sets a new temporary password, unlocks the login and ends its sessions', async () => {
+      shopStaff.findFirst.mockResolvedValue({ id: 'st1', userId: 'u2' });
+      const { temporaryPassword } = await service.resetPassword('s1', 'st1');
+
+      const { data } = argOf<{ data: Record<string, unknown> & { passwordHash: string } }>(
+        shopStaff.update,
+      );
+      expect(data).toMatchObject({ mustChangePassword: true, failedAttempts: 0, lockedUntil: null });
+      await expect(argon2.verify(data.passwordHash, temporaryPassword)).resolves.toBe(true);
+      expect(tokens.revokeAllForUser).toHaveBeenCalledWith('u2');
+    });
+
+    it("can't reset another shop's staff", async () => {
+      shopStaff.findFirst.mockResolvedValue(null);
+      await expect(errorCode(service.resetPassword('s1', 'st9'))).resolves.toBe(
+        ErrorCode.NOT_FOUND,
+      );
+      expect(shopStaff.update).not.toHaveBeenCalled();
     });
   });
 
   describe('remove', () => {
-    it("ends the staff member's access at once", async () => {
+    it('deletes the login, marks only the staff account deleted and ends its sessions', async () => {
       shopStaff.findFirst.mockResolvedValue({ userId: 'u2' });
       await service.remove('s1', 'st1');
       expect(shopStaff.findFirst).toHaveBeenCalledWith({
@@ -146,7 +176,12 @@ describe('StaffService (S-18)', () => {
         select: { userId: true },
       });
       expect(shopStaff.delete).toHaveBeenCalledWith({ where: { id: 'st1' } });
-      expect(user.update).toHaveBeenCalledWith({ where: { id: 'u2' }, data: { role: 'user' } });
+      // The only account changed is the staff account itself.
+      expect(user.update).toHaveBeenCalledTimes(1);
+      expect(user.update).toHaveBeenCalledWith({
+        where: { id: 'u2' },
+        data: { status: 'deleted', deletedAt: expect.any(Date) as unknown },
+      });
       expect(tokens.revokeAllForUser).toHaveBeenCalledWith('u2');
     });
 

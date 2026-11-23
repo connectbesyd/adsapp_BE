@@ -22,7 +22,7 @@ describe('AdminAuthService (A-01)', () => {
     $transaction: jest.fn(),
   };
   const redis = { get: jest.fn(), set: jest.fn(), del: jest.fn() };
-  const otp = { send: jest.fn().mockResolvedValue(300), verify: jest.fn() };
+  const otp = { send: jest.fn().mockResolvedValue({ expiresIn: 300, resendIn: 30 }), verify: jest.fn() };
   const tokens = {
     issue: jest.fn().mockResolvedValue({
       accessToken: 'at',
@@ -70,6 +70,17 @@ describe('AdminAuthService (A-01)', () => {
     await expect(errorCode(service.login(EMAIL, PASSWORD, client))).resolves.toBe(
       ErrorCode.INVALID_CREDENTIALS,
     );
+    expect(otp.send).not.toHaveBeenCalled();
+  });
+
+  it('refuses an invited admin who has not set a password yet (A-02), like an unknown email', async () => {
+    prisma.user.findUnique.mockResolvedValueOnce(
+      admin({ passwordHash: null }, { role: 'support' }),
+    );
+    await expect(errorCode(service.login(EMAIL, PASSWORD, client))).resolves.toBe(
+      ErrorCode.INVALID_CREDENTIALS,
+    );
+    expect(prisma.adminCredential.update).not.toHaveBeenCalled();
     expect(otp.send).not.toHaveBeenCalled();
   });
 

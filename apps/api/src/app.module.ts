@@ -10,8 +10,13 @@ import { PrismaModule } from './infra/prisma/prisma.module';
 import { QueueModule } from './infra/queue/queue.module';
 import { RedisModule } from './infra/redis/redis.module';
 import { StorageModule } from './infra/storage/storage.module';
+import { AdminsModule } from './modules/admins/admins.module';
 import { AuthModule } from './modules/auth/auth.module';
+import { BrowseModule } from './modules/browse/browse.module';
+import { CatalogModule } from './modules/catalog/catalog.module';
+import { CouponsModule } from './modules/coupons/coupons.module';
 import { PlacesModule } from './modules/places/places.module';
+import { ProfileModule } from './modules/profile/profile.module';
 import { ShopsModule } from './modules/shops/shops.module';
 
 /** HTTP API. Domain modules from src/modules/* are added to `imports`. */
@@ -26,8 +31,13 @@ import { ShopsModule } from './modules/shops/shops.module';
     CommonModule,
     HealthModule,
     AuthModule,
+    AdminsModule,
     PlacesModule,
     ShopsModule,
+    CatalogModule,
+    CouponsModule,
+    BrowseModule,
+    ProfileModule,
   ],
   providers: [
     { provide: APP_PIPE, useClass: ZodValidationPipe },

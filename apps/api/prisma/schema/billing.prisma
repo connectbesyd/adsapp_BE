@@ -20,7 +20,7 @@ model Plan {
   maxBanners           Int      @map("max_banners")
   /// Staff logins besides the owner (S-18): Free 0, Basic 1, Premium 1.
   maxStaff             Int      @default(0) @map("max_staff")
-  pickupOrders         Boolean  @map("pickup_orders")
+  /// Whether this plan can buy the Delivery add-on (orders are delivery only).
   deliveryAddonAllowed Boolean  @map("delivery_addon_allowed")
   priorityRanking      Boolean  @map("priority_ranking")
   notifyFollowers      Boolean  @map("notify_followers")

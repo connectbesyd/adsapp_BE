@@ -54,16 +54,9 @@ model Notification {
   @@map("notifications")
 }
 
-enum Fulfilment {
-  delivery
-  pickup
-
-  @@map("fulfilment")
-}
-
+/// MVP: cash on delivery only (online payment is Phase 2).
 enum OrderPaymentMethod {
   on_delivery
-  at_shop
 
   @@map("order_payment_method")
 }
@@ -72,9 +65,7 @@ enum OrderStatus {
   placed
   accepted
   preparing
-  ready_for_pickup
   out_for_delivery
-  picked_up
   delivered
   rejected
   cancelled
@@ -82,14 +73,14 @@ enum OrderStatus {
   @@map("order_status")
 }
 
-/// One shop per order (U-16). Status moves forward only (rule 6).
+/// One shop per order (U-16), always home delivery (needs the shop's Delivery
+/// add-on). Status moves forward only (rule 6).
 model Order {
   id              String             @id @default(uuid(7)) @db.Uuid
   /// Short number shown to people, e.g. #10234.
   number          BigInt             @unique @default(autoincrement())
   shopId          String             @map("shop_id") @db.Uuid
   userId          String             @map("user_id") @db.Uuid
-  fulfilment      Fulfilment
   addressId       String?            @map("address_id") @db.Uuid
   /// Copy of the delivery address at order time (addresses can change later).
   addressSnapshot Json?              @map("address_snapshot")

@@ -1,0 +1,180 @@
+import { ErrorCode } from '@adsapp/shared';
+import type { AppError } from '../../common/errors/app-error';
+import type { PrismaService } from '../../infra/prisma/prisma.service';
+import { offerState } from './catalog.mapper';
+import { OffersService } from './offers.service';
+import type { PlanLimitService } from './plan-limit.service';
+import type { ShopMediaService } from '../shops/shop-media.service';
+
+const day = 86_400_000;
+const now = Date.now();
+const input = {
+  title: 'Diwali sale',
+  discountType: 'percent' as const,
+  discountValue: 20,
+  terms: 'One per bill',
+  validFrom: new Date(now - day),
+  validTo: new Date(now + 10 * day),
+  itemIds: [],
+};
+
+describe('OffersService (S-08, S-09)', () => {
+  let offer: Record<string, unknown>;
+  const db = {
+    offer: {
+      findFirst: jest.fn(() => Promise.resolve(offer)),
+      findUniqueOrThrow: jest.fn(() => Promise.resolve(offer)),
+      create: jest.fn(),
+      update: jest.fn(() => Promise.resolve(offer)),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+    },
+    offerItem: { deleteMany: jest.fn() },
+    coupon: { update: jest.fn(), create: jest.fn() },
+    item: { count: jest.fn() },
+  };
+  const prisma = { ...db, $transaction: jest.fn((fn: (tx: typeof db) => unknown) => fn(db)) };
+  const limits = { assertCanAdd: jest.fn() };
+  const service = new OffersService(
+    prisma as unknown as PrismaService,
+    limits as unknown as PlanLimitService,
+    { url: (k: string) => k, assertKey: jest.fn() } as unknown as ShopMediaService,
+  );
+  const errorCode = (p: Promise<unknown>) => p.catch((e: AppError) => e.code);
+  const row = (extra: Record<string, unknown> = {}) => ({
+    id: 'o1',
+    shopId: 's1',
+    ...input,
+    discountValue: 20,
+    buyQty: null,
+    getQty: null,
+    poster: null,
+    status: 'draft',
+    statusReason: null,
+    publishedAt: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    items: [],
+    coupon: null,
+    ...extra,
+  });
+  const coupon = (extra: Record<string, unknown> = {}) => ({
+    id: 'c1',
+    totalLimit: 50,
+    claimedCount: 3,
+    redeemedCount: 0,
+    expiresAt: input.validTo,
+    isActive: true,
+    lockedAt: new Date(),
+    ...extra,
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    offer = row();
+  });
+
+  it('needs a paid plan to create an offer', async () => {
+    limits.assertCanAdd.mockRejectedValueOnce(new Error('PLAN_LIMIT_REACHED'));
+    await expect(service.create('s1', input)).rejects.toThrow('PLAN_LIMIT_REACHED');
+    expect(db.offer.create).not.toHaveBeenCalled();
+  });
+
+  it('links items only for shops that take orders; free-item offers can use text instead', async () => {
+    const assertItemsAllowed = jest.fn().mockRejectedValue(new Error('ITEMS_NEED_ORDERS'));
+    Object.assign(limits, { assertItemsAllowed });
+    await expect(
+      service.create('s1', {
+        ...input,
+        discountType: 'percent',
+        itemIds: ['0195a1b2-0000-7000-8000-000000000001'],
+      }),
+    ).rejects.toThrow('ITEMS_NEED_ORDERS');
+    db.offer.create.mockResolvedValue(row({ discountType: 'free_item', discountValue: null }));
+    await service.create('s1', {
+      ...input,
+      discountType: 'free_item',
+      title: 'Free bangle box on ₹500',
+    });
+    expect(assertItemsAllowed).toHaveBeenCalledTimes(1);
+    expect(db.offer.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('locks the discount, terms and dates once a coupon is claimed', async () => {
+    offer = row({ status: 'active', coupon: coupon() });
+    await expect(
+      errorCode(service.replace('s1', 'o1', { ...input, discountValue: 30 })),
+    ).resolves.toBe(ErrorCode.OFFER_LOCKED);
+    // Title changes are still fine.
+    await expect(
+      service.replace('s1', 'o1', { ...input, title: 'New title' }),
+    ).resolves.toBeDefined();
+  });
+
+  it('after the first claim the coupon limit can only go up, and the expiry is fixed', async () => {
+    offer = row({ status: 'active', coupon: coupon() });
+    await expect(
+      errorCode(service.setCoupon('s1', 'o1', { totalLimit: 10, expiresAt: input.validTo })),
+    ).resolves.toBe(ErrorCode.OFFER_LOCKED);
+    await expect(
+      errorCode(
+        service.setCoupon('s1', 'o1', { totalLimit: 100, expiresAt: new Date(now + 5 * day) }),
+      ),
+    ).resolves.toBe(ErrorCode.OFFER_LOCKED);
+    await service.setCoupon('s1', 'o1', { totalLimit: 100, expiresAt: input.validTo });
+    expect(db.coupon.update).toHaveBeenCalledWith({
+      where: { id: 'c1' },
+      data: { totalLimit: 100, expiresAt: input.validTo, isActive: true },
+    });
+  });
+
+  it('checks the coupon plan limit when switching a coupon on', async () => {
+    await service.setCoupon('s1', 'o1', { totalLimit: 20 });
+    expect(limits.assertCanAdd).toHaveBeenCalledWith(db, 's1', 'coupon', { excludeId: undefined });
+    expect(db.coupon.create).toHaveBeenCalledWith({
+      data: { offerId: 'o1', shopId: 's1', totalLimit: 20, expiresAt: input.validTo },
+    });
+  });
+
+  it('refuses a coupon that outlives its offer', async () => {
+    await expect(
+      errorCode(
+        service.setCoupon('s1', 'o1', { totalLimit: 5, expiresAt: new Date(now + 20 * day) }),
+      ),
+    ).resolves.toBe(ErrorCode.VALIDATION_FAILED);
+  });
+
+  it('moves draft → active → paused → ended, and nothing after ended', async () => {
+    await service.publish('s1', 'o1');
+    expect(db.offer.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: { status: 'active', publishedAt: expect.any(Date) as unknown },
+      }),
+    );
+    offer = row({ status: 'ended' });
+    await expect(errorCode(service.publish('s1', 'o1'))).resolves.toBe(
+      ErrorCode.OFFER_STATE_INVALID,
+    );
+    await expect(errorCode(service.pause('s1', 'o1'))).resolves.toBe(ErrorCode.OFFER_STATE_INVALID);
+    await expect(errorCode(service.replace('s1', 'o1', input))).resolves.toBe(
+      ErrorCode.OFFER_STATE_INVALID,
+    );
+  });
+
+  it("can't touch another shop's offer", async () => {
+    offer = null as unknown as Record<string, unknown>;
+    await expect(errorCode(service.publish('s1', 'o9'))).resolves.toBe(ErrorCode.NOT_FOUND);
+  });
+
+  it('shows scheduled, live and expired from the dates (auto-expiry)', () => {
+    const o = {
+      status: 'active',
+      validFrom: new Date(now + day),
+      validTo: new Date(now + 2 * day),
+    };
+    expect(offerState(o)).toBe('scheduled');
+    expect(offerState({ ...o, validFrom: new Date(now - day) })).toBe('live');
+    expect(
+      offerState({ ...o, validFrom: new Date(now - 2 * day), validTo: new Date(now - day) }),
+    ).toBe('expired');
+  });
+});

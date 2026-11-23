@@ -26,7 +26,7 @@ Most small shops promote offers through walk-in footfall, word of mouth and What
 
 - **End users:** open Adsapp on any device, allow location, choose a radius up to 30 km, and see banners, nearby shops, offers and coupons, nearest first. Follow shops to get their new offers as notifications. Log in by phone OTP, email OTP or Google only to order or claim a coupon.
 - **Shop owners:** verify their phone and their email by OTP, register the shop with full details and go live at once, add offers, coupons and in-store items, take orders, redeem coupons by code or QR, and track followers, visitors, clicks and buyers on charts.
-- **Company admins:** three roles — super admin, manager and support — monitor and moderate shops, manage plans, subscriptions and payments, and help users.
+- **Company admins:** four roles — one super admin, admins, managers and support — monitor and moderate shops, manage plans, subscriptions and payments, and help users.
 - **Premium shops (Phase 2):** the AI Offer Creative Studio turns an offer into a poster or banner, paid per image with credits.
 
 ### Vision
@@ -62,7 +62,7 @@ Success means the web MVP is live on 3 December 2026 with a pilot area dense eno
 ### Non-goals for the 20-day MVP
 
 - Native Android and iOS apps (Phase 2; the PWA installs on phones meanwhile).
-- Online card or UPI payment for orders (MVP orders are paid on delivery or at the shop).
+- Online card or UPI payment for orders (MVP orders are home delivery, paid in cash on delivery).
 - Third-party delivery partners; table or service booking.
 - Ratings and reviews, video offers and the AI Offer Creative Studio (Phase 2).
 - Loyalty points, referrals, Malayalam interface, multi-branch shops (add-ons).
@@ -76,28 +76,32 @@ Adsapp has three sides — end users, shop owners and company admins — and eve
 | Guest | End user | Browses banners, shops, offers, coupons and items within a radius |
 | End user (logged in) | End user | Follows shops, gets offer notifications, claims coupons, places and tracks orders |
 | Shop owner | Shop | Shop profile, plan, offers, coupons, items, orders, coupon redemption, analytics |
-| Super admin | Company | Everything, including admin accounts, plan prices, refunds and system settings |
-| Manager | Company | Day-to-day operations: monitoring new shops, moderation, areas, categories, banners, reports |
+| Super admin | Company | Exactly one person. Everything, including plan prices, refunds, approvals and system settings. Created only on the server by a script, never from the admin panel |
+| Admin | Company | Runs the team when the super admin is away: invites and manages managers and support, plus everything a manager does |
+| Manager | Company | Day-to-day operations: monitoring new shops, moderation, areas, categories, banners, reports; invites and manages support |
 | Support | Company | Helps users and shops: look-ups, profile fixes on request, tickets |
 
 ### Admin privilege matrix
 
-| Permission | Super admin | Manager | Support |
-| --- | --- | --- | --- |
-| Create, edit or disable admin accounts and roles | Yes | No | No |
-| Change plan prices, limits and system settings | Yes | No | No |
-| Pause, suspend or restore shops | Yes | Yes | No |
-| Hide or remove offers, coupons, items, banners | Yes | Yes | Request only |
-| Manage cities, areas and categories | Yes | Yes | No |
-| View subscriptions and payments | Yes | Yes | View only, no amounts export |
-| Issue refunds, extend or cancel subscriptions | Yes | Request only | No |
-| Edit a shop's profile on the owner's request | Yes | Yes | Yes (logged) |
-| Look up users, orders and coupons | Yes | Yes | Yes |
-| Handle support tickets | Yes | Yes | Yes |
-| Export reports (CSV) | Yes | Yes | No |
-| View activity log | Yes | Own team | Own actions |
+| Permission | Super admin | Admin | Manager | Support |
+| --- | --- | --- | --- | --- |
+| Create, edit, disable admin accounts (only roles below your own) | Admins, managers, support | Managers, support | Support | No |
+| Change plan prices, limits and system settings | Yes | No | No | No |
+| Approve requests (refunds, removals) | Yes | No | No | No |
+| Pause, suspend or restore shops | Yes | Yes | Yes | No |
+| Hide or remove offers, coupons, items, banners | Yes | Yes | Yes | Request only |
+| Manage cities, areas and categories | Yes | Yes | Yes | No |
+| View subscriptions and payments | Yes | Yes | Yes | View only, no amounts export |
+| Issue refunds, extend or cancel subscriptions | Yes | Request only | Request only | No |
+| Edit a shop's profile on the owner's request | Yes | Yes | Yes | Yes (logged) |
+| Look up users, orders and coupons | Yes | Yes | Yes | Yes |
+| Handle support tickets | Yes | Yes | Yes | Yes |
+| Export reports (CSV) | Yes | Yes | Yes | No |
+| View activity log | All | All | Own team | Own actions |
 
-Every admin action is written to the activity log with who, what and when; a request from Manager or Support goes to a Super admin queue for approval.
+**Admin accounts.** There is exactly one super admin, created on the server by a script (`pnpm admin:create`), which can also reset its password or hand the role to someone else; the admin panel can never create, edit or disable the super admin. Everyone else is invited from the panel by someone above them: the super admin invites admins, managers and support; an admin invites managers and support; a manager invites support. Nobody can act on their own account, a peer or anyone above them. An invited person gets an email link (one use, 48 hours) to set their own password, then logs in with email, password and an email OTP. Disabling an account logs that person out at once.
+
+Every admin action is written to the activity log with who, what and when; a request from an Admin, Manager or Support goes to the Super admin's queue for approval.
 
 ### Personas
 
@@ -118,16 +122,17 @@ Adsapp earns from monthly shop plans, the Delivery add-on, extra banner slots an
 | Coupons | 0 | 3 | \[N\] (at least 3) |
 | Offer banners in the area feed | 0 | 0 | 3 |
 | Priority ranking in search | No | No | Yes |
-| Pickup orders | No | Yes | Yes |
+| Orders (home delivery) | No | With the Delivery add-on | With the Delivery add-on |
 | Logins: owner (shop admin) + staff | Owner only | Owner + 1 staff | Owner + 1 staff |
-| Home delivery | No | Delivery add-on | Delivery add-on |
 | Followers notified of new offers | — | Yes | Yes |
 | Insights charts | Visitors and followers | All charts | All charts |
 | AI Offer Creative Studio (Phase 2) | No | No | Yes |
 | Free AI credits each month (Phase 2) | 0 | 0 | \[N\] (default 10) |
 | Video offers (Phase 2) | No | No | Yes |
 
-**Delivery add-on** — \[DELIVERY ADD-ON PRICE\] per month, for Basic and Premium shops. It turns on home delivery for orders, with the shop's own delivery radius, fee and minimum order value. Shops without it can still take pickup orders.
+Orders are home delivery only, and only for shops with the Delivery add-on; there are no pickup orders. Store items are only for shops that take orders: Basic or Premium with an active Delivery add-on and delivery switched on. Other shops publish offers and coupons only, describing the items in the offer text; if a shop stops taking orders (add-on ended or delivery switched off), its items are kept but hidden from customers and can't be edited until it takes orders again. How the limits are counted: store items without an offer price are unlimited for shops that take orders; "offer items" are visible items with an offer price at the same time; "coupons" are coupons switched on and not expired at the same time; offers themselves need a paid plan. Every limit is checked on the server when something is created, published or switched on.
+
+**Delivery add-on** — \[DELIVERY ADD-ON PRICE\] per month, for Basic and Premium shops. It is the only way to take orders: customers order items for home delivery and pay in cash on delivery. The delivery settings open only after the add-on is bought: delivery on/off, delivery hours (e.g. 10 AM–8 PM), time to deliver (e.g. 30–45 min), delivery distance (up to 30 km), delivery fee, minimum order amount and free delivery above an amount. When the add-on ends, the settings are kept but paused, and the shop's items are hidden until it is bought again. The add-on is switched on only by payment (billing); there is no manual switch.
 
 ### AI credits
 
@@ -160,17 +165,17 @@ End users browse freely and log in only at the moment of value — follow, claim
 6. Tap **Follow**. From now on, every new offer or coupon from that shop arrives as a notification (in-app bell, plus browser push if allowed).
 7. Tap **Get coupon** or **Order**. If not logged in, verify a phone number or email by OTP, or continue with Google, then return to the same screen.
 8. Coupon: it appears in the wallet with a unique code and QR. At the counter the shop owner scans the QR or types the code in the dashboard; it is redeemed instantly on every device.
-9. Order: add items to the cart, choose delivery or pickup, place the order (paid on delivery or at the shop in the MVP), and follow its status on the order timeline.
+9. Order: add items to the cart, choose a saved address, place the order for home delivery (cash on delivery in the MVP), and follow its status on the order timeline. Only shops with the Delivery add-on take orders.
 
 ### Shop owner: go live and sell
 
 1. Enter a mobile number and verify it by SMS OTP, then enter an email address and verify it by email OTP. Both are required. If either is already registered, the owner is asked to log in instead before any OTP is sent.
-2. Fill in the shop details wizard: basics, location, photos, timings and contact, orders and delivery.
+2. Fill in the shop details wizard: basics, location, photos, timings and contact.
 3. Preview the shop page and tap **Publish my shop**. The shop goes live automatically 1 hour later — no admin confirmation.
 4. Choose Free, Basic or Premium and pay through Razorpay.
 5. Add store items, offer items with an offer price, offers and the coupons attached to them.
 6. Followers are notified automatically when a new offer or coupon goes live.
-7. Receive orders: accept or reject, move them through preparing, ready, out for delivery and delivered; see the full order history with a timeline for each order.
+7. With the Delivery add-on, receive delivery orders: accept or reject, move them through preparing, out for delivery and delivered; see the full order history with a timeline for each order.
 8. Redeem coupons in the Redeem space: scan the customer's QR with the camera or type the code.
 9. Watch the charts: followers, visitors, coupon clicks, item clicks and buyers over time.
 
@@ -179,7 +184,7 @@ End users browse freely and log in only at the moment of value — follow, claim
 1. A manager checks newly registered shops and reported content, and pauses or suspends any shop that breaks the rules.
 2. Managers and super admins watch subscriptions (active, expiring, payment failed) and every payment.
 3. Managers moderate reported offers and banners; support staff answer tickets and look up users, coupons and orders.
-4. A super admin handles refunds, plan prices, settings and admin accounts.
+4. The super admin handles refunds, plan prices, settings and approvals; admin accounts are invited down the hierarchy (super admin → admin → manager → support).
 
 ## 6. Functional requirements — end user web app
 
@@ -202,8 +207,8 @@ One responsive web app serves phones (from 360 px), tablets and laptops and inst
 | U-13 | Notifications from followed shops | New offer or coupon from a followed shop creates an in-app notification (bell with unread count) and a browser push if allowed; tap opens the offer | P0 |
 | U-14 | Claim coupon | One coupon per user per offer; blocked when the limit is reached or the offer expired; claim counted for the shop | P0 |
 | U-15 | Coupon wallet | Active, redeemed and expired coupons; each active one shows its code and QR; shows the shop's distance and timings | P0 |
-| U-16 | Cart and order | Cart from one shop at a time; quantity; delivery (saved address) or pickup; note to shop; order placed with payment on delivery or at the shop | P0 |
-| U-17 | Order tracking | Order list and detail with a status timeline: placed, accepted, preparing, ready or out for delivery, delivered or picked up, cancelled or rejected | P0 |
+| U-16 | Cart and order | Only from shops with the Delivery add-on; cart from one shop at a time; quantity; home delivery to a saved address inside the shop's delivery distance, during its delivery hours, above its minimum order; note to shop; cash on delivery | P0 |
+| U-17 | Order tracking | Order list and detail with a status timeline: placed, accepted, preparing, out for delivery, delivered, cancelled or rejected | P0 |
 | U-18 | Profile | Name, phone, email, saved locations (Home, Work, …: a map pin plus address, used to browse nearby shops and as delivery addresses), followed shops, notification settings, delete account | P0 |
 | U-19 | Share | Share a shop or offer link on WhatsApp; shared link opens the page directly | P0 |
 | U-20 | Consent and privacy | Consent at first login; privacy policy; account deletion removes personal data | P0 |
@@ -231,9 +236,9 @@ Both the phone and the email must be verified before the shop form opens. In the
 
 1. **Basics:** shop name, category picked from icons, short description, logo (optional). No registration documents (GSTIN, FSSAI) are collected.
 2. **Location:** a "Use my location" button drops the pin from the phone's GPS, or the owner searches for the place; the owner drags to adjust, and the address fills in automatically. The shop's area is assigned automatically from the pin.
-3. **Photos:** "Take a photo of your shop front with the name board visible." On a phone the camera opens directly. This photo is required. The owner can also add a banner image for the top of the shop page and up to \[N\] more photos.
+3. **Photos (optional):** the owner may add a shop-front photo ("Take a photo of your shop front with the name board visible"; on a phone the camera opens directly), a banner image for the top of the shop page and up to \[N\] more photos. None of them is required: the step can be skipped, the shop can be published without photos, and photos can be added later from the shop profile. Without photos the app shows the category's placeholder image.
 4. **Timings and contact:** opening hours per day (default 9 AM–9 PM), weekly holiday, WhatsApp number prefilled from the verified phone, optional landline.
-5. **Orders:** pickup on or off; delivery radius, fee and minimum order value. These apply only on a paid plan, and home delivery needs the Delivery add-on.
+5. **Delivery (later, not in the wizard):** home delivery settings appear in Shop profile only after the shop buys the Delivery add-on (see section 4).
 6. **Preview and publish:** the shop page exactly as end users will see it; accept the shop terms; tap **Publish my shop**.
 
 Tapping **Publish my shop** starts a 1-hour wait; when it ends, the shop goes live automatically, with no admin confirmation. During the wait the owner sees "Your shop goes live at \[time\]" with a countdown and can keep adding items, offers and coupons, which all go live together with the shop. Edits during the wait do not restart the timer. When the hour is up the owner gets: "Your shop is live! Share it on WhatsApp."
@@ -251,7 +256,7 @@ Tapping **Publish my shop** starts a 1-hour wait; when it ends, the shop goes li
 **Safety after going live**
 
 - End users can report a shop or an offer; reports from 3 different users pause the shop automatically until a manager looks at it.
-- Managers see a **New shops** list (last 7 days) with the shop-front photo, map pin for spot checks, with shops still waiting to go live at the top, so an obviously fake shop can be paused before anyone sees it, and can pause, suspend or restore any shop with a reason.
+- Managers see a **New shops** list (last 7 days) with the shop-front photo (if added), map pin for spot checks, with shops still waiting to go live at the top, so an obviously fake shop can be paused before anyone sees it, and can pause, suspend or restore any shop with a reason.
 - Changes to the shop name, location or category apply at once and show up in the managers' New shops list.
 - Shops signed up by the company's field team use the same form, filled in by the field executive with the owner's phone and email OTPs.
 
@@ -270,7 +275,7 @@ Tapping **Publish my shop** starts a 1-hour wait; when it ends, the shop goes li
 | Offers & coupons | Create, schedule, pause and end offers; attach coupons; see claims and redemptions per offer |
 | Items | Store catalogue: items in stock, offer items, prices, photos, availability |
 | Insights | Charts of followers, visitors, coupon clicks, item clicks and buyers |
-| Shop profile | Details, photos, timings, delivery and pickup settings |
+| Shop profile | Details, photos, timings, delivery settings (with the Delivery add-on) |
 | Plan & billing | Current plan, limits used, upgrade, invoices, banner slot purchase |
 | Help | Raise and track support tickets |
 
@@ -279,17 +284,17 @@ Tapping **Publish my shop** starts a 1-hour wait; when it ends, the shop goes li
 | ID | Requirement | Acceptance criteria | Priority |
 | --- | --- | --- | --- |
 | S-01 | Owner sign-up | Phone OTP required, plus the email verified by email OTP (no Google sign-in for shop accounts); one phone and one email per shop in the MVP; an already-registered phone or email is caught before any OTP is sent, with Log in instead | P0 |
-| S-02 | Shop registration | Name, category, area, address, map pin, timings, up to \[N\] photos, logo, contact, delivery radius and fee, pickup on/off; plus orders and delivery settings, collected through the shop details wizard; the shop goes live automatically 1 hour after the owner taps Publish (Shop registration, above) | P0 |
+| S-02 | Shop registration | Name, category, area, address, map pin, timings, contact, and optionally a shop-front photo, banner image and up to \[N\] more photos, collected through the shop details wizard (delivery settings come later, with the Delivery add-on); the shop goes live automatically 1 hour after the owner taps Publish (Shop registration, above) | P0 |
 | S-03 | Shop status | One status card: setting up, going live (with countdown), live, paused, suspended | P0 |
 | S-04 | Plan and payment | Free, Basic, Premium through Razorpay subscription; GST invoice by email; auto-renewal; downgrade after a \[N\]-day grace period | P0 |
 | S-05 | Plan limits | Adding beyond max offers, items or banners is blocked on the server with an upgrade prompt | P0 |
-| S-06 | Items | Add, edit, hide; name, photo, category, price, optional offer price, in stock on/off; bulk add by CSV | P0 |
+| S-06 | Items | Only for shops that take orders (Basic or Premium with an active Delivery add-on and delivery switched on). Add, edit, hide; name, photo, category, price, optional offer price, in stock on/off; bulk add by CSV. When the shop stops taking orders, items are kept but hidden and read-only | P0 |
 | S-07 | Offer items listed first | Items with an offer price are flagged and appear first on the shop page and in item filters | P0 |
-| S-08 | Offers | Title, poster, discount type (% / flat / buy-X-get-Y / free item), terms, valid from–to, linked items; auto-expiry | P0 |
-| S-09 | Coupons for offers | Turn on coupons for an offer; total limit, per-user limit (default 1), expiry; terms locked once the first coupon is claimed | P0 |
+| S-08 | Offers | Title, poster, discount type (% / flat / buy-X-get-Y / free item), terms, valid from–to, linked items (optional; only for shops that take orders, others name the items in the text); auto-expiry | P0 |
+| S-09 | Coupons for offers | Turn on coupons for an offer; total limit, per-user limit (default 1), expiry; terms locked once the first coupon is claimed (discount, terms, dates and expiry fixed; the limit can only be raised); ending the offer or switching the coupon off stops new claims, and coupons already claimed stay valid until they expire | P0 |
 | S-10 | Notify followers | Publishing an offer or coupon notifies all followers automatically; max \[N\] follower notifications per shop per day | P0 |
-| S-11 | Receive orders | New-order alert (sound + browser push); accept or reject with a reason; set preparing, ready for pickup, out for delivery, delivered, cancelled | P0 |
-| S-12 | Order history and timeline | List with filters (status, date, delivery or pickup); detail shows items, customer name and phone, address, notes, total, payment method and a timestamped status timeline | P0 |
+| S-11 | Receive orders | With the Delivery add-on: new-order alert (sound + browser push); accept or reject with a reason; set preparing, out for delivery, delivered, cancelled | P0 |
+| S-12 | Order history and timeline | List with filters (status, date); detail shows items, customer name and phone, address, notes, total, payment method and a timestamped status timeline | P0 |
 | S-13 | Redeem space | Scan QR with the device camera or type the code; shows offer, user's first name and validity; one tap confirms; a second scan fails with "already redeemed" | P0 |
 | S-14 | Insights charts | Daily line charts for followers, visitors (unique shop page views), coupon clicks, item clicks and buyers; ranges 7, 30, 90 days; totals and change vs previous period | P0 |
 | S-15 | Per-offer stats | Views, coupon clicks, claims, redemptions, orders per offer | P0 |
@@ -302,14 +307,14 @@ Tapping **Publish my shop** starts a 1-hour wait; when it ends, the shop goes li
 
 ## 8. Functional requirements — admin panel
 
-The company runs the platform from one admin panel with three roles — super admin, manager and support — whose rights are set out in the privilege matrix in section 3. Every action is written to the activity log.
+The company runs the platform from one admin panel with four roles — super admin, admin, manager and support — whose rights are set out in the privilege matrix in section 3. Every action is written to the activity log.
 
 | ID | Requirement | Acceptance criteria | Priority |
 | --- | --- | --- | --- |
 | A-01 | Admin login | Email + password plus OTP; role checked on every request; idle logout after 30 minutes; IP and device logged | P0 |
-| A-02 | Admin accounts and roles | Super admin creates, edits and disables admins and assigns super admin, manager or support | P0 |
+| A-02 | Admin accounts and roles | One super admin, created only by the server script (create, reset password, hand over). In the panel each role invites, edits, disables and re-enables only the roles below it: super admin → admins, managers, support; admin → managers, support; manager → support. Invitees set their own password from a one-time email link (48 hours); a reset link works the same way. No one can act on themselves, a peer or anyone above them; disabling logs the person out at once; every change is in the activity log | P0 |
 | A-03 | Overview dashboard | New shops, paused shops, active subscriptions, revenue this month, orders and coupons today, open tickets | P0 |
-| A-04 | New shop monitoring | Shops waiting to go live (at the top) and shops that went live in the last 7 days, with shop-front photo and map pin, plus shops auto-paused by reports; pause, suspend or restore with a reason; owner notified by SMS, email and in-app | P0 |
+| A-04 | New shop monitoring | Shops waiting to go live (at the top) and shops that went live in the last 7 days, with shop-front photo (if added) and map pin, plus shops auto-paused by reports; pause, suspend or restore with a reason; owner notified by SMS, email and in-app | P0 |
 | A-05 | Shops directory | Search and filter by area, category, plan, status; open a shop's profile, offers, items, orders and stats | P0 |
 | A-06 | Subscriptions | Every subscription with shop, plan, status (active, past due, cancelled, expired), start, next renewal and amount; "expiring in 7 days" and "payment failed" views; super admin can extend or cancel | P0 |
 | A-07 | Payments | Every Razorpay payment with date, shop, type (plan or banner), amount, GST, method, status (paid, failed, refunded), Razorpay ID and invoice; super admin issues refunds | P0 |
@@ -399,12 +404,12 @@ One PostgreSQL database holds every table; locations are PostGIS points so radiu
 
 | Table | Key fields | Notes |
 | --- | --- | --- |
-| User | id, phone, phone\_verified\_at, email, email\_verified\_at, name, role (user, owner, super\_admin, manager, support), status, created\_at | Phone and email each unique; guests have no row |
+| User | id, phone, phone\_verified\_at, email, email\_verified\_at, name, role (user, owner, staff, super\_admin, admin, manager, support), status, created\_at | Phone and email each unique; guests have no row |
 | AdminCredential | user\_id, password\_hash, otp\_required, last\_login\_ip | Admin roles only |
 | Address | user\_id, label, location (point, required), line, area, landmark, pincode, is\_default | Saved locations: browse from them and deliver to them |
 | City / Area | city, area, boundary or centre point, is\_active | Pilot area first |
 | Category | name, icon, sort\_order |  |
-| Shop | owner\_id, area\_id, category\_id, name, location (point), timings, photos, signboard\_photo, status (setting up, going live, live, paused, suspended), status\_reason, published\_at, went\_live\_at, delivery\_radius\_km, delivery\_fee, pickup\_enabled, follower\_count | Visible only when live |
+| Shop | owner\_id, area\_id, category\_id, name, location (point), timings, photos, signboard\_photo, status (setting up, going live, live, paused, suspended), status\_reason, published\_at, went\_live\_at, delivery\_addon\_until, delivery\_enabled, delivery\_radius\_m, delivery\_fee, min\_order\_value, free\_delivery\_above, delivery\_time\_min/max, delivery\_hours, follower\_count | Visible only when live |
 | Plan / Subscription | limits; shop\_id, plan\_id, razorpay\_subscription\_id, status, current\_period\_end, delivery\_addon\_active |  |
 | Payment | for (subscription, banner), amount, gst, method, razorpay\_payment\_id, status, invoice\_url |  |
 | Item | shop\_id, name, photo, category, price, offer\_price, in\_stock, is\_hidden | Offer items = offer\_price not null |
@@ -414,7 +419,7 @@ One PostgreSQL database holds every table; locations are PostGIS points so radiu
 | Follow | user\_id, shop\_id, created\_at | Unique pair |
 | Notification | user\_id, type, shop\_id, offer\_id, title, body, read\_at | Bell list |
 | PushSubscription | user\_id, fcm\_token, device, last\_seen | Browser push |
-| Order | shop\_id, user\_id, fulfilment (delivery, pickup), address, subtotal, delivery\_fee, total, payment\_method (on delivery, at shop), status, note |  |
+| Order | shop\_id, user\_id, address (home delivery only), subtotal, delivery\_fee, total, payment\_method (cash on delivery), status, note |  |
 | OrderItem | order\_id, item\_id, name, price\_at\_order, quantity | Price copied at order time |
 | OrderStatusEvent | order\_id, status, actor\_id, reason, created\_at | Drives the order timeline |
 | Banner | shop\_id, area\_id, image, starts\_at, ends\_at, status |  |
@@ -602,19 +607,19 @@ Work runs in parallel from day 3; staging gets a working build every evening, an
 | Too many notifications | Users unfollow or block push | Daily cap per shop; users can mute a shop |
 | iPhone push needs the Home Screen app | Some iOS users miss alerts | In-app bell always works; prompt to add to Home Screen; native app in Phase 2 |
 | Sudden traffic growth | Slow feed, higher bills | Feed cache, rate limits, the scaling stages in section 12, monthly cost report |
-| Fake or wrong shop listings, since shops go live without admin confirmation | Misleading offers and coupons; users lose trust | Verified phone and email (OTP), shop-front photo, report button with auto-pause at 3 reports, daily spot checks of new shops |
+| Fake or wrong shop listings, since shops go live without admin confirmation | Misleading offers and coupons; users lose trust | Verified phone and email (OTP), map pin, report button with auto-pause at 3 reports, daily spot checks of new shops |
 | False reports from competitors | Genuine shops paused | Only OTP-verified users can report; one report per user per shop; auto-pause needs 3 different users; managers restore within \[N\] hours; repeat false reporters lose the report option |
 
 ### Open questions for the company (needed by day 3)
 
-- [ ] Prices for Basic, Premium and the Delivery add-on; Premium coupon limit; confirm that Basic and Premium shops without the add-on can take pickup orders.
+- [ ] Prices for Basic, Premium and the Delivery add-on; Premium coupon limit. (Decided: no pickup orders; orders are home delivery with the add-on only.)
 - [ ] Pilot city and area; categories; how many shops per category at launch?
 - [ ] Delivery: does every shop deliver itself, and is there a maximum delivery distance?
 - [ ] Should Free-plan shops appear in the radius feed, or only in search?
 - [ ] Daily notification limit per shop, and whether shops can pay to send more.
 - [ ] Banner price and number of slots per area.
 - [ ] How should very small shops with no smartphone at the counter redeem coupons?
-- [ ] Who is super admin, and how many managers and support staff are needed?
+- [ ] Who is the super admin (one person), and how many admins, managers and support staff are needed?
 - [ ] Legal review of the terms of use and privacy policy (and, for Phase 2, the AI content label).
 
 ### Sign-off

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { emailSchema, phoneSchema } from './auth';
+import { phoneSchema } from './auth';
 import { ShopStatus } from './enums';
 
 /**
@@ -21,7 +21,6 @@ export const ShopWizardStep = {
   LOCATION: 2,
   PHOTOS: 3,
   CONTACT: 4,
-  ORDERS: 5,
 } as const;
 
 // ─── Timings ────────────────────────────────────────────────────────
@@ -79,13 +78,18 @@ export const ShopMediaKind = {
   SIGNBOARD: 'signboard',
   BANNER: 'banner',
   PHOTO: 'photo',
+  /** Item photo (S-06). */
+  ITEM: 'item',
+  /** Offer poster (S-08). */
+  POSTER: 'poster',
 } as const;
 export type ShopMediaKind = (typeof ShopMediaKind)[keyof typeof ShopMediaKind];
 
 export const IMAGE_CONTENT_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
 
 /** A storage key returned by POST /shop/uploads. */
-const mediaKey = z.string().min(1).max(300);
+export const mediaKeySchema = z.string().min(1).max(300);
+const mediaKey = mediaKeySchema;
 
 export const shopUploadSchema = z.object({
   kind: z.enum(ShopMediaKind),
@@ -94,6 +98,12 @@ export const shopUploadSchema = z.object({
   size: z.number().int().positive().max(SHOP_LIMITS.MAX_UPLOAD_BYTES),
 });
 export type ShopUploadInput = z.input<typeof shopUploadSchema>;
+
+/** Uploads staff can make too (POST /shop/catalog/uploads): item photos and offer posters. */
+export const catalogUploadSchema = shopUploadSchema.extend({
+  kind: z.enum([ShopMediaKind.ITEM, ShopMediaKind.POSTER]),
+});
+export type CatalogUploadInput = z.input<typeof catalogUploadSchema>;
 
 export const uploadTicketSchema = z.object({
   /** Save this key in the shop field once the PUT succeeds. */
@@ -132,9 +142,13 @@ export const shopLocationSchema = z.object({
 });
 export type ShopLocationInput = z.input<typeof shopLocationSchema>;
 
-/** Step 3 — the shop-front photo with the name board is required. */
+/**
+ * Step 3 — all optional (the owner can skip it and add photos later): the
+ * shop-front photo, the banner and up to MAX_PHOTOS more. Without photos the
+ * web app shows the category's placeholder image.
+ */
 export const shopPhotosSchema = z.object({
-  signboardPhoto: mediaKey,
+  signboardPhoto: mediaKey.nullish(),
   bannerImage: mediaKey.nullish(),
   photos: z.array(mediaKey).max(SHOP_LIMITS.MAX_PHOTOS).default([]),
 });
@@ -152,27 +166,7 @@ export const shopContactSchema = z.object({
 });
 export type ShopContactInput = z.input<typeof shopContactSchema>;
 
-const paise = z.number().int().nonnegative().max(10_000_000);
-
-/**
- * Step 5 — saved on any plan; they take effect only on a paid plan, and home
- * delivery only with the Delivery add-on (checked by the orders module).
- */
-export const shopOrdersSchema = z
-  .object({
-    pickupEnabled: z.boolean(),
-    deliveryEnabled: z.boolean(),
-    deliveryRadiusM: z.number().int().min(500).max(SHOP_LIMITS.MAX_DELIVERY_RADIUS_M).nullish(),
-    deliveryFee: paise.nullish(),
-    minOrderValue: paise.nullish(),
-  })
-  .refine((o) => !o.deliveryEnabled || o.deliveryRadiusM != null, {
-    message: 'Set a delivery radius to turn on delivery',
-    path: ['deliveryRadiusM'],
-  });
-export type ShopOrdersInput = z.input<typeof shopOrdersSchema>;
-
-/** Step 6 — "Publish my shop". */
+/** Last step — "Publish my shop". */
 export const publishShopSchema = z.object({
   acceptTerms: z.literal(true, 'Accept the shop terms to publish'),
 });
@@ -195,7 +189,6 @@ export const ShopRequiredField = {
   NAME: 'name',
   CATEGORY: 'category',
   LOCATION: 'location',
-  SIGNBOARD_PHOTO: 'signboardPhoto',
   TIMINGS: 'timings',
   WHATSAPP: 'whatsapp',
 } as const;
@@ -235,12 +228,13 @@ export const ownerShopSchema = z.object({
   timings: shopTimingsSchema.nullable(),
   whatsapp: z.string().nullable(),
   landline: z.string().nullable(),
-  pickupEnabled: z.boolean(),
-  deliveryEnabled: z.boolean(),
-  deliveryRadiusM: z.number().int().nullable(),
-  deliveryFee: z.number().int().nullable(),
-  minOrderValue: z.number().int().nullable(),
   planCode: z.enum(['free', 'basic', 'premium']),
+  /** The Delivery add-on is bought and not expired. Details: GET /shop/delivery. */
+  deliveryAddonActive: z.boolean(),
+  /** Customers can order: add-on active and delivery switched on. */
+  deliveryLive: z.boolean(),
+  /** Same as deliveryLive: only shops that take orders can list store items (S-06). */
+  itemsEnabled: z.boolean(),
   followerCount: z.number().int(),
   statusCard: shopStatusCardSchema,
   createdAt: z.iso.datetime(),
@@ -250,31 +244,52 @@ export type OwnerShop = z.infer<typeof ownerShopSchema>;
 
 // ─── Staff (S-18) ───────────────────────────────────────────────────
 
-/** The staff member logs in with this phone or email by OTP. */
-export const addStaffSchema = z
-  .object({
-    phone: phoneSchema.optional(),
-    email: emailSchema.optional(),
-    name: z.string().trim().min(1).max(80).optional(),
-  })
-  .refine((s) => s.phone !== undefined || s.email !== undefined, {
-    message: 'Enter a phone number or an email address',
-    path: ['phone'],
-  });
+/**
+ * A staff login is a shop-only account: login ID + password, no phone or
+ * email. The login ID is "<username>@<shop slug>", e.g. "ravi@raj-textiles-4k2p".
+ */
+export const STAFF_USERNAME_MAX_LENGTH = 20;
+
+/** Lower-case letters and digits, starting with a letter: "ravi", "anu2". */
+export const staffUsernameSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(
+    new RegExp(`^[a-z][a-z0-9]{1,${STAFF_USERNAME_MAX_LENGTH - 1}}$`),
+    `Use 2–${STAFF_USERNAME_MAX_LENGTH} letters and numbers, starting with a letter`,
+  );
+
+export const addStaffSchema = z.object({
+  /** Shown in the staff list and on redemptions and orders this person handles. */
+  name: z.string().trim().min(1).max(80),
+  /** Optional: made from the name when left out ("Ravi Kumar" → "ravi", "ravi2", …). */
+  username: staffUsernameSchema.optional(),
+});
 export type AddStaffInput = z.input<typeof addStaffSchema>;
 
 export const staffMemberSchema = z.object({
   id: z.string(),
-  userId: z.string(),
   name: z.string().nullable(),
-  phone: z.string().nullable(),
-  email: z.string().nullable(),
+  /** What the staff member types to log in. */
+  loginId: z.string(),
   /** `disabled` while the shop's plan has no room for this login; re-enabled on upgrade. */
   status: z.enum(['active', 'disabled']),
   hasLoggedIn: z.boolean(),
   addedAt: z.iso.datetime(),
 });
 export type StaffMember = z.infer<typeof staffMemberSchema>;
+
+/**
+ * Returned once when a login is created or its password reset. Show the
+ * password to the owner to hand over; it is never shown again, and the staff
+ * member must change it at their first login.
+ */
+export const staffCredentialsSchema = z.object({
+  staff: staffMemberSchema,
+  temporaryPassword: z.string(),
+});
+export type StaffCredentials = z.infer<typeof staffCredentialsSchema>;
 
 export const staffListSchema = z.object({
   staff: z.array(staffMemberSchema),

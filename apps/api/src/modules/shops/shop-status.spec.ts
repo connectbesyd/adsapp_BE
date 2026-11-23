@@ -1,9 +1,4 @@
-import {
-  DEFAULT_SHOP_TIMINGS,
-  ShopRequiredField,
-  shopOrdersSchema,
-  shopTimingsSchema,
-} from '@adsapp/shared';
+import { DEFAULT_SHOP_TIMINGS, ShopRequiredField, shopTimingsSchema } from '@adsapp/shared';
 import { isShopMediaKey } from './shop-media.service';
 import { makeSlug } from './shop-profile.service';
 import { missingForPublish, type ShopStatusFields, statusCard } from './shop-status';
@@ -16,7 +11,6 @@ const complete: ShopStatusFields = {
   categoryId: 'c1',
   areaId: 'a1',
   addressLine: 'MG Road, Kakkanad',
-  signboardPhoto: 'shops/s1/signboard/x.jpg',
   timings: DEFAULT_SHOP_TIMINGS,
   whatsapp: '+919000000001',
   publishedAt: null,
@@ -33,17 +27,19 @@ describe('shop status card (S-03)', () => {
       ...complete,
       categoryId: null,
       areaId: null,
-      signboardPhoto: null,
       timings: null,
       whatsapp: null,
     });
     expect(missing).toEqual([
       ShopRequiredField.CATEGORY,
       ShopRequiredField.LOCATION,
-      ShopRequiredField.SIGNBOARD_PHOTO,
       ShopRequiredField.TIMINGS,
       ShopRequiredField.WHATSAPP,
     ]);
+  });
+
+  it('publishes without any photos (shop-front, banner and gallery are optional)', () => {
+    expect(missingForPublish(complete)).toEqual([]);
   });
 
   it('shows the go-live time for the countdown while going_live', () => {
@@ -79,12 +75,6 @@ describe('shop schemas', () => {
         { open: '16:00', close: '24:00' },
       ]).success,
     ).toBe(true);
-  });
-
-  it('needs a delivery radius to turn on delivery', () => {
-    const base = { pickupEnabled: true, deliveryEnabled: true };
-    expect(shopOrdersSchema.safeParse(base).success).toBe(false);
-    expect(shopOrdersSchema.safeParse({ ...base, deliveryRadiusM: 3000 }).success).toBe(true);
   });
 });
 

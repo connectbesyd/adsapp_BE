@@ -29,6 +29,12 @@ export const ErrorCode = {
   OTP_INVALID: 'OTP_INVALID',
   /** Too many wrong codes; the code is discarded and a new one must be requested. */
   OTP_TOO_MANY_ATTEMPTS: 'OTP_TOO_MANY_ATTEMPTS',
+  /**
+   * Too many wrong codes for this phone/email across all codes (10 in 24 hours):
+   * no codes are sent or checked until it ends. details: { retryAfter } (seconds).
+   * Suggest the other channel (email/phone) where the screen has one.
+   */
+  OTP_LOCKED: 'OTP_LOCKED',
   /** SMS OTP is not available yet (DLT pending); use email OTP. */
   SMS_UNAVAILABLE: 'SMS_UNAVAILABLE',
 
@@ -75,16 +81,63 @@ export const ErrorCode = {
   /** details: { resource, limit, plan } — show the upgrade prompt. */
   PLAN_LIMIT_REACHED: 'PLAN_LIMIT_REACHED',
 
-  // Staff (S-18)
-  /** The phone/email belongs to an owner, admin or another shop's staff. */
-  STAFF_NOT_ELIGIBLE: 'STAFF_NOT_ELIGIBLE',
+  // Catalogue: items, offers, coupons (S-06 – S-09, S-13, U-14)
+  /**
+   * Store items are only for shops that take orders (home delivery with the Delivery
+   * add-on): details { reason: 'plan' | 'addon' | 'delivery_off' }. plan = upgrade from
+   * Free; addon = buy the Delivery add-on; delivery_off = switch delivery on.
+   */
+  ITEMS_NEED_ORDERS: 'ITEMS_NEED_ORDERS',
+  /** The offer or coupon can't change now: details { reason } (e.g. a coupon was claimed). */
+  OFFER_LOCKED: 'OFFER_LOCKED',
+  /** This status change isn't allowed (e.g. publishing an ended offer). details: { status } */
+  OFFER_STATE_INVALID: 'OFFER_STATE_INVALID',
+  /** The coupon can't be claimed now: offer not live, coupon off or expired, or shop not live. */
+  COUPON_UNAVAILABLE: 'COUPON_UNAVAILABLE',
+  /** Every coupon has been claimed. */
+  COUPON_SOLD_OUT: 'COUPON_SOLD_OUT',
+  /** The user already has this coupon (one per user). */
+  ALREADY_CLAIMED: 'ALREADY_CLAIMED',
+  /** Shop owners and staff can't claim their own shop's coupons. */
+  OWN_SHOP_COUPON: 'OWN_SHOP_COUPON',
+  /** Redeem: the code was already used. details: { redeemedAt } */
+  ALREADY_REDEEMED: 'ALREADY_REDEEMED',
+  /** Redeem: no such code at this shop. */
+  NOT_YOUR_COUPON: 'NOT_YOUR_COUPON',
+  /** Redeem: the coupon expired before it was used. */
+  COUPON_EXPIRED: 'COUPON_EXPIRED',
 
-  // Auth — admin (A-01)
+  /** Delivery settings open only after buying the Delivery add-on. details: { availableOnPlan } */
+  DELIVERY_ADDON_REQUIRED: 'DELIVERY_ADDON_REQUIRED',
+
+  // Profile (U-18, U-20)
+  /** The phone number belongs to another Adsapp account. */
+  PHONE_IN_USE: 'PHONE_IN_USE',
+  /** Saved locations are full (10). */
+  LOCATION_LIMIT_REACHED: 'LOCATION_LIMIT_REACHED',
+  /** A shop owner can't delete the account while the shop exists: contact support. */
+  ACCOUNT_DELETE_BLOCKED: 'ACCOUNT_DELETE_BLOCKED',
+  /** The account has no phone (or email) to send the code to. */
+  CONTACT_MISSING: 'CONTACT_MISSING',
+
+  // Staff (S-18)
+  /** The owner picked a username already used by another staff login of the shop. */
+  STAFF_USERNAME_TAKEN: 'STAFF_USERNAME_TAKEN',
+  /** Staff login with a temporary password: send it again with `newPassword` and `consent`. */
+  PASSWORD_CHANGE_REQUIRED: 'PASSWORD_CHANGE_REQUIRED',
+
+  // Auth — admin (A-01) and staff (S-18) passwords
   INVALID_CREDENTIALS: 'INVALID_CREDENTIALS',
   /** details: { retryAfter: seconds } */
   ACCOUNT_LOCKED: 'ACCOUNT_LOCKED',
   /** An admin account tried the end-user OTP login; use the admin panel. */
   ADMIN_LOGIN_REQUIRED: 'ADMIN_LOGIN_REQUIRED',
+
+  // Admin accounts (A-02)
+  /** The caller's role can't create or manage this role (only roles below their own). */
+  ROLE_NOT_ALLOWED: 'ROLE_NOT_ALLOWED',
+  /** The invite or password-reset link is expired, already used or replaced by a newer one. */
+  SETUP_LINK_INVALID: 'SETUP_LINK_INVALID',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

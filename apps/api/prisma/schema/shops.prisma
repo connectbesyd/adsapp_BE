@@ -12,43 +12,54 @@ enum ShopStatus {
 
 /// One shop per owner in the MVP (S-01). Visible to end users only when `live`.
 model Shop {
-  id              String                                @id @default(uuid(7)) @db.Uuid
-  ownerId         String                                @unique @map("owner_id") @db.Uuid
-  areaId          String?                               @map("area_id") @db.Uuid
-  categoryId      String?                               @map("category_id") @db.Uuid
-  name            String
+  id                 String                                @id @default(uuid(7)) @db.Uuid
+  ownerId            String                                @unique @map("owner_id") @db.Uuid
+  areaId             String?                               @map("area_id") @db.Uuid
+  categoryId         String?                               @map("category_id") @db.Uuid
+  name               String
   /// Public URL segment for share links (U-19).
-  slug            String                                @unique
-  description     String?
-  logo            String? // media keys, rendered through mediaUrl()
-  signboardPhoto  String?                               @map("signboard_photo")
-  bannerImage     String?                               @map("banner_image")
-  photos          String[]                              @default([])
-  location        Unsupported("geography(Point,4326)")?
-  addressLine     String?                               @map("address_line")
-  landmark        String?
-  pincode         String?
+  slug               String                                @unique
+  description        String?
+  logo               String? // media keys, rendered through mediaUrl()
+  signboardPhoto     String?                               @map("signboard_photo")
+  bannerImage        String?                               @map("banner_image")
+  photos             String[]                              @default([])
+  location           Unsupported("geography(Point,4326)")?
+  addressLine        String?                               @map("address_line")
+  landmark           String?
+  pincode            String?
   /// { mon: [{ open: "09:00", close: "21:00" }], …, holidays: ["sun"] } — validated by zod.
-  timings         Json?
-  whatsapp        String?
-  landline        String?
-  status          ShopStatus                            @default(setting_up)
-  statusReason    String?                               @map("status_reason")
+  timings            Json?
+  whatsapp           String?
+  landline           String?
+  status             ShopStatus                            @default(setting_up)
+  statusReason       String?                               @map("status_reason")
   /// Last completed wizard step, so the owner resumes where they stopped.
-  wizardStep      Int                                   @default(0) @map("wizard_step")
-  termsAcceptedAt DateTime?                             @map("terms_accepted_at") @db.Timestamptz(3)
-  publishedAt     DateTime?                             @map("published_at") @db.Timestamptz(3)
-  wentLiveAt      DateTime?                             @map("went_live_at") @db.Timestamptz(3)
+  wizardStep         Int                                   @default(0) @map("wizard_step")
+  termsAcceptedAt    DateTime?                             @map("terms_accepted_at") @db.Timestamptz(3)
+  publishedAt        DateTime?                             @map("published_at") @db.Timestamptz(3)
+  wentLiveAt         DateTime?                             @map("went_live_at") @db.Timestamptz(3)
   /// Current effective plan; kept in sync with Subscription by the billing module.
-  planCode        PlanCode                              @default(free) @map("plan_code")
-  pickupEnabled   Boolean                               @default(false) @map("pickup_enabled")
-  deliveryEnabled Boolean                               @default(false) @map("delivery_enabled")
-  deliveryRadiusM Int?                                  @map("delivery_radius_m")
-  deliveryFee     Int?                                  @map("delivery_fee") // paise
-  minOrderValue   Int?                                  @map("min_order_value") // paise
-  followerCount   Int                                   @default(0) @map("follower_count")
-  createdAt       DateTime                              @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt       DateTime                              @updatedAt @map("updated_at") @db.Timestamptz(3)
+  planCode           PlanCode                              @default(free) @map("plan_code")
+  /// Orders are home delivery only, and only with the Delivery add-on: it is
+  /// active while this is in the future (set by billing). Without it the
+  /// settings below are kept but paused, and items are hidden.
+  deliveryAddonUntil DateTime?                             @map("delivery_addon_until") @db.Timestamptz(3)
+  /// The owner's switch; delivery is live only while the add-on is active too.
+  deliveryEnabled    Boolean                               @default(false) @map("delivery_enabled")
+  deliveryRadiusM    Int?                                  @map("delivery_radius_m")
+  deliveryFee        Int?                                  @map("delivery_fee") // paise
+  minOrderValue      Int?                                  @map("min_order_value") // paise
+  /// Free delivery for orders at or above this amount (paise).
+  freeDeliveryAbove  Int?                                  @map("free_delivery_above")
+  /// Time to deliver, e.g. 30–45 minutes.
+  deliveryTimeMin    Int?                                  @map("delivery_time_min")
+  deliveryTimeMax    Int?                                  @map("delivery_time_max")
+  /// When delivery orders are taken, { open: "10:00", close: "20:00" }; null = the shop's opening hours.
+  deliveryHours      Json?                                 @map("delivery_hours")
+  followerCount      Int                                   @default(0) @map("follower_count")
+  createdAt          DateTime                              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime                              @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   owner         User             @relation(fields: [ownerId], references: [id])
   staff         ShopStaff[]
@@ -80,18 +91,33 @@ model Shop {
 /// manage items, offers and coupons, handle orders and redeem coupons, but
 /// not the shop profile, plan, payments, insights or staff. Each staff
 /// account belongs to one shop; the count is capped by Plan.maxStaff.
-/// Removing staff deletes the row, resets the user's role and ends sessions.
+///
+/// A staff login is a shop-only account (User.role = staff) with NO phone or
+/// email: the owner creates it with a login ID ("ravi@<shop slug>") and the
+/// server makes a temporary password, which the staff member must change at
+/// the first login. It is never linked to anyone's own customer account.
+/// Removing staff deletes this row, marks the account deleted (the name stays
+/// on past redemptions and orders) and ends its sessions.
 /// When the plan drops below the staff count (e.g. downgrade to Free) the
 /// newest logins are disabled, not deleted, and re-enabled automatically when
 /// the plan allows them again (StaffService.applyPlanLimit).
 model ShopStaff {
-  id         String    @id @default(uuid(7)) @db.Uuid
-  shopId     String    @map("shop_id") @db.Uuid
-  userId     String    @unique @map("user_id") @db.Uuid
-  addedById  String    @map("added_by_id") @db.Uuid
+  id                 String    @id @default(uuid(7)) @db.Uuid
+  shopId             String    @map("shop_id") @db.Uuid
+  userId             String    @unique @map("user_id") @db.Uuid
+  addedById          String    @map("added_by_id") @db.Uuid
+  /// "<username>@<shop slug>", lower-case; fixed when created.
+  loginId            String    @unique @map("login_id")
+  /// argon2.
+  passwordHash       String    @map("password_hash")
+  /// True for a temporary password (new login or owner reset): login asks for a new one.
+  mustChangePassword Boolean   @default(true) @map("must_change_password")
+  failedAttempts     Int       @default(0) @map("failed_attempts")
+  lockedUntil        DateTime? @map("locked_until") @db.Timestamptz(3)
+  passwordChangedAt  DateTime? @map("password_changed_at") @db.Timestamptz(3)
   /// Set while the shop's plan has no room for this login; access is refused.
-  disabledAt DateTime? @map("disabled_at") @db.Timestamptz(3)
-  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  disabledAt         DateTime? @map("disabled_at") @db.Timestamptz(3)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
 
   shop    Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
   user    User @relation("StaffMember", fields: [userId], references: [id], onDelete: Cascade)

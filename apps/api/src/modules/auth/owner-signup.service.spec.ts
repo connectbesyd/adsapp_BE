@@ -36,7 +36,12 @@ describe('OwnerSignupService (S-01, rule 2)', () => {
     $transaction: jest.fn((fn: (tx: unknown) => unknown) => fn({ user })),
   };
   const redis = { get: jest.fn(), set: jest.fn(), del: jest.fn() };
-  const otp = { send: jest.fn().mockResolvedValue(300), verify: jest.fn() };
+  const sent = { expiresIn: 300, resendIn: 30 };
+  const otp = {
+    send: jest.fn().mockResolvedValue(sent),
+    sendDecoy: jest.fn().mockResolvedValue(sent),
+    verify: jest.fn(),
+  };
   const tokens = {
     issue: jest.fn().mockResolvedValue({
       accessToken: 'at',
@@ -87,11 +92,16 @@ describe('OwnerSignupService (S-01, rule 2)', () => {
       expect(otp.send).not.toHaveBeenCalled();
     });
 
-    it('returns ALREADY_REGISTERED for an admin phone', async () => {
-      byPhone = { id: 'u1', role: 'manager', phone: PHONE };
-      await expect(errorCode(service.sendPhoneOtp(PHONE, client))).resolves.toBe(
-        ErrorCode.ALREADY_REGISTERED,
-      );
+    it("answers an admin's phone like a new one, but sends no code (hides admin accounts)", async () => {
+      const normal = await service.sendPhoneOtp(PHONE, client);
+      byPhone = { id: 'a1', role: 'manager', phone: PHONE };
+      await expect(service.sendPhoneOtp(PHONE, client)).resolves.toEqual(normal);
+      expect(otp.send).toHaveBeenCalledTimes(1);
+      expect(otp.sendDecoy).toHaveBeenCalledWith({
+        purpose: 'owner_signup',
+        channel: 'sms',
+        to: PHONE,
+      });
     });
 
     it('sends an SMS OTP for a new phone or an end-user phone', async () => {
@@ -128,6 +138,29 @@ describe('OwnerSignupService (S-01, rule 2)', () => {
         ErrorCode.ALREADY_REGISTERED,
       );
       expect(otp.send).not.toHaveBeenCalled();
+    });
+
+    it.each(['support', 'manager', 'admin', 'super_admin'])(
+      "answers a %s's email like a new one, but sends no code",
+      async (role) => {
+        byEmail = { id: 'a1', role, phone: null };
+        await expect(service.sendEmailOtp('t', EMAIL, client)).resolves.toEqual(sent);
+        expect(otp.send).not.toHaveBeenCalled();
+        expect(otp.sendDecoy).toHaveBeenCalledWith({
+          purpose: 'owner_signup',
+          channel: 'email',
+          to: EMAIL,
+        });
+      },
+    );
+
+    it('never turns an admin account into an owner', async () => {
+      byEmail = { id: 'a1', role: 'admin', phone: null };
+      await expect(errorCode(service.verifyEmail('t', EMAIL, '123456', client))).resolves.toBe(
+        ErrorCode.ALREADY_REGISTERED,
+      );
+      expect(user.update).not.toHaveBeenCalled();
+      expect(user.create).not.toHaveBeenCalled();
     });
 
     it('returns EMAIL_IN_USE when the email belongs to another end user', async () => {

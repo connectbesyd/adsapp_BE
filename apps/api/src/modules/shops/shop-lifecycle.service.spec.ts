@@ -13,7 +13,6 @@ const complete = {
   categoryId: 'c1',
   areaId: 'a1',
   addressLine: 'MG Road',
-  signboardPhoto: 'shops/s1/signboard/x.jpg',
   timings: DEFAULT_SHOP_TIMINGS,
   whatsapp: '+919000000001',
   publishedAt: null,
@@ -56,10 +55,10 @@ describe('ShopLifecycleService.publish (S-02, rule 3)', () => {
   });
 
   it('refuses an incomplete shop and lists what is missing', async () => {
-    shop.findUniqueOrThrow.mockResolvedValue({ ...complete, signboardPhoto: null });
+    shop.findUniqueOrThrow.mockResolvedValue({ ...complete, whatsapp: null });
     const error = await service.publish('s1').catch((e: AppError) => e);
     expect((error as AppError).code).toBe(ErrorCode.SHOP_INCOMPLETE);
-    expect((error as AppError).details).toEqual({ missing: ['signboardPhoto'] });
+    expect((error as AppError).details).toEqual({ missing: ['whatsapp'] });
     expect(queue.add).not.toHaveBeenCalled();
   });
 

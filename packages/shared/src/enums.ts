@@ -17,22 +17,54 @@ export const UserRole = {
   USER: 'user',
   OWNER: 'owner',
   STAFF: 'staff',
+  /** Exactly one; created only by the server script (`pnpm admin:create`). */
   SUPER_ADMIN: 'super_admin',
+  /** Level 2: runs the team when the super admin is away; creates managers and support. */
+  ADMIN: 'admin',
   MANAGER: 'manager',
   SUPPORT: 'support',
 } as const;
 
 export type UserRole = (typeof UserRole)[keyof typeof UserRole];
 
-/** Roles that sign in through the admin panel (A-01). */
+export type AdminRole = 'super_admin' | 'admin' | 'manager' | 'support';
+
+/** Admin roles the admin panel can give (the super admin comes only from the server script). */
+export type AssignableAdminRole = Exclude<AdminRole, 'super_admin'>;
+
+/** Roles that sign in through the admin panel (A-01), highest first. */
 export const ADMIN_ROLES: readonly UserRole[] = [
   UserRole.SUPER_ADMIN,
+  UserRole.ADMIN,
   UserRole.MANAGER,
   UserRole.SUPPORT,
 ];
 
-export function isAdminRole(role: UserRole): boolean {
+export function isAdminRole(role: UserRole): role is AdminRole {
   return ADMIN_ROLES.includes(role);
+}
+
+/** Admin hierarchy (A-02): a role manages only the roles below it. */
+export const ADMIN_ROLE_LEVEL: Readonly<Record<AdminRole, number>> = {
+  super_admin: 4,
+  admin: 3,
+  manager: 2,
+  support: 1,
+};
+
+/**
+ * Whether `actor` may create, edit, disable or reset `target`: only roles
+ * strictly below its own, and never the super admin (server script only).
+ * So nobody can act on themselves, their peers or anyone above them.
+ */
+export function canManageAdminRole(actor: UserRole, target: UserRole): boolean {
+  if (!isAdminRole(actor) || !isAdminRole(target) || target === UserRole.SUPER_ADMIN) return false;
+  return ADMIN_ROLE_LEVEL[actor] > ADMIN_ROLE_LEVEL[target];
+}
+
+/** Roles `actor` may give to the accounts it creates (super admin → admin, manager, support; …). */
+export function assignableAdminRoles(actor: UserRole): AssignableAdminRole[] {
+  return (['admin', 'manager', 'support'] as const).filter((r) => canManageAdminRole(actor, r));
 }
 
 /**

@@ -4,7 +4,7 @@ import { ErrorCode } from '@adsapp/shared';
 import type { AppError } from '../../../common/errors/app-error';
 import type { Env } from '../../../config/env.schema';
 import type { PrismaService } from '../../../infra/prisma/prisma.service';
-import { TokenService } from './token.service';
+import { kindOf, TokenService } from './token.service';
 import { argOf } from '../../../testing/mock-args';
 
 const CONFIG: Record<string, unknown> = {
@@ -126,6 +126,24 @@ describe('TokenService', () => {
     await expect(errorCode(service.rotate('t', 'admin', client))).resolves.toBe(
       ErrorCode.SESSION_EXPIRED,
     );
+
+    // Staff sessions (S-18) work only with the staff cookie, and the other way round.
+    const staffUser = { ...activeUser, role: 'staff' as const };
+    prisma.session.findUnique.mockResolvedValueOnce(storedSession({ user: staffUser }));
+    await expect(errorCode(service.rotate('t', 'user', client))).resolves.toBe(
+      ErrorCode.SESSION_EXPIRED,
+    );
+    prisma.session.findUnique.mockResolvedValueOnce(storedSession());
+    await expect(errorCode(service.rotate('t', 'staff', client))).resolves.toBe(
+      ErrorCode.SESSION_EXPIRED,
+    );
+  });
+
+  it('maps roles to their app: staff, admins, and everyone else', () => {
+    expect(kindOf('staff')).toBe('staff');
+    expect(kindOf('manager')).toBe('admin');
+    expect(kindOf('owner')).toBe('user');
+    expect(kindOf('user')).toBe('user');
   });
 
   it('refuses to refresh a blocked user and revokes their sessions', async () => {

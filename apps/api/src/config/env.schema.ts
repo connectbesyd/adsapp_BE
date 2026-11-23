@@ -86,6 +86,9 @@ export const envSchema = z
     /** Admin sessions end after this long without a refresh (A-01: 30 minutes). */
     ADMIN_IDLE_TIMEOUT: duration.default(30 * 60),
 
+    /** Admin panel base URL, for invite and password-reset links (A-02). */
+    ADMIN_APP_URL: z.url().default('http://localhost:3001'),
+
     SHOP_GO_LIVE_DELAY_MINUTES: z.coerce.number().int().nonnegative().default(60),
 
     RAZORPAY_KEY_ID: z.string().optional(),
