@@ -41,6 +41,11 @@ export const envSchema = z
     NODE_ENV: z.enum(['development', 'test', 'staging', 'production']).default('development'),
     PORT: z.coerce.number().int().positive().default(4000),
     CORS_ORIGINS: csv('http://localhost:3000,http://localhost:3001'),
+    /** Show /docs (Swagger). Unset: on in development and test, off in staging and production. */
+    DOCS_ENABLED: z
+      .enum(['true', 'false'])
+      .transform((v) => v === 'true')
+      .optional(),
     LOG_LEVEL: z.enum(['error', 'warn', 'log', 'debug', 'verbose']).default('log'),
     /** Reverse-proxy hops in front of the API (Cloudflare + Caddy = 2). 0 = use the socket address. */
     TRUST_PROXY: z.coerce.number().int().nonnegative().default(0),
@@ -71,6 +76,8 @@ export const envSchema = z
      */
     OTP_TEST_PHONES: csv().pipe(z.array(phoneSchema)),
     OTP_TEST_CODE: otpCodeSchema.default('123456'),
+    /** All SMS OTPs together per India day. At 80% the team is alerted; past 100% SMS stops (email still works). */
+    SMS_DAILY_LIMIT: z.coerce.number().int().positive().default(2000),
     MSG91_AUTH_KEY: z.string().optional(),
     MSG91_SENDER_ID: z.string().optional(),
     MSG91_OTP_TEMPLATE_ID: z.string().optional(),
@@ -88,12 +95,23 @@ export const envSchema = z
 
     /** Admin panel base URL, for invite and password-reset links (A-02). */
     ADMIN_APP_URL: z.url().default('http://localhost:3001'),
+    /** Web app base URL, for push notification links and invoice emails. */
+    WEB_APP_URL: z.url().default('http://localhost:3000'),
+
+    /** Seller details printed on GST invoices (S-04). */
+    INVOICE_SELLER_NAME: z.string().min(1).default('Adsapp'),
+    INVOICE_SELLER_GSTIN: z.string().optional(),
+    INVOICE_SELLER_ADDRESS: z.string().optional(),
+    /** Seller's state: same state as the shop = CGST + SGST, else IGST. */
+    INVOICE_SELLER_STATE: z.string().min(1).default('Kerala'),
 
     SHOP_GO_LIVE_DELAY_MINUTES: z.coerce.number().int().nonnegative().default(60),
 
     RAZORPAY_KEY_ID: z.string().optional(),
     RAZORPAY_KEY_SECRET: z.string().optional(),
     RAZORPAY_WEBHOOK_SECRET: z.string().optional(),
+    /** Razorpay REST base URL. Change only to point tests at a mock (refused in production). */
+    RAZORPAY_API_URL: z.url().default('https://api.razorpay.com/v1'),
 
     FCM_PROJECT_ID: z.string().optional(),
     FCM_CLIENT_EMAIL: z.string().optional(),
@@ -106,6 +124,13 @@ export const envSchema = z
     GOOGLE_CLIENT_IDS: csv(),
     GOOGLE_MAPS_SERVER_KEY: z.string().optional(),
     SENTRY_DSN: z.string().optional(),
+    /** Discord channel webhook for alerts that need a human (SMS ceiling). It is a secret. */
+    DISCORD_ALERT_WEBHOOK_URL: z
+      .url()
+      .refine((v) => /^https:\/\/(?:discord|discordapp)\.com\/api\/webhooks\//.test(v), {
+        message: 'Use a Discord webhook URL (https://discord.com/api/webhooks/…)',
+      })
+      .optional(),
   })
   .superRefine((env, ctx) => {
     if (env.SMS_ENABLED) {
@@ -113,6 +138,28 @@ export const envSchema = z
         code: 'custom',
         path: ['SMS_ENABLED'],
         message: 'The MSG91 sender is not built yet; keep SMS_ENABLED=false until DLT approval',
+      });
+    }
+    // Razorpay and FCM are all-or-nothing: a half-set group is a mistake, not "off".
+    const groups = {
+      RAZORPAY: ['RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET', 'RAZORPAY_WEBHOOK_SECRET'],
+      FCM: ['FCM_PROJECT_ID', 'FCM_CLIENT_EMAIL', 'FCM_PRIVATE_KEY'],
+    } as const;
+    for (const [name, keys] of Object.entries(groups)) {
+      const set = keys.filter((k) => env[k]);
+      if (set.length > 0 && set.length < keys.length) {
+        ctx.addIssue({
+          code: 'custom',
+          path: [keys.find((k) => !env[k])!],
+          message: `Set all of ${keys.join(', ')} or none (${name} is off when none are set)`,
+        });
+      }
+    }
+    if (env.NODE_ENV === 'production' && env.RAZORPAY_API_URL !== 'https://api.razorpay.com/v1') {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['RAZORPAY_API_URL'],
+        message: 'Production must use the real Razorpay API',
       });
     }
     if (env.NODE_ENV === 'production' && env.OTP_TEST_PHONES.length > 0) {

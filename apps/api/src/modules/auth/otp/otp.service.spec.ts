@@ -4,6 +4,7 @@ import type Redis from 'ioredis';
 import { AppError } from '../../../common/errors/app-error';
 import type { RateLimitService } from '../../../common/rate-limit/rate-limit.service';
 import type { Env } from '../../../config/env.schema';
+import type { AlertService } from '../../../infra/alerts/alerts.module';
 import { OTP } from '../auth.constants';
 import type { OtpSender } from './otp-sender.service';
 import { OtpService, type OtpTarget, waitText } from './otp.service';
@@ -23,7 +24,9 @@ describe('OtpService', () => {
     ttl: jest.fn(),
     set: jest.fn(),
     expire: jest.fn(),
+    incr: jest.fn(),
   };
+  const alerts = { send: jest.fn() };
   /** Counts per rate-limit key, as RateLimitService.hit would. */
   let counts: Record<string, number>;
   const rateLimit = {
@@ -41,6 +44,7 @@ describe('OtpService', () => {
     OTP_SECRET: 'test-otp-secret-123',
     OTP_TEST_PHONES: ['+919000000009'],
     OTP_TEST_CODE: '424242',
+    SMS_DAILY_LIMIT: 10,
   };
   const config = { get: (key: string) => settings[key] } as unknown as ConfigService<Env, true>;
   let service: OtpService;
@@ -58,10 +62,12 @@ describe('OtpService', () => {
     multi.expire.mockReturnValue(multi);
     redis.get.mockResolvedValue(null);
     redis.set.mockResolvedValue('OK');
+    redis.incr.mockResolvedValue(2);
     service = new OtpService(
       redis as unknown as Redis,
       rateLimit as unknown as RateLimitService,
       sender as unknown as OtpSender,
+      alerts as unknown as AlertService,
       config,
     );
   });
@@ -119,6 +125,33 @@ describe('OtpService', () => {
       );
       expect(multi.hset).not.toHaveBeenCalled();
       expect(sender.deliver).not.toHaveBeenCalled();
+    });
+
+    it('alerts the team once at 80% of the daily SMS ceiling', async () => {
+      redis.incr.mockResolvedValue(8);
+      await service.send(target);
+      expect(alerts.send).toHaveBeenCalledTimes(1);
+      expect(sender.deliver).toHaveBeenCalled();
+    });
+
+    it('stops SMS past the daily ceiling, alerts once, and keeps email working', async () => {
+      redis.incr.mockResolvedValue(11);
+      const error = await failure(service.send(target));
+      expect(error?.code).toBe(ErrorCode.SMS_UNAVAILABLE);
+      expect(alerts.send).toHaveBeenCalledTimes(1);
+      expect(sender.deliver).not.toHaveBeenCalled();
+      expect(multi.hset).not.toHaveBeenCalled();
+      expect(redis.del).toHaveBeenCalledWith(RESEND_KEY);
+
+      redis.incr.mockResolvedValue(12);
+      alerts.send.mockClear();
+      await failure(service.send(target));
+      expect(alerts.send).not.toHaveBeenCalled();
+
+      redis.incr.mockClear();
+      await service.send({ purpose: 'login', channel: 'email', to: 'a@b.in' });
+      expect(redis.incr).not.toHaveBeenCalled();
+      expect(sender.deliver).toHaveBeenCalled();
     });
 
     it('stops at 10 codes a day', async () => {

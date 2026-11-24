@@ -54,6 +54,13 @@ export class RateLimitService {
     if (ip) await this.consume(`ip:${action}:${ip}`, rule.limit, rule.windowSeconds);
   }
 
+  /** Reads a counter without adding to it. */
+  async peek(key: string): Promise<{ count: number; retryAfter: number }> {
+    const redisKey = `rl:${key}`;
+    const count = Number(await this.redis.get(redisKey));
+    return { count, retryAfter: count > 0 ? Math.max(await this.redis.ttl(redisKey), 1) : 0 };
+  }
+
   async reset(key: string): Promise<void> {
     await this.redis.del(`rl:${key}`);
   }

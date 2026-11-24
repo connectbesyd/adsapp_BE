@@ -5,6 +5,7 @@ import type { PrismaService } from '../../infra/prisma/prisma.service';
 import type { StorageService } from '../../infra/storage/storage.module';
 import { argOf } from '../../testing/mock-args';
 import { ClaimsService, claimStatus, generateCouponCode } from './claims.service';
+import type { EventsService } from '../analytics/events.service';
 
 const day = 86_400_000;
 const now = Date.now();
@@ -33,6 +34,7 @@ describe('ClaimsService (U-14, rule 5)', () => {
     prisma as unknown as PrismaService,
     { consume: jest.fn() } as unknown as RateLimitService,
     { publicUrl: (k: string) => k } as unknown as StorageService,
+    { record: jest.fn() } as unknown as EventsService,
   );
   const errorCode = (p: Promise<unknown>) => p.catch((e: AppError) => e.code);
   const live = (extra: Record<string, unknown> = {}) => ({

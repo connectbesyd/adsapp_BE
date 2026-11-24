@@ -22,7 +22,10 @@ describe('AdminAuthService (A-01)', () => {
     $transaction: jest.fn(),
   };
   const redis = { get: jest.fn(), set: jest.fn(), del: jest.fn() };
-  const otp = { send: jest.fn().mockResolvedValue({ expiresIn: 300, resendIn: 30 }), verify: jest.fn() };
+  const otp = {
+    send: jest.fn().mockResolvedValue({ expiresIn: 300, resendIn: 30 }),
+    verify: jest.fn(),
+  };
   const tokens = {
     issue: jest.fn().mockResolvedValue({
       accessToken: 'at',

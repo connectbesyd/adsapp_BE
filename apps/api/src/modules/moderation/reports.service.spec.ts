@@ -1,0 +1,110 @@
+import { ErrorCode } from '@adsapp/shared';
+import type { AppError } from '../../common/errors/app-error';
+import type { RateLimitService } from '../../common/rate-limit/rate-limit.service';
+import type { PrismaService } from '../../infra/prisma/prisma.service';
+import type { StorageService } from '../../infra/storage/storage.module';
+import type { NotifierService } from '../notifications/notifier.service';
+import { ReportsService } from './reports.service';
+import { AUTO_PAUSE_REASON, type ShopStatusService } from './shop-status.service';
+
+const SHOP = '0196f2a0-0000-7000-8000-000000000001';
+const DAY = 86_400_000;
+
+describe('ReportsService (U-20a)', () => {
+  let canReport: boolean;
+  let recent: { createdAt: Date } | null;
+  let reporters: number;
+  let shopRow: { ownerId: string; status: string; name: string };
+  const db = {
+    user: {
+      findUniqueOrThrow: jest.fn(() => Promise.resolve({ canReport })),
+      findMany: jest.fn().mockResolvedValue([{ id: 'mgr' }]),
+    },
+    shop: {
+      // First call: which shop the target belongs to; second: that shop's details.
+      findUnique: jest.fn((args: { select: Record<string, boolean> }) =>
+        Promise.resolve(args.select.id ? { id: SHOP } : shopRow),
+      ),
+    },
+    report: {
+      findFirst: jest.fn(() => Promise.resolve(recent)),
+      create: jest.fn().mockResolvedValue({ id: 'r1' }),
+      findMany: jest.fn(() =>
+        Promise.resolve(Array.from({ length: reporters }, (_, i) => ({ reporterId: `u${i}` }))),
+      ),
+    },
+    $queryRaw: jest.fn(),
+  };
+  const prisma = { ...db, $transaction: jest.fn((fn: (tx: typeof db) => unknown) => fn(db)) };
+  const shopStatus = { apply: jest.fn().mockResolvedValue('paused') };
+  const notifier = { notify: jest.fn() };
+  const service = new ReportsService(
+    prisma as unknown as PrismaService,
+    { consume: jest.fn() } as unknown as RateLimitService,
+    {} as StorageService,
+    shopStatus as unknown as ShopStatusService,
+    notifier as unknown as NotifierService,
+  );
+  const report = () =>
+    service.create('u9', { targetType: 'shop', targetId: SHOP, reason: 'fake_shop' });
+  const errorCode = (p: Promise<unknown>) => p.catch((e: AppError) => e.code);
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    canReport = true;
+    recent = null;
+    reporters = 1;
+    shopRow = { ownerId: 'owner1', status: 'live', name: 'Rani' };
+  });
+
+  it('thanks the user and does not pause the shop for one or two reporters', async () => {
+    reporters = 2;
+    await expect(report()).resolves.toEqual({ id: 'r1', message: 'Thanks, our team will check.' });
+    expect(shopStatus.apply).not.toHaveBeenCalled();
+  });
+
+  it('3 different users with open reports pause a live shop and alert managers', async () => {
+    reporters = 3;
+    await report();
+    expect(shopStatus.apply).toHaveBeenCalledWith(
+      SHOP,
+      'pause',
+      AUTO_PAUSE_REASON,
+      { id: null },
+      { auto: true },
+    );
+    expect(notifier.notify).toHaveBeenCalledWith([expect.objectContaining({ userId: 'mgr' })]);
+  });
+
+  it('one report per user per shop every 30 days', async () => {
+    recent = { createdAt: new Date(Date.now() - 10 * DAY) };
+    const error = await report().catch((e: AppError) => e);
+    expect((error as AppError).code).toBe(ErrorCode.ALREADY_REPORTED);
+    expect(((error as AppError).details as { retryAfter: number }).retryAfter).toBeGreaterThan(
+      19 * 86_400,
+    );
+    expect(db.report.create).not.toHaveBeenCalled();
+  });
+
+  it('users who lost the report option, and owners about their own shop, are refused', async () => {
+    canReport = false;
+    await expect(errorCode(report())).resolves.toBe(ErrorCode.REPORTING_DISABLED);
+    canReport = true;
+    shopRow = { ...shopRow, ownerId: 'u9' };
+    await expect(errorCode(report())).resolves.toBe(ErrorCode.FORBIDDEN);
+  });
+
+  it('a photo must be the reporter’s own upload', async () => {
+    await expect(
+      errorCode(
+        service.create('u9', {
+          targetType: 'shop',
+          targetId: SHOP,
+          reason: 'other',
+          note: 'Fake place',
+          photo: 'reports/u1/x.jpg',
+        }),
+      ),
+    ).resolves.toBe(ErrorCode.MEDIA_INVALID);
+  });
+});

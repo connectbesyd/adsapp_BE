@@ -5,6 +5,7 @@ import { offerState } from './catalog.mapper';
 import { OffersService } from './offers.service';
 import type { PlanLimitService } from './plan-limit.service';
 import type { ShopMediaService } from '../shops/shop-media.service';
+import type { NotifierService } from '../notifications/notifier.service';
 
 const day = 86_400_000;
 const now = Date.now();
@@ -34,10 +35,12 @@ describe('OffersService (S-08, S-09)', () => {
   };
   const prisma = { ...db, $transaction: jest.fn((fn: (tx: typeof db) => unknown) => fn(db)) };
   const limits = { assertCanAdd: jest.fn() };
+  const notifier = { announceOffer: jest.fn() };
   const service = new OffersService(
     prisma as unknown as PrismaService,
     limits as unknown as PlanLimitService,
     { url: (k: string) => k, assertKey: jest.fn() } as unknown as ShopMediaService,
+    notifier as unknown as NotifierService,
   );
   const errorCode = (p: Promise<unknown>) => p.catch((e: AppError) => e.code);
   const row = (extra: Record<string, unknown> = {}) => ({
@@ -147,9 +150,11 @@ describe('OffersService (S-08, S-09)', () => {
     await service.publish('s1', 'o1');
     expect(db.offer.update).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: { status: 'active', publishedAt: expect.any(Date) as unknown },
+        data: { status: 'active', statusReason: null, publishedAt: expect.any(Date) as unknown },
       }),
     );
+    // Followers hear about it once, when it starts (S-10).
+    expect(notifier.announceOffer).toHaveBeenCalledWith('o1', 'offer', input.validFrom);
     offer = row({ status: 'ended' });
     await expect(errorCode(service.publish('s1', 'o1'))).resolves.toBe(
       ErrorCode.OFFER_STATE_INVALID,

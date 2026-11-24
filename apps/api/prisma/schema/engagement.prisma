@@ -169,7 +169,7 @@ enum ReportStatus {
 }
 
 /// U-20a, A-11. shopId is always set (the target's shop) so reports group by
-/// shop and 3 open reports from different users can auto-pause it.
+/// shop; 3 open reports from different users alert the managers.
 model Report {
   id             String           @id @default(uuid(7)) @db.Uuid
   reporterId     String           @map("reporter_id") @db.Uuid

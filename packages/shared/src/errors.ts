@@ -138,6 +138,55 @@ export const ErrorCode = {
   ROLE_NOT_ALLOWED: 'ROLE_NOT_ALLOWED',
   /** The invite or password-reset link is expired, already used or replaced by a newer one. */
   SETUP_LINK_INVALID: 'SETUP_LINK_INVALID',
+
+  // Billing (S-04, A-06, A-07, A-09)
+  /** Online payment isn't set up yet (Razorpay): ask support to activate the plan. */
+  PAYMENTS_UNAVAILABLE: 'PAYMENTS_UNAVAILABLE',
+  /** The Razorpay payment signature didn't match: the payment can't be trusted. */
+  PAYMENT_INVALID: 'PAYMENT_INVALID',
+  /** The shop already has this plan or the Delivery add-on. details: { kind } */
+  ALREADY_SUBSCRIBED: 'ALREADY_SUBSCRIBED',
+  /** The plan can't be bought now: Free, switched off, or no price set yet. */
+  PLAN_UNAVAILABLE: 'PLAN_UNAVAILABLE',
+  /** The Delivery add-on needs an active Basic or Premium plan. */
+  ADDON_NEEDS_PLAN: 'ADDON_NEEDS_PLAN',
+  /** Nothing to cancel, extend or refund. */
+  NO_SUBSCRIPTION: 'NO_SUBSCRIPTION',
+  /** Refund amount is more than what is left of the payment, or the payment isn't paid. */
+  REFUND_INVALID: 'REFUND_INVALID',
+
+  // Orders (U-16, U-17, S-11, S-12)
+  /**
+   * The shop doesn't take delivery orders now. details { reason: 'plan' | 'addon' |
+   * 'delivery_off' | 'shop_not_live' }.
+   */
+  ORDERS_UNAVAILABLE: 'ORDERS_UNAVAILABLE',
+  /** Outside the shop's delivery hours (or the shop is closed). */
+  NOT_DELIVERING_NOW: 'NOT_DELIVERING_NOW',
+  /** The address is farther than the shop delivers. details: { distanceM, radiusM } */
+  OUTSIDE_DELIVERY_AREA: 'OUTSIDE_DELIVERY_AREA',
+  /** details: { minOrderValue, subtotal } (paise) */
+  BELOW_MIN_ORDER: 'BELOW_MIN_ORDER',
+  /** Some items are hidden, out of stock or not from this shop. details: { itemIds } */
+  ITEM_UNAVAILABLE: 'ITEM_UNAVAILABLE',
+  /** Prices changed since the cart was shown. details: { subtotal, deliveryFee, total } */
+  PRICE_CHANGED: 'PRICE_CHANGED',
+  /** The saved location needs an address line and area before delivery. details: { missing } */
+  ADDRESS_INCOMPLETE: 'ADDRESS_INCOMPLETE',
+  /** The account has no phone: send `contactPhone` so the shop can call. */
+  PHONE_REQUIRED: 'PHONE_REQUIRED',
+  /** Owners and staff can't order from their own shop. */
+  OWN_SHOP_ORDER: 'OWN_SHOP_ORDER',
+  /** That status change isn't allowed. details: { status, allowed } */
+  ORDER_STATE_INVALID: 'ORDER_STATE_INVALID',
+
+  // Reports and moderation (U-20a, A-11, A-15)
+  /** One report per user per shop every 30 days. details: { retryAfter } (seconds) */
+  ALREADY_REPORTED: 'ALREADY_REPORTED',
+  /** The user lost the report option after repeated dismissed reports. */
+  REPORTING_DISABLED: 'REPORTING_DISABLED',
+  /** The approval request was already approved or rejected. details: { status } */
+  APPROVAL_DECIDED: 'APPROVAL_DECIDED',
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

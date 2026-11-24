@@ -4,6 +4,7 @@ import type { RateLimitService } from '../../common/rate-limit/rate-limit.servic
 import type { PrismaService } from '../../infra/prisma/prisma.service';
 import type { StorageService } from '../../infra/storage/storage.module';
 import { FollowsService } from './follows.service';
+import type { EventsService } from '../analytics/events.service';
 
 describe('FollowsService (U-12)', () => {
   let shop: { status: string; ownerId: string } | null;
@@ -29,6 +30,7 @@ describe('FollowsService (U-12)', () => {
     prisma as unknown as PrismaService,
     { consume: jest.fn() } as unknown as RateLimitService,
     { publicUrl: (k: string) => k } as unknown as StorageService,
+    { record: jest.fn() } as unknown as EventsService,
   );
   const errorCode = (p: Promise<unknown>) => p.catch((e: AppError) => e.code);
 

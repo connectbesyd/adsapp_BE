@@ -32,7 +32,12 @@ describe('StaffAuthService (S-18)', () => {
     }),
     revokeAllForUser: jest.fn(),
   };
-  const rateLimit = { consumePerIp: jest.fn() };
+  const rateLimit = {
+    consumePerIp: jest.fn(),
+    peek: jest.fn(),
+    hit: jest.fn(),
+    reset: jest.fn(),
+  };
   let service: StaffAuthService;
   const errorCode = (p: Promise<unknown>) => p.catch((e: AppError) => e.code);
 
@@ -43,6 +48,7 @@ describe('StaffAuthService (S-18)', () => {
     failedAttempts: 0,
     lockedUntil: null,
     disabledAt: null,
+    passwordChangedAt: null,
     user: {
       id: 'u-staff',
       role: 'staff',
@@ -63,6 +69,7 @@ describe('StaffAuthService (S-18)', () => {
   beforeEach(async () => {
     jest.clearAllMocks();
     prisma.shopStaff.update.mockResolvedValue({ failedAttempts: 1 });
+    rateLimit.peek.mockResolvedValue({ count: 0, retryAfter: 0 });
     service = new StaffAuthService(
       prisma as unknown as PrismaService,
       tokens as unknown as TokenService,
@@ -109,7 +116,44 @@ describe('StaffAuthService (S-18)', () => {
     expect(tokens.issue).not.toHaveBeenCalled();
   });
 
-  it(`locks the login ID for 15 minutes at the ${STAFF_LOCKOUT.MAX_FAILED_PASSWORDS}th wrong password`, async () => {
+  it(`locks only that IP for 15 minutes after ${STAFF_LOCKOUT.MAX_FAILED_PER_IP} wrong passwords`, async () => {
+    prisma.shopStaff.findUnique.mockResolvedValue(staff());
+    await expect(
+      errorCode(service.login({ loginId: LOGIN_ID, password: 'wrong' }, client)),
+    ).resolves.toBe(ErrorCode.INVALID_CREDENTIALS);
+    expect(rateLimit.hit).toHaveBeenCalledWith(
+      'staff-fail:st1:0:1.2.3.4',
+      STAFF_LOCKOUT.MAX_FAILED_PER_IP,
+      STAFF_LOCKOUT.LOCK_SECONDS,
+    );
+
+    rateLimit.peek.mockResolvedValue({
+      count: STAFF_LOCKOUT.MAX_FAILED_PER_IP,
+      retryAfter: 600,
+    });
+    const error = (await service
+      .login({ loginId: LOGIN_ID, password: OWN }, client)
+      .catch((e: unknown) => e)) as AppError;
+    expect(error.code).toBe(ErrorCode.ACCOUNT_LOCKED);
+    expect((error.details as { retryAfter: number }).retryAfter).toBe(600);
+    expect(tokens.issue).not.toHaveBeenCalled();
+  });
+
+  it('does not lock the login ID because of wrong passwords from another IP', async () => {
+    prisma.shopStaff.findUnique.mockResolvedValue(staff());
+    rateLimit.peek.mockImplementation((key: string) =>
+      Promise.resolve(
+        key.endsWith(':9.9.9.9')
+          ? { count: STAFF_LOCKOUT.MAX_FAILED_PER_IP, retryAfter: 600 }
+          : { count: 0, retryAfter: 0 },
+      ),
+    );
+    await expect(
+      service.login({ loginId: LOGIN_ID, password: OWN }, client),
+    ).resolves.toBeDefined();
+  });
+
+  it(`locks the login ID for 15 minutes at the ${STAFF_LOCKOUT.MAX_FAILED_PASSWORDS}th wrong password from all IPs`, async () => {
     prisma.shopStaff.findUnique.mockResolvedValue(
       staff({ failedAttempts: STAFF_LOCKOUT.MAX_FAILED_PASSWORDS - 1 }),
     );
@@ -142,6 +186,7 @@ describe('StaffAuthService (S-18)', () => {
   it('clears the wrong-password count after a correct password', async () => {
     prisma.shopStaff.findUnique.mockResolvedValue(staff({ failedAttempts: 3 }));
     await service.login({ loginId: LOGIN_ID, password: OWN }, client);
+    expect(rateLimit.reset).toHaveBeenCalledWith('staff-fail:st1:0:1.2.3.4');
     expect(prisma.shopStaff.update).toHaveBeenCalledWith({
       where: { id: 'st1' },
       data: { failedAttempts: 0, lockedUntil: null },

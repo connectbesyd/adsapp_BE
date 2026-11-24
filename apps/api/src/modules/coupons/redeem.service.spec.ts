@@ -2,6 +2,7 @@ import { ErrorCode } from '@adsapp/shared';
 import type { AppError } from '../../common/errors/app-error';
 import type { PrismaService } from '../../infra/prisma/prisma.service';
 import { RedeemService } from './redeem.service';
+import type { EventsService } from '../analytics/events.service';
 
 const day = 86_400_000;
 
@@ -18,7 +19,10 @@ describe('RedeemService (S-13, rule 5)', () => {
     coupon: { update: jest.fn() },
   };
   const prisma = { ...db, $transaction: jest.fn((fn: (tx: typeof db) => unknown) => fn(db)) };
-  const service = new RedeemService(prisma as unknown as PrismaService);
+  const service = new RedeemService(
+    prisma as unknown as PrismaService,
+    { record: jest.fn() } as unknown as EventsService,
+  );
   const errorCode = (p: Promise<unknown>) => p.catch((e: AppError) => e.code);
   const row = (extra: Record<string, unknown> = {}) => ({
     id: 'cl1',

@@ -153,7 +153,11 @@ describe('StaffService (S-18)', () => {
       const { data } = argOf<{ data: Record<string, unknown> & { passwordHash: string } }>(
         shopStaff.update,
       );
-      expect(data).toMatchObject({ mustChangePassword: true, failedAttempts: 0, lockedUntil: null });
+      expect(data).toMatchObject({
+        mustChangePassword: true,
+        failedAttempts: 0,
+        lockedUntil: null,
+      });
       await expect(argon2.verify(data.passwordHash, temporaryPassword)).resolves.toBe(true);
       expect(tokens.revokeAllForUser).toHaveBeenCalledWith('u2');
     });

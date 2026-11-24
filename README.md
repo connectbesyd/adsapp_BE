@@ -136,6 +136,6 @@ Deploy steps and infrastructure setup: PRD §13 and the `deploy-digitalocean` sk
 - A published shop goes live automatically after 1 hour — no admin approval.
 - Plans: Free = listing only; Basic = 20 offer items, 3 coupons, pickup orders; Premium = 80 offer items, 3 offer banners, priority ranking. Home delivery is a paid add-on on Basic and Premium.
 - Coupons are one per user and redeemed only by the shop, by QR or code.
-- Reports from 3 different users auto-pause a shop until a manager reviews it.
+- Reports from 3 different users alert the managers; only a manager or above pauses a shop.
 
 Full rules: `CLAUDE.md` and `docs/PRD.md`.

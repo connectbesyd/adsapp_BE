@@ -230,6 +230,8 @@ model Coupon {
   expiresAt     DateTime  @map("expires_at") @db.Timestamptz(3)
   isActive      Boolean   @default(true) @map("is_active")
   lockedAt      DateTime? @map("locked_at") @db.Timestamptz(3)
+  /// Followers were told about this coupon (S-10), so switching it on again never notifies twice.
+  notifiedAt    DateTime? @map("notified_at") @db.Timestamptz(3)
   createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 

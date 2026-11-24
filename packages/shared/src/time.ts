@@ -11,6 +11,21 @@ export function indiaClock(at: Date): { day: Weekday; minutes: number } {
   return { day, minutes: local.getUTCHours() * 60 + local.getUTCMinutes() };
 }
 
+/** The India calendar date of an instant, "YYYY-MM-DD". */
+export function indiaDate(at: Date = new Date()): string {
+  return new Date(at.getTime() + IST_OFFSET_MINUTES * 60_000).toISOString().slice(0, 10);
+}
+
+/** The instant an India calendar day starts (00:00 IST), for "YYYY-MM-DD". */
+export function indiaDayStart(date: string): Date {
+  return new Date(Date.parse(`${date}T00:00:00Z`) - IST_OFFSET_MINUTES * 60_000);
+}
+
+/** "YYYY-MM-DD" plus n days (n may be negative). */
+export function addDaysToDate(date: string, days: number): string {
+  return new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+}
+
 function toMinutes(hhmm: string): number {
   const [h, m] = hhmm.split(':').map(Number);
   return h! * 60 + m!;

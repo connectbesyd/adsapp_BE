@@ -46,28 +46,49 @@ enum SubscriptionStatus {
   @@map("subscription_status")
 }
 
-/// A shop's paid plan (S-04, A-06). Free shops have no active subscription.
+/// What a subscription pays for. The Delivery add-on is its own monthly
+/// Razorpay subscription (its own mandate), next to the plan's.
+enum SubscriptionKind {
+  plan
+  delivery_addon
+
+  @@map("subscription_kind")
+}
+
+/// One row per Razorpay subscription (S-04, A-06): a shop's plan or its
+/// Delivery add-on. Rows are the source of truth; Shop.planCode and
+/// Shop.deliveryAddonUntil are derived from them by BillingSyncService.
+/// Free shops have no row. A row without razorpaySubscriptionId was granted
+/// by a super admin (manual activation before Razorpay KYC, or a goodwill period).
 model Subscription {
-  id                      String             @id @default(uuid(7)) @db.Uuid
-  shopId                  String             @map("shop_id") @db.Uuid
-  planId                  String             @map("plan_id") @db.Uuid
-  status                  SubscriptionStatus @default(pending)
-  razorpaySubscriptionId  String?            @unique @map("razorpay_subscription_id")
-  currentPeriodStart      DateTime?          @map("current_period_start") @db.Timestamptz(3)
-  currentPeriodEnd        DateTime?          @map("current_period_end") @db.Timestamptz(3)
-  graceUntil              DateTime?          @map("grace_until") @db.Timestamptz(3)
-  cancelAtPeriodEnd       Boolean            @default(false) @map("cancel_at_period_end")
-  deliveryAddonActive     Boolean            @default(false) @map("delivery_addon_active")
-  deliveryAddonRazorpayId String?            @unique @map("delivery_addon_razorpay_id")
-  cancelledAt             DateTime?          @map("cancelled_at") @db.Timestamptz(3)
-  createdAt               DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt               DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id                     String             @id @default(uuid(7)) @db.Uuid
+  shopId                 String             @map("shop_id") @db.Uuid
+  kind                   SubscriptionKind   @default(plan)
+  /// The plan bought (kind = plan); null for the Delivery add-on.
+  planId                 String?            @map("plan_id") @db.Uuid
+  status                 SubscriptionStatus @default(pending)
+  /// Price per month when bought, incl. GST (paise). Kept until the shop switches.
+  amount                 Int                @default(0)
+  razorpaySubscriptionId String?            @unique @map("razorpay_subscription_id")
+  /// The Razorpay plan this subscription was created with.
+  razorpayPlanId         String?            @map("razorpay_plan_id")
+  /// First successful payment (or manual activation).
+  activatedAt            DateTime?          @map("activated_at") @db.Timestamptz(3)
+  currentPeriodStart     DateTime?          @map("current_period_start") @db.Timestamptz(3)
+  currentPeriodEnd       DateTime?          @map("current_period_end") @db.Timestamptz(3)
+  /// Renewal failed: the shop keeps the plan until this time, then drops to Free.
+  graceUntil             DateTime?          @map("grace_until") @db.Timestamptz(3)
+  /// Cancelled by the owner: runs to currentPeriodEnd, then ends (no renewal).
+  cancelAtPeriodEnd      Boolean            @default(false) @map("cancel_at_period_end")
+  cancelledAt            DateTime?          @map("cancelled_at") @db.Timestamptz(3)
+  createdAt              DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt              DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   shop     Shop      @relation(fields: [shopId], references: [id])
-  plan     Plan      @relation(fields: [planId], references: [id])
+  plan     Plan?     @relation(fields: [planId], references: [id], onDelete: Restrict)
   payments Payment[]
 
-  @@index([shopId, status])
+  @@index([shopId, kind, status])
   @@index([status, currentPeriodEnd])
   @@map("subscriptions")
 }
@@ -107,6 +128,9 @@ model Payment {
   razorpayOrderId   String?        @map("razorpay_order_id")
   invoiceNumber     String?        @unique @map("invoice_number")
   invoiceKey        String?        @map("invoice_key") // private object key
+  /// The month this payment covers (subscription payments).
+  periodStart       DateTime?      @map("period_start") @db.Timestamptz(3)
+  periodEnd         DateTime?      @map("period_end") @db.Timestamptz(3)
   failureReason     String?        @map("failure_reason")
   paidAt            DateTime?      @map("paid_at") @db.Timestamptz(3)
   refundedAt        DateTime?      @map("refunded_at") @db.Timestamptz(3)

@@ -2,7 +2,7 @@
 
 What the Adsapp API can do today, what was decided along the way, and what is still open. The spec is [PRD.md](PRD.md); the rules for working in the code are in [CLAUDE.md](../CLAUDE.md).
 
-_Last updated: 19 November 2026._
+_Last updated: 24 November 2026._
 
 ## Summary
 
@@ -14,24 +14,28 @@ _Last updated: 19 November 2026._
 | Staff logins | S-18 | Done, committed (plan downgrade needs billing to call it) |
 | Admin login | A-01 | Done, committed |
 | Admin accounts and the admin hierarchy | A-02 | Done, not committed |
+| Activity log (viewing, kept 1 year) | A-16 | Done, not committed (entries older than 1 year are deleted nightly) |
 | Items, offers, coupons, plan limits | S-05 – S-09 | Done, not committed |
 | Claim coupon, coupon wallet, Redeem space | U-14, U-15, S-13 | Done, not committed |
 | Public browse: feed, shops and map, banners, shop page, shared offer | U-04 – U-10, U-19 | Done, not committed |
 | Profile, contact change, saved locations, follow, account deletion | U-12, U-18, U-20 | Done, not committed |
-| Follower notifications | S-10, U-13 | Not started (follows exist; sending does not) |
-| Orders | U-16, U-17, S-11, S-12 | Not started |
-| Billing (Razorpay) | S-04 | Not started |
-| Reports and moderation, admin views | U-20a, A-03 – A-16 | Not started |
-| Insights | S-14, S-15 | Not started |
+| Billing: plans, Delivery add-on, Razorpay, GST invoices, plans admin | S-04, A-06 – A-09 | Done, not committed (needs Razorpay keys; until then the super admin grants plans by hand) |
+| Orders: cart checkout, shop board, timeline | U-16, U-17, S-11, S-12 | Done, not committed |
+| Notifications: bell, browser push, follower fan-out | S-10, U-13 | Done, not committed (push needs the FCM keys) |
+| Insights: events, 15-minute rollup, charts, per-offer stats | S-14, S-15 | Done, not committed |
+| Reports, moderation queue, pause / suspend / restore | U-20a, A-04, A-11 | Done, not committed |
+| Admin views: overview, shops, users, look-up, cities/areas/categories, approvals | A-03, A-05, A-10, A-12, A-13, A-15 | Done, not committed |
+| Support tickets | S-16, A-14 | Done, not committed |
+| Videos: YouTube Shorts links by users and shops, radius feed, reports | U-24 – U-27, S-20, A-11a | Not started (added to the PRD 23 Nov; Instagram Reels are Phase 2, U-28) |
 
-All checks pass: typecheck, lint, build and 184 unit tests. Every flow below was also run end to end against the local database, Valkey, file storage and Mailpit.
+All checks pass: typecheck, lint, build and 303 unit tests. Every flow below was also run end to end against a local database, Valkey, file storage and Mailpit; billing was run against a local Razorpay mock (95 end-to-end checks).
 
 ## Decisions made
 
-1. **Shop owners and staff log in by phone or email OTP only.** "Continue with Google" is for end users. Until SMS is approved (DLT), test numbers `9000000001`–`9000000003` accept the code `123456` in development.
+1. **Shop owners log in by phone or email OTP only; staff with a login ID + password the owner made** (decided 21 Nov; no phone or email on staff logins). "Continue with Google" is for end users. Until SMS is approved (DLT), test numbers `9000000001`–`9000000003` accept the code `123456` in development.
 2. **Staff on a plan downgrade are paused, not deleted.** They come back automatically when the shop renews or upgrades.
 3. **One super admin, created only on the server.** Everyone else is invited down the hierarchy super admin → admin → manager → support, and sets their own password from an emailed link.
-4. **Orders are home delivery only, and only with the Delivery add-on.** There are no pickup orders. Delivery settings appear only after the shop buys the add-on, and only billing switches it on (no manual switch), so **no shop takes orders until billing is built**. When the add-on ends, the settings are kept but paused.
+4. **Orders are home delivery only, and only with the Delivery add-on.** There are no pickup orders. Delivery settings appear only after the shop buys the add-on, and only billing switches it on (no manual switch; the super admin can grant it). When the add-on ends, the settings are kept but paused.
    **Store items are only for shops that take orders** (add-on active and delivery on). Other shops publish offers and coupons only, naming the items in the offer text. If a shop stops taking orders, its items are kept but hidden from customers and can't be edited until it takes orders again.
 5. **How plan limits are counted:**
    - Plain store items are unlimited for shops that take orders.
@@ -50,6 +54,17 @@ All checks pass: typecheck, lint, build and 184 unit tests. Every flow below was
    - It removes personal data and keeps an anonymous record, so shops' coupon counts stay right.
    - A shop owner can't delete their account while the shop exists; they contact support.
    - The same phone or email can sign up again later as a new account.
+   - The address and phone copied onto the user's past orders, and order notes, are cleared too.
+11. **Billing comes from subscription rows, never a flag.** Each Razorpay subscription is one row; the Delivery add-on is its own monthly subscription (its own mandate). `Shop.planCode` and `Shop.deliveryAddonUntil` are worked out from the rows (`billing-rules.ts`): a renewing subscription lasts to the end of the paid month **plus the grace days** (setting, default 3); a cancelled or hand-granted one lasts exactly to its end; when two overlap, the higher plan wins.
+12. **Prices exclude GST; shops pay price + 18%.** Each payment gets a GST invoice number, consecutive per financial year (`ADS/26-27/000001`), an HTML invoice and an email copy. CGST + SGST when the shop is in the seller's state, else IGST.
+13. **Switching plans** takes effect when the new plan is paid; the old subscription ends then (no proration in the MVP; the super admin can refund). **Cancelling** stops renewal: the plan runs to the end of the paid month. Cancelling the plan also ends the add-on. Subscribing again to a plan that is set to end starts the new one when the old one ends.
+14. **When a shop drops to Free** (lapse, cancellation): live offers are paused with the reason "plan ended", staff logins are disabled, the add-on needs a paid plan so orders stop. Nothing is deleted. On a paid plan again, those offers and staff come back automatically. Lowering a plan's limits never deletes anything (A-09).
+15. **Money is the super admin's.** An admin or manager asking to refund, extend or cancel creates an approval request instead; support asking to remove content too (A-15). Extending adds a hand-granted period after the current one, so Razorpay's dates are never touched.
+16. **Shops set up by hand are left alone.** The 15-minute expiry job only touches shops that have subscription rows (demo shops whose plan was set directly in the database keep it).
+17. **Followers hear about an offer once,** when it starts (also for scheduled offers), and about a coupon added later once. Not when the shop isn't live, the plan doesn't notify followers, or the shop already sent its daily cap (setting, default 3). Muted shops and users with offer notifications off are skipped.
+18. **Orders:** one shop per order, cash on delivery, re-priced on the server at the offer price; the address must have a line and area and be inside the delivery distance; inside the delivery (and opening) hours; at or above the minimum order. The phone the shop calls is the account's, or a `contactPhone` sent with the order. The customer can cancel only before the shop accepts. Up to 10 orders per user per day.
+19. **Insights:** visitors count once per person or device per shop per day; claims, redemptions, orders and buyers come from the claim and order tables (exact); a period total is the sum of its days. Free shops see followers and visitors only.
+20. **Reports:** a shop is never paused automatically (the 3rd reporter alerts the managers); a user with 3 dismissed reports in 90 days loses the report option (an admin can give it back).
 
 ## Login (U-11, U-20, S-01, A-01)
 
@@ -83,6 +98,16 @@ All checks pass: typecheck, lint, build and 184 unit tests. Every flow below was
 - **Activity log:** every action is recorded.
 
 **Endpoints:** `GET`/`POST /admin/accounts`, `PATCH /admin/accounts/:id`, `POST /admin/accounts/:id/disable`, `/enable`, `/setup-link`, and the public `POST /auth/admin/setup-password`.
+
+## Activity log (A-16)
+
+`GET /admin/activity-log` shows who did what and when, newest first.
+
+- **Who sees what:** super admin and admin see every entry, including those from the server script; a manager sees their own and their support team's; support sees only their own.
+- **Filters:** `actorId`, `action` (starts with, e.g. `admin.` for every admin action), `targetType`, `targetId`, `from` and `to` (inclusive dates).
+- **Pages:** 50 by default, up to 100 (`limit`). Pass `nextCursor` as `cursor` for older entries; it is `null` on the last page.
+- **Each entry:** the admin (id, name, email, role; empty for system actions), the action, the target, the before and after values, the IP address and the time.
+- **Read only:** entries are written by the admin actions themselves, in the same transaction as the change.
 
 ## Shops (S-02, S-03, S-18)
 
@@ -157,6 +182,97 @@ No login needed. The location is used for that one request and never stored.
 | `GET /me/following` | Followed shops |
 | `POST /me/delete/otp`, `POST /me/delete` | Delete the account after a code to your own phone or email. Logs out everywhere |
 
+## Billing (S-04, A-06 – A-09)
+
+Shop owner only (staff can't see billing).
+
+| Endpoint | What it does |
+| --- | --- |
+| `GET /plans` | Public: plans with prices excl. and incl. GST, limits, the add-on price, `paymentsEnabled` |
+| `GET /shop/billing` | Current plan, the subscription giving it, the Delivery add-on, limits used (offer items, coupons, staff) |
+| `POST /shop/billing/subscribe { plan }` | Basic or Premium: creates the Razorpay subscription and returns what Checkout needs (`razorpaySubscriptionId`, `keyId`, amount) |
+| `POST /shop/billing/delivery-addon` | The same for the Delivery add-on (Basic or Premium only) |
+| `POST /shop/billing/verify` | Checkout's `razorpayPaymentId`, `razorpaySubscriptionId`, `razorpaySignature`: signature checked, subscription read back from Razorpay, plan starts |
+| `POST /shop/billing/cancel`, `/delivery-addon/cancel` | Stop renewing; runs to the end of the paid month |
+| `GET /shop/billing/payments`, `GET …/payments/:id/invoice` | Payments with GST invoice numbers; the invoice as an HTML page |
+| `POST /webhooks/razorpay` | Razorpay only: signature-checked, stored by event id, processed once |
+
+Admin: `GET /admin/plans` (all roles), `PATCH /admin/plans/:code` and `GET`/`PATCH /admin/settings` (super admin: add-on and banner slot prices, grace days, notification cap); `GET /admin/subscriptions?view=all|expiring|payment_failed`, `POST /admin/subscriptions/grant` (super admin, no Razorpay), `POST /admin/subscriptions/:id/extend`, `/cancel`; `GET /admin/payments`, `POST /admin/payments/:id/refund`; `GET /admin/revenue?groupBy=day|month|plan|area&format=csv` (support can't export). Extend, cancel and refund answer `{ status: 'done' | 'requested', approvalId }`.
+
+Errors: `PAYMENTS_UNAVAILABLE`, `PAYMENT_INVALID`, `ALREADY_SUBSCRIBED`, `PLAN_UNAVAILABLE`, `ADDON_NEEDS_PLAN`, `NO_SUBSCRIPTION`, `REFUND_INVALID`.
+
+## Orders (U-16, U-17, S-11, S-12)
+
+| Endpoint | Who | What it does |
+| --- | --- | --- |
+| `POST /orders` | Customer | `{ shopId, addressId, items: [{ itemId, quantity }], note?, contactPhone?, expectedTotal? }`; answers the order with its totals |
+| `GET /me/orders?status=all\|active\|past`, `GET /me/orders/:id` | Customer | List, and detail with the status timeline |
+| `POST /me/orders/:id/cancel` | Customer | Only while `placed` |
+| `GET /shop/orders?status=&from=&to=` | Owner, staff | Board with `counts.placed` / `counts.active`; customer name and phone |
+| `GET /shop/orders/:id` | Owner, staff | Items, customer, address, note, totals, timeline, `nextStatuses` |
+| `POST /shop/orders/:id/status { status, reason? }` | Owner, staff | placed → accepted → preparing (optional) → out_for_delivery → delivered; placed or accepted → rejected or cancelled (reason needed) |
+
+Each move writes the timeline and the activity log and tells the customer; a new order alerts the owner and staff (bell + push). Errors: `ORDERS_UNAVAILABLE { reason }`, `NOT_DELIVERING_NOW`, `OUTSIDE_DELIVERY_AREA { distanceM, radiusM }`, `BELOW_MIN_ORDER`, `ITEM_UNAVAILABLE { itemIds }`, `PRICE_CHANGED { subtotal, deliveryFee, total }`, `ADDRESS_INCOMPLETE`, `PHONE_REQUIRED`, `OWN_SHOP_ORDER`, `ORDER_STATE_INVALID { status, allowed }`.
+
+## Notifications (S-10, U-13)
+
+Every logged-in account (customers, owners, staff, admins).
+
+| Endpoint | What it does |
+| --- | --- |
+| `GET /notifications?unreadOnly&cursor` | The bell, newest first, with `unreadCount` |
+| `GET /notifications/unread-count` | Badge |
+| `POST /notifications/read { ids } \| { all: true }` | Mark read |
+| `POST /notifications/push-tokens { token, device? }` | Save the browser's FCM token (moves to this account if it was another's) |
+| `POST /notifications/push-tokens/remove { token }` | On logout or push off |
+
+Sent: new offer / new coupon (followers), new order (owner + staff), order updates (customer), shop paused / suspended / restored / warned / content removed (owner), plan and add-on changes, payment failed (owner), report outcome (reporters), ticket replies, approval requests and decisions (admins). Push goes through FCM in batches of 500; tokens FCM reports as gone are deleted.
+
+## Insights (S-14, S-15)
+
+| Endpoint | Who | What it does |
+| --- | --- | --- |
+| `POST /events { type, shopId, refId?, deviceId? }` | Anyone | `visit`, `offer_view`, `coupon_click` (refId = offer), `item_click` (refId = item). Always 204; bad or excess events are dropped |
+| `GET /shop/insights?range=7\|30\|90` | Owner | Daily series, total and change vs the period before for followers, visitors, coupon clicks, item clicks, buyers, claims, redemptions, orders (Free: followers and visitors only) |
+| `GET /shop/insights/offers?range=`, `GET /shop/insights/offers/:id?range=` | Owner | Per-offer views, coupon clicks, claims, redemptions, orders |
+
+Claims, redemptions, follows and orders are recorded by the server. Events go into a Valkey list; the worker writes them every 10 seconds and rolls up yesterday and today every 15 minutes.
+
+## Reports and moderation (U-20a, A-04, A-11)
+
+| Endpoint | Who | What it does |
+| --- | --- | --- |
+| `POST /reports { targetType, targetId, reason, note?, photo? }` | Customer | Shop, offer, coupon or item. One per user per shop every 30 days (`ALREADY_REPORTED`); 3 users with open reports pause the shop and alert managers |
+| `POST /reports/uploads` | Customer | Pre-signed upload for the photo |
+| `GET /admin/moderation?view=open\|handled` | All admin roles | Reports grouped by shop, most reporters first |
+| `POST /admin/moderation/shops/:shopId/resolve { action, note, reportIds?, content? }` | Manager and above; support: `remove_content` as a request | `dismiss`, `warn`, `remove_content`, `pause`, `suspend`, `restore` |
+| `POST /admin/shops/:id/pause`, `/suspend`, `/restore` | Manager and above | With a reason; the owner is told in the app and by email |
+
+## Admin views (A-03, A-05, A-10, A-12 – A-15)
+
+| Endpoint | What it does |
+| --- | --- |
+| `GET /admin/overview` | New, going-live, live, paused, suspended shops; active, failed, expiring subscriptions; revenue this month; orders and coupons today; open tickets, reports and approvals |
+| `GET /admin/shops?q&status&plan&areaId&categoryId`, `GET /admin/shops/new`, `GET /admin/shops/:id`, `PATCH /admin/shops/:id` | Directory, the new-shops monitor (waiting to go live, live in the last 7 days), detail, text edits on the owner's request |
+| `GET /admin/users?q&role&status`, `GET /admin/users/:id`, `POST …/block`, `/unblock`, `/delete`, `/report-option` | Customers, owners and staff |
+| `GET /admin/lookup?q=` | Order number (`#10234`), coupon code, phone, email or id |
+| `GET`/`POST`/`PUT /admin/cities`, `/admin/areas`, `/admin/categories` | Cities, service areas (centre + radius) and categories |
+| `GET /admin/approvals?status=`, `POST /admin/approvals/:id/approve`, `/reject` | The super admin's queue; others see their own requests |
+| `GET /admin/tickets?status&assigned=me\|unassigned\|<id>`, `GET`/`PATCH /admin/tickets/:id`, `POST /admin/tickets/:id/messages { body, internal }` | Support tickets with internal notes |
+
+Customers and owners: `POST /tickets`, `GET /tickets`, `GET /tickets/:id`, `POST /tickets/:id/messages`. Support sees masked phone numbers and emails.
+
+## Background jobs (worker)
+
+| Job | When | What |
+| --- | --- | --- |
+| `shop.go-live` | 1 hour after publishing | Shop live |
+| `notify.followers`, `push.send` | On publish / new coupon | Follower fan-out, browser push |
+| `analytics.flush` | Every 10 s | Buffered events → `shop_events` |
+| `analytics.rollup` | Every 15 min | Daily shop and offer totals for yesterday and today |
+| `billing.expire` | Every 15 min | Ends lapsed plans and add-ons |
+| `maintenance.cleanup` | 03:00 India time | Activity log older than 1 year; sessions expired over a week ago |
+
 ## Database changes
 
 New migrations (ones already applied are never edited):
@@ -168,6 +284,8 @@ New migrations (ones already applied are never edited):
 - `admin_hierarchy`
 - `user_notify_offers`
 - `delivery_only_orders` (removes pickup; adds the add-on date, delivery hours, time to deliver and free-delivery-above)
+- `staff_login_password`, `staff_no_contact`
+- `billing_orders_moderation` (subscriptions: one row per Razorpay subscription with `kind` plan / delivery_addon, `amount`, `activated_at`; drops the unused add-on columns; payment period; `coupons.notified_at`)  and `drop_shop_auto_paused_at` (removes `shops.auto_paused_at`: no automatic pause)
 
 `pnpm db:seed` adds 12 categories, the pilot area **Kakkanad, Kochi** and the three plans. These are placeholders until the company confirms them.
 
@@ -175,38 +293,45 @@ New migrations (ones already applied are never edited):
 
 **Decisions needed from the company**
 - Who the super admin is, and how many admins, managers and support staff are needed.
-- Categories, the pilot area, plan prices (₹0 in the seed), the photo limit (8) and the Premium coupon limit (3 for now).
+- Categories, the pilot area, the photo limit (8) and the Premium coupon limit (3 for now).
+- Plan prices and the Delivery add-on price: ₹0 in the seed; the super admin sets them in the admin panel (`PATCH /admin/plans/:code`, `PATCH /admin/settings`). Online subscribe answers `PLAN_UNAVAILABLE` while a price is ₹0.
+- Grace days after a failed renewal (3 for now) and follower notifications per shop per day (3 for now): both admin settings.
+- Proration when switching plans (none in the MVP).
 
 **Needed before launch**
 - **SMS provider.** Owner sign-up needs real SMS (MSG91 after DLT approval).
 - **Google client ID.** Create one in Google Cloud Console.
+- **Razorpay:** KYC, then `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, and a webhook to `<API>/webhooks/razorpay` with `RAZORPAY_WEBHOOK_SECRET` (events: subscription.*, payment.failed, refund.processed). Test once in Razorpay test mode: the flow was only run against a local mock.
+- **Invoices:** the company's legal name, GSTIN, address and state (`INVOICE_SELLER_*`); SAC 998365 is used for the line. Have the accountant check the invoice format.
+- **FCM:** a Firebase project and service account (`FCM_*`); the web app registers tokens with `POST /notifications/push-tokens`.
+- `WEB_APP_URL` (https) for push and email links.
 
-**For the billing module.** When a shop's plan changes, billing must:
-- call `StaffService.applyPlanLimit(shopId)`.
-- decide what happens to offers, offer prices and coupons above the new plan's limits. Today they stay as they are, and only new ones are blocked.
-
-**For later modules**
-- **Follower notifications (S-10, U-13):** publishing an offer sets `publishedAt` but notifies nobody yet.
-- **Analytics events:** visits, claims and redemptions are not recorded as `ShopEvent`s yet, so insights have no data.
-- **Banners:** shown in the feed, but nothing creates them yet. Slot purchase is P1; admin-made banners come with the admin module.
-- **Orders:** when built, account deletion must also clear the delivery-address copy kept on orders.
+**Known limits**
+- `payment.failed` webhooks are recorded only when Razorpay includes the subscription id; failed renewals are always tracked through `subscription.pending` / `halted`.
+- A Razorpay subscription cancelled from the Razorpay dashboard keeps the plan until its paid month ends.
+- Invoices are HTML (email and page), not PDF.
 
 **Not built yet**
 - Resizing images to WebP.
-- Admin pause/suspend/restore (A-04), reports (U-20a), approvals (A-15).
-- Viewing the activity log (A-16).
-- A job to delete expired sessions.
+- Banners: shown in the feed, but nothing creates them yet (slot purchase is P1; admin-made banners next).
+- Videos (U-24 – U-27, S-20, A-11a).
 - Upload size and type checks can only be tested on staging (Spaces).
 
 ## For the frontend
 
-- The full API is described at `/docs` (Swagger) when the API is running. Request and response shapes are zod schemas in `packages/shared/src`: `auth`, `shops`, `admins`, `catalog`, `coupons`, `browse`, `profile`.
+- The full API is described at `/docs` (Swagger) when the API is running. Request and response shapes are zod schemas in `packages/shared/src`: `auth`, `shops`, `admins`, `catalog`, `coupons`, `browse`, `profile`, `billing`, `orders`, `notifications`, `insights`, `moderation`, `admin-panel`, `support`.
 - **Shared helpers:**
   - `isOpenAt(timings)`: open or closed in India time.
   - `discountLabel(offer)`: "20% off", "₹50 off", "Buy 2 get 1 free".
-  - `formatRupees(paise)`.
+  - `formatRupees(paise)`, `withGst(paise)`.
   - `normalizeCouponCode(code)`.
+  - `ORDER_TRANSITIONS`, `canMoveOrder(from, to)`; each shop order also carries `nextStatuses` for its buttons.
+  - `maskPhone`, `maskEmail`, `indiaDate`.
 - **Money** is always in paise (₹1 = 100).
 - **Items and delivery:** show the Items section only when `itemsEnabled` is true. Show the delivery form only when `GET /shop/delivery` → `addon.active`; otherwise show "Buy the Delivery add-on" (or "Upgrade" when `addon.availableOnPlan` is false). The shop wizard has 4 steps, then publish.
 - **Feed distance** is measured from a point rounded to about 1 km (for caching); compute the exact distance on the device from `shop.location`.
-- **Admin panel** needs: login, the set-password page (token from the URL `#token=`), and the admin accounts page. Offer only the roles in `assignableRoles`.
+- **Paying:** `POST /shop/billing/subscribe` (or `/delivery-addon`), open Razorpay Checkout with `subscription_id = razorpaySubscriptionId` and `key = keyId`, then send Checkout's three values to `POST /shop/billing/verify`. When `paymentsEnabled` is false, show "Contact support to upgrade".
+- **Cart:** keep it on the device, one shop at a time; send `expectedTotal`, and on `PRICE_CHANGED` show the new totals from `details`. On `PHONE_REQUIRED` ask for a phone and send it as `contactPhone`.
+- **Insights events:** send `POST /events` from the browser (not from server rendering) when a shop page or offer opens, and on "Get coupon" and item taps. Guests send a random `deviceId` kept in local storage.
+- **Push:** after the user allows notifications, register the FCM token; remove it on logout. Notification `link`s are paths: `/s/<slug>/offers/<id>`, `/orders/<id>`, `/shop/orders/<id>`, `/shop/billing`, `/help/tickets/<id>`.
+- **Admin panel** needs: login, the set-password page (token from the URL `#token=`), the admin accounts page (offer only the roles in `assignableRoles`), and the screens for overview, new shops, shops, users, look-up, moderation, subscriptions, payments, revenue, plans and settings, approvals, tickets, cities, areas and categories. Extend, cancel and refund answer `status: 'requested'` for admins and managers: show "Sent to the super admin for approval".

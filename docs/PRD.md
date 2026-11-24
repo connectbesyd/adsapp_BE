@@ -12,7 +12,7 @@ Adsapp is a location-based marketplace where end users on a phone, tablet or lap
 | Prepared for | \[CLIENT COMPANY NAME\] |
 | MVP window | 20 days: 14 November – 3 December 2026 |
 | MVP surfaces | Responsive web app (PWA) for end users, shop owner dashboard, admin panel |
-| Phase 2 | Android + iOS app, AI Offer Creative Studio, online payment for orders, reviews, video offers |
+| Phase 2 | Android + iOS app, AI Offer Creative Studio, online payment for orders, reviews, Instagram Reels in videos |
 | Backend | NestJS API, PostgreSQL + PostGIS, Valkey, Spaces — DigitalOcean Bengaluru (BLR1) |
 | Status | Draft for client review |
 
@@ -64,7 +64,7 @@ Success means the web MVP is live on 3 December 2026 with a pilot area dense eno
 - Native Android and iOS apps (Phase 2; the PWA installs on phones meanwhile).
 - Online card or UPI payment for orders (MVP orders are home delivery, paid in cash on delivery).
 - Third-party delivery partners; table or service booking.
-- Ratings and reviews, video offers and the AI Offer Creative Studio (Phase 2).
+- Ratings and reviews, Instagram Reels in videos and the AI Offer Creative Studio (Phase 2). Shops and users share videos only as YouTube Shorts links in the MVP (S-20, U-24 – U-27); **Adsapp does not host video uploads**.
 - Loyalty points, referrals, Malayalam interface, multi-branch shops (add-ons).
 
 ## 3. Users, roles and permissions
@@ -128,7 +128,7 @@ Adsapp earns from monthly shop plans, the Delivery add-on, extra banner slots an
 | Insights charts | Visitors and followers | All charts | All charts |
 | AI Offer Creative Studio (Phase 2) | No | No | Yes |
 | Free AI credits each month (Phase 2) | 0 | 0 | \[N\] (default 10) |
-| Video offers (Phase 2) | No | No | Yes |
+| Shop videos: YouTube Shorts links (S-20) | No | \[N\] | \[N\] |
 
 Orders are home delivery only, and only for shops with the Delivery add-on; there are no pickup orders. Store items are only for shops that take orders: Basic or Premium with an active Delivery add-on and delivery switched on. Other shops publish offers and coupons only, describing the items in the offer text; if a shop stops taking orders (add-on ended or delivery switched off), its items are kept but hidden from customers and can't be edited until it takes orders again. How the limits are counted: store items without an offer price are unlimited for shops that take orders; "offer items" are visible items with an offer price at the same time; "coupons" are coupons switched on and not expired at the same time; offers themselves need a paid plan. Every limit is checked on the server when something is created, published or switched on.
 
@@ -166,6 +166,13 @@ End users browse freely and log in only at the moment of value — follow, claim
 7. Tap **Get coupon** or **Order**. If not logged in, verify a phone number or email by OTP, or continue with Google, then return to the same screen.
 8. Coupon: it appears in the wallet with a unique code and QR. At the counter the shop owner scans the QR or types the code in the dashboard; it is redeemed instantly on every device.
 9. Order: add items to the cart, choose a saved address, place the order for home delivery (cash on delivery in the MVP), and follow its status on the order timeline. Only shops with the Delivery add-on take orders.
+
+### Creator: post a local video
+
+1. A logged-in user taps **Post a video** and pastes a YouTube Shorts link.
+2. They choose where the video was made: current GPS, a place search or a pin on the map, inside an active Adsapp area. Optionally they tag the shop on Adsapp that the video is about.
+3. Adsapp checks with YouTube that the video exists and is public, and shows a preview (thumbnail, title, channel). The user confirms and the video is live at once.
+4. Anyone browsing near that place sees it in the **Videos** tab, nearest first, within the radius they chose (up to 30 km), and on the tagged shop's page. Tapping plays it inside Adsapp.
 
 ### Shop owner: go live and sell
 
@@ -213,9 +220,14 @@ One responsive web app serves phones (from 360 px), tablets and laptops and inst
 | U-19 | Share | Share a shop or offer link on WhatsApp; shared link opens the page directly | P0 |
 | U-20 | Consent and privacy | Consent at first login; privacy policy; account deletion removes personal data | P0 |
 | U-20a | Report a fake or unwanted shop | Report button on every shop page and offer. Reasons: fake shop, shop not at this location, offer or coupon not honoured, banned or wrong items, offensive content, duplicate, other (with a note and optional photo). OTP login required; one report per user per shop every 30 days. The user sees "Thanks, our team will check" and is told the outcome. Reports from 3 different users pause the shop automatically until a manager reviews it | P0 |
+| U-24 | Creator videos feed | A **Videos** tab shows YouTube Shorts posted by users within the chosen radius (1, 3, 5, 10, 20 or 30 km; above 30 km rejected), nearest first, 20 per page, sort by distance or newest; works without login like browsing. Each card: thumbnail, title, creator name, YouTube channel, place name and distance. Tapping plays the Short inside Adsapp in a 9:16 player (YouTube's privacy-enhanced player, loaded only on tap). A shop page also lists the videos tagged to that shop. Only live videos are shown; changes appear within a minute | P0 |
+| U-25 | Post a video (creators) | Logged-in end users and shop owners (not staff logins) paste a YouTube Shorts link; a video tagged to the owner's own shop is a shop video (S-20) and follows its plan limit, so it can't be used to skip it and pick the video's location (GPS, place search or map pin, inside an active area; never the creator's home by default); optional tag of a live shop on Adsapp; optional caption (up to 200 characters). The server accepts only YouTube links, takes the video ID, checks with YouTube (oEmbed, no API key) that it is public and embeddable, and stores the ID, title, thumbnail and channel name; it never stores YouTube's HTML. Each YouTube video can be posted once on Adsapp; at most \[5\] posts per user per day. The video is live at once | P0 |
+| U-26 | My videos | The creator's list of their posts with status (live, hidden after reports, removed by Adsapp, unavailable on YouTube); edit the caption, location or shop tag; delete. Deleting the account deletes all their videos | P0 |
+| U-27 | Report a video | Report button on every video. Reasons: offensive or adult content, spam or misleading, wrong location, not my video (reposted without permission), copyright, other (with a note). OTP login required; one report per user per video. Reports from 3 different users hide the video until a moderator reviews it; reporter and creator are told the outcome | P0 |
 | U-21 | Online payment for orders | UPI or card at checkout, settled to the shop | P1 |
 | U-22 | Ratings and reviews | Only after a redeemed coupon or delivered order | P1 |
 | U-23 | Native app | All P0 features in the Android and iOS app | P1 |
+| U-28 | Instagram Reels in creator videos | Creators can also paste public Instagram Reel links (checked through Meta's oEmbed, tokenless since June 2026; to be re-tested before building). Reels play inside Instagram's embed card | P1 |
 
 ## 7. Functional requirements — shop owner dashboard
 
@@ -300,8 +312,9 @@ Tapping **Publish my shop** starts a 1-hour wait; when it ends, the shop goes li
 | S-15 | Per-offer stats | Views, coupon clicks, claims, redemptions, orders per offer | P0 |
 | S-16 | Support tickets | Raise a ticket and see replies | P0 |
 | S-17 | Banner slot purchase | Choose area and dates, pay, banner goes to admin review | P1 |
-| S-18 | Staff logins | The owner is the shop admin and adds staff logins within the plan limit (Free 0, Basic 1, Premium 1). Staff log in with their own phone or email by OTP and can manage items, offers and coupons, handle orders and redeem coupons; they cannot change the shop profile, plan or payments, see insights, or manage staff. Removing a staff member ends their access at once. If the shop's plan drops below its staff count (e.g. downgrade to Free), the staff login is paused, not deleted, and comes back automatically when the shop renews or upgrades | P0 |
+| S-18 | Staff logins | The owner is the shop admin and adds staff logins within the plan limit (Free 0, Basic 1, Premium 1). Staff log in with a login ID and password the owner creates (no phone or email; they set their own password at first login) and can manage items, offers and coupons, handle orders and redeem coupons; they cannot change the shop profile, plan or payments, see insights, or manage staff. Removing a staff member ends their access at once. If the shop's plan drops below its staff count (e.g. downgrade to Free), the staff login is paused, not deleted, and comes back automatically when the shop renews or upgrades | P0 |
 | S-19 | AI Offer Creative Studio | Section 9 | P1 |
+| S-20 | Shop videos | The owner (not staff) adds a YouTube Shorts link in the dashboard to show on the shop page and in the Videos feed. Adsapp never stores or hosts the video file; shops cannot upload videos. The video is tagged to the shop and placed at the shop's map pin; the same checks, reports and moderation as creator videos (U-25, U-27, A-11a). Plan limit: Free 0, Basic \[N\], Premium \[N\] live shop videos (`PLAN_LIMIT_REACHED { resource: 'shop_video' }`); the owner can hide or delete a video any time | P0 |
 
 "Buyers" counts unique users who placed a delivered order or redeemed a coupon at the shop in the period.
 
@@ -314,14 +327,15 @@ The company runs the platform from one admin panel with four roles — super adm
 | A-01 | Admin login | Email + password plus OTP; role checked on every request; idle logout after 30 minutes; IP and device logged | P0 |
 | A-02 | Admin accounts and roles | One super admin, created only by the server script (create, reset password, hand over). In the panel each role invites, edits, disables and re-enables only the roles below it: super admin → admins, managers, support; admin → managers, support; manager → support. Invitees set their own password from a one-time email link (48 hours); a reset link works the same way. No one can act on themselves, a peer or anyone above them; disabling logs the person out at once; every change is in the activity log | P0 |
 | A-03 | Overview dashboard | New shops, paused shops, active subscriptions, revenue this month, orders and coupons today, open tickets | P0 |
-| A-04 | New shop monitoring | Shops waiting to go live (at the top) and shops that went live in the last 7 days, with shop-front photo (if added) and map pin, plus shops auto-paused by reports; pause, suspend or restore with a reason; owner notified by SMS, email and in-app | P0 |
+| A-04 | New shop monitoring | Shops waiting to go live (at the top) and shops that went live in the last 7 days, with shop-front photo (if added) and map pin; pause, suspend or restore with a reason; owner notified by SMS, email and in-app | P0 |
 | A-05 | Shops directory | Search and filter by area, category, plan, status; open a shop's profile, offers, items, orders and stats | P0 |
 | A-06 | Subscriptions | Every subscription with shop, plan, status (active, past due, cancelled, expired), start, next renewal and amount; "expiring in 7 days" and "payment failed" views; super admin can extend or cancel | P0 |
 | A-07 | Payments | Every Razorpay payment with date, shop, type (plan or banner), amount, GST, method, status (paid, failed, refunded), Razorpay ID and invoice; super admin issues refunds | P0 |
 | A-08 | Revenue reports | By day, month, plan and area; CSV export | P0 |
-| A-09 | Plans and limits | Prices, max offer items, coupons, banner slots, Delivery add-on price (super admin only) | P0 |
+| A-09 | Plans and limits | Every price and limit is edited here, nothing is fixed in code: monthly price per plan, max offer items, coupons, banner slots, staff logins, shop videos, plan flags (Delivery add-on allowed, priority ranking, follower notifications, all insights), active on/off, display order, the Delivery add-on price and the extra banner slot price. Only the super admin can change; admin, manager and support can view. Every change is written to the activity log with the old and new values. Lowering a limit never deletes anything: existing items stay, but new ones are blocked. A new price applies to new subscriptions and renewals; paying shops keep their price until they renew or switch (a changed price creates a new Razorpay plan). Free keeps price 0 and 0 offer items, coupons and banners. A public read-only plans list feeds the upgrade screen. Built together with billing (S-04) | P0 |
 | A-10 | Cities, areas, categories | Add, edit, activate or deactivate | P0 |
-| A-11 | Moderation | Reports queue grouped by shop with reasons, count and reporters, auto-paused shops first; actions: dismiss, warn the owner, remove content, pause or suspend the shop, restore; reporter and owner notified; users who file repeated false reports lose the report option | P0 |
+| A-11 | Moderation | Reports queue grouped by shop with reasons, count and reporters, most-reported shops first (the 3rd reporter alerts the managers; a shop is never paused automatically); actions: dismiss, warn the owner, remove content, pause or suspend the shop, restore; reporter and owner notified; users who file repeated false reports lose the report option | P0 |
+| A-11a | Video moderation | Reports queue for creator videos, hidden videos first; play the video, see location, shop tag, reasons and reporters; actions: dismiss (video back live), remove, correct the location or shop tag, block the creator from posting; creator and reporters notified. Illegal content is removed within the time the IT Rules require | P0 |
 | A-12 | Users | Search end users and owners; see their orders, coupons and follows; block; delete on request | P0 |
 | A-13 | Order and coupon look-up | By order ID, coupon code or phone number, with full timeline | P0 |
 | A-14 | Support tickets | From users and shops; assign to staff; open, in progress, resolved; internal notes | P0 |
@@ -426,7 +440,8 @@ One PostgreSQL database holds every table; locations are PostGIS points so radiu
 | ShopEvent | shop\_id, user\_or\_device\_id, type (visit, coupon\_click, item\_click, follow, claim, redeem, order), ref\_id, created\_at | Raw events, partitioned by month |
 | ShopDailyStats | shop\_id, date, followers, visitors, coupon\_clicks, item\_clicks, buyers, orders, redemptions | Rolled up from ShopEvent; feeds the charts |
 | SupportTicket / ActivityLog | as in v1.0 |  |
-| Report | reporter\_id, target\_type (shop, offer, coupon, item), target\_id, reason, note, photo, status (open, dismissed, actioned), handled\_by, handled\_at | One open report per user per target; 3 open reports from different users pause the shop |
+| CreatorVideo | user\_id, by\_shop (true when posted from the shop dashboard, S-20), platform (youtube; instagram in Phase 2), external\_id, title, thumbnail\_url, channel\_name, caption, location (point), place\_name, area\_id, shop\_id (optional tag), status (live, hidden, removed, unavailable), report\_count, checked\_at, created\_at | Unique (platform, external\_id); GiST index on location; deleted with the account |
+| Report | reporter\_id, target\_type (shop, offer, coupon, item, video), target\_id, reason, note, photo, status (open, dismissed, actioned), handled\_by, handled\_at | One open report per user per target; 3 open reports from different users pause the shop |
 
 ### Rules the API enforces
 
@@ -437,6 +452,7 @@ One PostgreSQL database holds every table; locations are PostGIS points so radiu
 - Every order status change writes an OrderStatusEvent; status can only move forward along the allowed path.
 - Item price is copied into OrderItem, so later price edits never change an existing order.
 - Visitors are counted once per user or device per shop per day.
+- Creator videos use the same radius search as shops (at most 30 km, nearest first, cached 60 s) and return only `live` videos; a YouTube video can be posted once; a daily job re-checks videos with YouTube and marks deleted or private ones `unavailable`; 3 open reports from different users hide a video.
 
 ## 11. Non-functional requirements
 
@@ -546,6 +562,7 @@ Droplet backups are not bought: app and worker servers hold no data and are rebu
 | Razorpay | Plan subscriptions, banner payments | Complete company KYC from day 1; build in test mode; create plans through the Subscriptions API; webhook to `/webhooks/razorpay` with a secret; verify every signature; switch keys to live after KYC | Per-payment fee + GST, billed by Razorpay |
 | Google Maps Platform | Map view, place search, address autocomplete | Use browser geolocation for "my location"; separate browser and server keys; restrict the browser key to Adsapp domains and only Maps JavaScript and Places; set daily quotas and a budget alert; cache geocoding results | Free monthly usage, then per request |
 | Firebase Cloud Messaging | Browser push to followers and shops | Create a project and web app, add the VAPID key and a service worker to the PWA, store tokens in PushSubscription, delete tokens that fail. On iPhone, push works only after the user adds Adsapp to the Home Screen | Free |
+| YouTube (oEmbed + embedded player) | Creator videos (U-24, U-25) | Check pasted links with `https://www.youtube.com/oembed?url=…&format=json` (no API key; send the Short as a `watch?v=` URL); play with `https://www.youtube-nocookie.com/embed/<id>` in a 9:16 iframe loaded only on tap; allow that domain in the CSP `frame-src`; follow YouTube's embed terms (no hiding the YouTube branding) | Free |
 | Cloudflare, Sentry, UptimeRobot | Edge security, errors, uptime | Free plans are enough for the pilot | Free |
 | Domain | `adsapp.in` or the brand's choice | Registered in the company's name, DNS on Cloudflare | About ₹1,000–1,200 a year |
 
@@ -590,7 +607,7 @@ Work runs in parallel from day 3; staging gets a working build every evening, an
 | --- | --- | --- |
 | Pilot support | 3–17 Dec 2026 | Daily fixes, shop onboarding help, performance tuning |
 | Phase 2a — mobile app | About 8 weeks from mid-December | Android and iOS app with Shop mode on the same API |
-| Phase 2b — growth features | Alongside 2a | Online order payment, reviews, video offers, banner purchase, AI Offer Creative Studio |
+| Phase 2b — growth features | Alongside 2a | Online order payment, reviews, Instagram Reels in videos, banner purchase, AI Offer Creative Studio |
 
 ## 15. Risks, open questions and sign-off
 
@@ -607,8 +624,10 @@ Work runs in parallel from day 3; staging gets a working build every evening, an
 | Too many notifications | Users unfollow or block push | Daily cap per shop; users can mute a shop |
 | iPhone push needs the Home Screen app | Some iOS users miss alerts | In-app bell always works; prompt to add to Home Screen; native app in Phase 2 |
 | Sudden traffic growth | Slow feed, higher bills | Feed cache, rate limits, the scaling stages in section 12, monthly cost report |
-| Fake or wrong shop listings, since shops go live without admin confirmation | Misleading offers and coupons; users lose trust | Verified phone and email (OTP), map pin, report button with auto-pause at 3 reports, daily spot checks of new shops |
-| False reports from competitors | Genuine shops paused | Only OTP-verified users can report; one report per user per shop; auto-pause needs 3 different users; managers restore within \[N\] hours; repeat false reporters lose the report option |
+| Fake or wrong shop listings, since shops go live without admin confirmation | Misleading offers and coupons; users lose trust | Verified phone and email (OTP), map pin, report button (the 3rd reporter alerts the managers), daily spot checks of new shops |
+| Offensive, spam or reposted creator videos | Users and shops lose trust; legal exposure as a platform hosting user posts | Login required to post; \[5\] posts per user per day; each video once; report button with auto-hide at 3 reports; moderation queue (A-11a); creators who break the rules lose posting; YouTube's player always shows the real channel |
+| IT Rules 2021 (intermediary duties for user posts) | Legal risk | Publish a grievance officer and contact in the app; acknowledge complaints and remove unlawful content within the legal time limits; keep moderation records in the activity log; legal review before launch |
+| False reports from competitors | Genuine shops paused | Only OTP-verified users can report; one report per user per shop; 3 different users alert the managers, and only a manager or above pauses a shop; repeat false reporters lose the report option |
 
 ### Open questions for the company (needed by day 3)
 
@@ -621,6 +640,7 @@ Work runs in parallel from day 3; staging gets a working build every evening, an
 - [ ] How should very small shops with no smartphone at the counter redeem coupons?
 - [ ] Who is the super admin (one person), and how many admins, managers and support staff are needed?
 - [ ] Legal review of the terms of use and privacy policy (and, for Phase 2, the AI content label).
+- [ ] Shop videos (S-20): how many per plan, and should Free shops get any? Creator videos: daily post limit per user (5 assumed); who is the grievance officer under the IT Rules; should owners be able to tag only their own shop or any shop?
 
 ### Sign-off
 

@@ -37,6 +37,7 @@ describe('ProfileService (U-18, U-20)', () => {
     notification: { deleteMany: jest.fn() },
     shopStaff: { deleteMany: jest.fn() },
     couponClaim: { updateMany: jest.fn() },
+    order: { updateMany: jest.fn() },
     $executeRaw: jest.fn(),
   };
   const prisma = { ...db, $transaction: jest.fn((fn: (tx: typeof db) => unknown) => fn(db)) };
@@ -136,6 +137,11 @@ describe('ProfileService (U-18, U-20)', () => {
     expect(db.couponClaim.updateMany).toHaveBeenCalledWith({
       where: { userId: 'u1', status: 'issued' },
       data: { status: 'expired' },
+    });
+    // The address and phone copied onto past orders are cleared too (rule 13).
+    expect(argOf(db.order.updateMany)).toMatchObject({
+      where: { userId: 'u1' },
+      data: { note: null },
     });
     expect(argOf(db.user.update)).toMatchObject({
       data: { name: null, phone: null, email: null, googleSub: null, status: 'deleted' },
