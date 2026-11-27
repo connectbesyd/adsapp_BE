@@ -15,12 +15,14 @@ import { OtpSender } from './otp/otp-sender.service';
 import { OtpService } from './otp/otp.service';
 import { OwnerSignupController } from './owner-signup.controller';
 import { OwnerSignupService } from './owner-signup.service';
+import { StaffAuthController } from './staff-auth.controller';
+import { StaffAuthService } from './staff-auth.service';
 import { AuthCookies } from './tokens/auth-cookies';
 import { TokenService } from './tokens/token.service';
 import { UserAuthService } from './user-auth.service';
 
 /**
- * Login for end users, shop owners and admins, plus the global guards:
+ * Login for end users, shop owners, staff and admins, plus the global guards:
  * every route requires a valid access token unless marked @Public() or
  * @OptionalAuth(), @Roles(...) restricts by role, and @ShopAccess(permission)
  * gives the owner or a staff member access to their own shop.
@@ -36,7 +38,7 @@ import { UserAuthService } from './user-auth.service';
       }),
     }),
   ],
-  controllers: [AuthController, OwnerSignupController, AdminAuthController],
+  controllers: [AuthController, OwnerSignupController, AdminAuthController, StaffAuthController],
   providers: [
     OtpService,
     OtpSender,
@@ -47,11 +49,12 @@ import { UserAuthService } from './user-auth.service';
     UserAuthService,
     OwnerSignupService,
     AdminAuthService,
+    StaffAuthService,
     // Order matters: AuthGuard sets req.user; RolesGuard and ShopAccessGuard read it.
     { provide: APP_GUARD, useClass: AuthGuard },
     { provide: APP_GUARD, useClass: RolesGuard },
     { provide: APP_GUARD, useClass: ShopAccessGuard },
   ],
-  exports: [TokenService],
+  exports: [TokenService, OtpService],
 })
 export class AuthModule {}

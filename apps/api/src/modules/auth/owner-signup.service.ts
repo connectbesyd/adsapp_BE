@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
-import { HttpStatus, Inject, Injectable } from '@nestjs/common';
-import { ErrorCode } from '@adsapp/shared';
+import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
+import { ErrorCode, isAdminRole, type OtpSent } from '@adsapp/shared';
 import type Redis from 'ioredis';
 import { AppError } from '../../common/errors/app-error';
 import type { ClientInfo } from '../../common/http/client-info';
@@ -10,7 +10,7 @@ import { PrismaService } from '../../infra/prisma/prisma.service';
 import { REDIS } from '../../infra/redis/redis.module';
 import { authUserSelect, type LoginOutcome, toLoginOutcome } from './auth-result';
 import { IP_LIMITS, SIGNUP_TOKEN_TTL_SECONDS } from './auth.constants';
-import { OtpService } from './otp/otp.service';
+import { OtpService, type OtpTarget } from './otp/otp.service';
 import { TokenService } from './tokens/token.service';
 
 interface SignupTicket {
@@ -18,6 +18,8 @@ interface SignupTicket {
 }
 
 type Db = Pick<PrismaService, 'user'>;
+/** 'admin' = answered as if free, with no code sent, so sign-up never reveals an admin account. */
+type ContactCheck = 'free' | 'admin';
 
 const alreadyRegistered = (what: 'phone' | 'email') =>
   new AppError(
@@ -54,6 +56,8 @@ const signupExpired = () =>
  */
 @Injectable()
 export class OwnerSignupService {
+  private readonly logger = new Logger(OwnerSignupService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     @Inject(REDIS) private readonly redis: Redis,
@@ -62,10 +66,11 @@ export class OwnerSignupService {
     private readonly rateLimit: RateLimitService,
   ) {}
 
-  async sendPhoneOtp(phone: string, client: ClientInfo): Promise<number> {
+  async sendPhoneOtp(phone: string, client: ClientInfo): Promise<OtpSent> {
     await this.rateLimit.consumePerIp('otp-send', client.ip, IP_LIMITS.OTP_SEND);
-    await this.assertPhoneFree(this.prisma, phone);
-    return this.otp.send({ purpose: 'owner_signup', channel: 'sms', to: phone });
+    const target: OtpTarget = { purpose: 'owner_signup', channel: 'sms', to: phone };
+    if ((await this.checkPhone(this.prisma, phone)) === 'admin') return this.decoy(target, client);
+    return this.otp.send(target);
   }
 
   /** Returns a sign-up token proving the phone was verified. */
@@ -79,11 +84,14 @@ export class OwnerSignupService {
     return token;
   }
 
-  async sendEmailOtp(signupToken: string, email: string, client: ClientInfo): Promise<number> {
+  async sendEmailOtp(signupToken: string, email: string, client: ClientInfo): Promise<OtpSent> {
     await this.rateLimit.consumePerIp('otp-send', client.ip, IP_LIMITS.OTP_SEND);
     const { phone } = await this.ticket(signupToken);
-    await this.assertEmailFree(this.prisma, phone, email);
-    return this.otp.send({ purpose: 'owner_signup', channel: 'email', to: email });
+    const target: OtpTarget = { purpose: 'owner_signup', channel: 'email', to: email };
+    if ((await this.checkEmail(this.prisma, phone, email)) === 'admin') {
+      return this.decoy(target, client);
+    }
+    return this.otp.send(target);
   }
 
   /** Verifies the email, creates (or upgrades) the owner account and logs in. */
@@ -115,9 +123,14 @@ export class OwnerSignupService {
     const select = { id: true, status: true, consentAt: true, name: true };
     try {
       return await this.prisma.$transaction(async (tx) => {
-        // Re-check: the state may have changed since the codes were sent.
-        await this.assertPhoneFree(tx, phone);
-        await this.assertEmailFree(tx, phone, email);
+        // Re-check: the state may have changed since the codes were sent. An
+        // admin contact can't get here (its code was never sent); refuse anyway.
+        if (
+          (await this.checkPhone(tx, phone)) === 'admin' ||
+          (await this.checkEmail(tx, phone, email)) === 'admin'
+        ) {
+          throw alreadyRegistered('email');
+        }
 
         const existing =
           (await tx.user.findUnique({ where: { phone }, select })) ??
@@ -157,22 +170,29 @@ export class OwnerSignupService {
     }
   }
 
-  /** A phone that belongs to an owner, staff member or admin is taken; an end user's phone is fine. */
-  private async assertPhoneFree(db: Db, phone: string): Promise<void> {
+  /**
+   * A phone that belongs to an owner or staff member is taken; an end user's is
+   * fine; an admin's is answered as if free (no code sent).
+   */
+  private async checkPhone(db: Db, phone: string): Promise<ContactCheck> {
     const user = await db.user.findUnique({ where: { phone }, select: { role: true } });
+    if (user && isAdminRole(user.role)) return 'admin';
     if (user && user.role !== 'user') throw alreadyRegistered('phone');
+    return 'free';
   }
 
   /**
    * The email must be unused, or belong to the same end-user account as the
-   * phone, or to an end user with no phone (that account gets the phone).
+   * phone, or to an end user with no phone (that account gets the phone). An
+   * admin's email is answered as if free (no code sent).
    */
-  private async assertEmailFree(db: Db, phone: string, email: string): Promise<void> {
+  private async checkEmail(db: Db, phone: string, email: string): Promise<ContactCheck> {
     const owner = await db.user.findUnique({
       where: { email },
       select: { id: true, role: true, phone: true },
     });
-    if (!owner) return;
+    if (!owner) return 'free';
+    if (isAdminRole(owner.role)) return 'admin';
     if (owner.role !== 'user') throw alreadyRegistered('email');
     if (owner.phone !== null && owner.phone !== phone) throw emailInUse();
     if (owner.phone === null) {
@@ -180,6 +200,15 @@ export class OwnerSignupService {
       const phoneUser = await db.user.findUnique({ where: { phone }, select: { id: true } });
       if (phoneUser) throw emailInUse();
     }
+    return 'free';
+  }
+
+  /** "Code sent" with no code, so the form can't be used to find admin accounts. */
+  private decoy(target: OtpTarget, client: ClientInfo): Promise<OtpSent> {
+    this.logger.warn(
+      `Owner sign-up tried with an admin ${target.channel} (ip ${client.ip ?? '?'})`,
+    );
+    return this.otp.sendDecoy(target);
   }
 
   private async ticket(token: string): Promise<SignupTicket> {

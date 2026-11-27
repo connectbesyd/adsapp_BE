@@ -15,10 +15,14 @@ enum ShopEventType {
 }
 
 /// Raw analytics events. Visits are de-duplicated per user/device per shop per
-/// day before insert (Valkey). Monthly partitioning can be added at the Scale
-/// stage without changing this shape.
+/// day before insert (Valkey). Partitioned by month in SQL (migration
+/// 20261127120000): one table per UTC month, shop_events_YYYY_MM, created
+/// ahead and dropped whole after 90 days by the worker (EventPartitionsService).
+/// Never DELETE rows here; the charts read the daily totals, which are kept.
+/// The primary key includes created_at because Postgres requires the
+/// partition column in it.
 model ShopEvent {
-  id        BigInt        @id @default(autoincrement())
+  id        BigInt        @default(autoincrement())
   shopId    String        @map("shop_id") @db.Uuid
   /// User id when logged in, otherwise an anonymous device id.
   actorKey  String        @map("actor_key")
@@ -29,6 +33,7 @@ model ShopEvent {
 
   shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
 
+  @@id([id, createdAt])
   @@index([shopId, createdAt])
   @@index([createdAt])
   @@map("shop_events")

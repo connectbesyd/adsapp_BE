@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Post, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, HttpStatus, Post, Req, Res } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiBody,
@@ -8,9 +8,10 @@ import {
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
-import type { AuthResult, AuthUser, OtpSent } from '@adsapp/shared';
+import { type AuthResult, type AuthUser, ErrorCode, type OtpSent } from '@adsapp/shared';
 import type { Request, Response } from 'express';
 import { ZodValidationPipe } from 'nestjs-zod';
+import { AppError } from '../../common/errors/app-error';
 import { clientInfo } from '../../common/http/client-info';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { authUserSelect } from './auth-result';
@@ -49,7 +50,7 @@ export class AuthController {
     @Body(new ZodValidationPipe(OtpSendDto)) body: OtpSendBody,
     @Req() req: Request,
   ): Promise<OtpSent> {
-    return { expiresIn: await this.userAuth.sendOtp(body, clientInfo(req)) };
+    return this.userAuth.sendOtp(body, clientInfo(req));
   }
 
   @Public()
@@ -116,9 +117,23 @@ export class AuthController {
 
   @Get('me')
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'The logged-in user' })
+  @ApiOperation({
+    summary: 'The logged-in user',
+    description: 'ACCOUNT_BLOCKED (403) once the account is disabled, even with a valid token.',
+  })
   @ApiOkResponse({ type: AuthUserDto })
-  me(@CurrentUser() user: RequestUser): Promise<AuthUser> {
-    return this.prisma.user.findUniqueOrThrow({ where: { id: user.id }, select: authUserSelect });
+  async me(@CurrentUser() user: RequestUser): Promise<AuthUser> {
+    const { status, ...me } = await this.prisma.user.findUniqueOrThrow({
+      where: { id: user.id },
+      select: { ...authUserSelect, status: true },
+    });
+    if (status !== 'active') {
+      throw new AppError(
+        ErrorCode.ACCOUNT_BLOCKED,
+        'This account is disabled.',
+        HttpStatus.FORBIDDEN,
+      );
+    }
+    return me;
   }
 }

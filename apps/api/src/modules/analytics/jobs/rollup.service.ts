@@ -1,0 +1,142 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { addDaysToDate, indiaDate, indiaDayStart } from '@adsapp/shared';
+import { PrismaService } from '../../../infra/prisma/prisma.service';
+
+/**
+ * Fills the daily totals the insights charts read (S-14, S-15), every 15
+ * minutes, for yesterday and today (India days), so late events still land.
+ *
+ * Per shop and day: new followers, total followers, unique visitors, coupon
+ * and item clicks (from events); claims, redemptions, orders and buyers (from
+ * the claim and order tables, which are exact). Buyers = different customers
+ * with a delivered order or a redeemed coupon that day. Every published shop
+ * gets a row each day, so the follower line has no gaps.
+ *
+ * Per offer and day: views and coupon clicks (events), claims and
+ * redemptions (its coupon), orders containing an item linked to the offer.
+ */
+@Injectable()
+export class RollupService {
+  private readonly logger = new Logger(RollupService.name);
+
+  constructor(private readonly prisma: PrismaService) {}
+
+  async run(now = new Date()): Promise<{ days: string[] }> {
+    const today = indiaDate(now);
+    const days = [addDaysToDate(today, -1), today];
+    for (const date of days) {
+      await this.shopDay(date);
+      await this.offerDay(date);
+    }
+    this.logger.debug(`Rolled up ${days.join(', ')}`);
+    return { days };
+  }
+
+  private async shopDay(date: string): Promise<void> {
+    const start = indiaDayStart(date);
+    const end = indiaDayStart(addDaysToDate(date, 1));
+    await this.prisma.$executeRaw`
+      WITH ev AS (
+        SELECT shop_id,
+               COUNT(DISTINCT actor_key) FILTER (WHERE type = 'visit') AS visitors,
+               COUNT(*) FILTER (WHERE type = 'coupon_click') AS coupon_clicks,
+               COUNT(*) FILTER (WHERE type = 'item_click') AS item_clicks
+        FROM shop_events WHERE created_at >= ${start} AND created_at < ${end}
+        GROUP BY shop_id
+      ),
+      fol AS (
+        SELECT shop_id, COUNT(*) AS n FROM follows
+        WHERE created_at >= ${start} AND created_at < ${end} GROUP BY shop_id
+      ),
+      later_fol AS (
+        SELECT shop_id, COUNT(*) AS n FROM follows WHERE created_at >= ${end} GROUP BY shop_id
+      ),
+      cl AS (
+        SELECT shop_id, COUNT(*) AS n FROM coupon_claims
+        WHERE created_at >= ${start} AND created_at < ${end} GROUP BY shop_id
+      ),
+      rd AS (
+        SELECT shop_id, COUNT(*) AS n FROM coupon_claims
+        WHERE redeemed_at >= ${start} AND redeemed_at < ${end} GROUP BY shop_id
+      ),
+      ord AS (
+        SELECT shop_id, COUNT(*) AS n FROM orders
+        WHERE created_at >= ${start} AND created_at < ${end} GROUP BY shop_id
+      ),
+      buy AS (
+        SELECT shop_id, COUNT(DISTINCT user_id) AS n FROM (
+          SELECT shop_id, user_id FROM coupon_claims
+          WHERE redeemed_at >= ${start} AND redeemed_at < ${end}
+          UNION
+          SELECT o.shop_id, o.user_id FROM orders o
+          JOIN order_status_events e ON e.order_id = o.id AND e.status = 'delivered'
+          WHERE e.created_at >= ${start} AND e.created_at < ${end}
+        ) b GROUP BY shop_id
+      )
+      INSERT INTO shop_daily_stats AS d (shop_id, date, new_followers, followers_total, visitors,
+        coupon_clicks, item_clicks, claims, redemptions, orders, buyers)
+      SELECT s.id, ${date}::date,
+             COALESCE(fol.n, 0), GREATEST(s.follower_count - COALESCE(later_fol.n, 0), 0),
+             COALESCE(ev.visitors, 0), COALESCE(ev.coupon_clicks, 0), COALESCE(ev.item_clicks, 0),
+             COALESCE(cl.n, 0), COALESCE(rd.n, 0), COALESCE(ord.n, 0), COALESCE(buy.n, 0)
+      FROM shops s
+      LEFT JOIN ev ON ev.shop_id = s.id
+      LEFT JOIN fol ON fol.shop_id = s.id
+      LEFT JOIN later_fol ON later_fol.shop_id = s.id
+      LEFT JOIN cl ON cl.shop_id = s.id
+      LEFT JOIN rd ON rd.shop_id = s.id
+      LEFT JOIN ord ON ord.shop_id = s.id
+      LEFT JOIN buy ON buy.shop_id = s.id
+      WHERE s.status <> 'setting_up' AND s.created_at < ${end}
+      ON CONFLICT (shop_id, date) DO UPDATE SET
+        new_followers = EXCLUDED.new_followers, followers_total = EXCLUDED.followers_total,
+        visitors = EXCLUDED.visitors, coupon_clicks = EXCLUDED.coupon_clicks,
+        item_clicks = EXCLUDED.item_clicks, claims = EXCLUDED.claims,
+        redemptions = EXCLUDED.redemptions, orders = EXCLUDED.orders, buyers = EXCLUDED.buyers`;
+  }
+
+  private async offerDay(date: string): Promise<void> {
+    const start = indiaDayStart(date);
+    const end = indiaDayStart(addDaysToDate(date, 1));
+    await this.prisma.$executeRaw`
+      WITH ev AS (
+        SELECT ref_id AS offer_id,
+               COUNT(*) FILTER (WHERE type = 'offer_view') AS views,
+               COUNT(*) FILTER (WHERE type = 'coupon_click') AS coupon_clicks
+        FROM shop_events
+        WHERE created_at >= ${start} AND created_at < ${end}
+          AND type IN ('offer_view', 'coupon_click') AND ref_id IS NOT NULL
+        GROUP BY ref_id
+      ),
+      cl AS (
+        SELECT c.offer_id, COUNT(*) AS n FROM coupon_claims cc JOIN coupons c ON c.id = cc.coupon_id
+        WHERE cc.created_at >= ${start} AND cc.created_at < ${end} GROUP BY c.offer_id
+      ),
+      rd AS (
+        SELECT c.offer_id, COUNT(*) AS n FROM coupon_claims cc JOIN coupons c ON c.id = cc.coupon_id
+        WHERE cc.redeemed_at >= ${start} AND cc.redeemed_at < ${end} GROUP BY c.offer_id
+      ),
+      ord AS (
+        SELECT oi.offer_id, COUNT(DISTINCT o.id) AS n FROM orders o
+        JOIN order_items i ON i.order_id = o.id
+        JOIN offer_items oi ON oi.item_id = i.item_id
+        WHERE o.created_at >= ${start} AND o.created_at < ${end} GROUP BY oi.offer_id
+      ),
+      touched AS (
+        SELECT offer_id FROM ev UNION SELECT offer_id FROM cl
+        UNION SELECT offer_id FROM rd UNION SELECT offer_id FROM ord
+      )
+      INSERT INTO offer_daily_stats (offer_id, date, views, coupon_clicks, claims, redemptions, orders)
+      SELECT t.offer_id, ${date}::date, COALESCE(ev.views, 0), COALESCE(ev.coupon_clicks, 0),
+             COALESCE(cl.n, 0), COALESCE(rd.n, 0), COALESCE(ord.n, 0)
+      FROM touched t
+      JOIN offers o ON o.id = t.offer_id
+      LEFT JOIN ev ON ev.offer_id = t.offer_id
+      LEFT JOIN cl ON cl.offer_id = t.offer_id
+      LEFT JOIN rd ON rd.offer_id = t.offer_id
+      LEFT JOIN ord ON ord.offer_id = t.offer_id
+      ON CONFLICT (offer_id, date) DO UPDATE SET
+        views = EXCLUDED.views, coupon_clicks = EXCLUDED.coupon_clicks, claims = EXCLUDED.claims,
+        redemptions = EXCLUDED.redemptions, orders = EXCLUDED.orders`;
+  }
+}

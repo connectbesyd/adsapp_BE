@@ -1,5 +1,11 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { type AuthUser, ErrorCode, isAdminRole, type otpSendSchema } from '@adsapp/shared';
+import {
+  type AuthUser,
+  ErrorCode,
+  isAdminRole,
+  type OtpSent,
+  type otpSendSchema,
+} from '@adsapp/shared';
 import type { z } from 'zod';
 import { AppError } from '../../common/errors/app-error';
 import type { ClientInfo } from '../../common/http/client-info';
@@ -16,9 +22,10 @@ type Contact = z.output<typeof otpSendSchema>;
 
 /**
  * Login (U-11) by phone OTP, email OTP or "Continue with Google". End users
- * may use all three; shop owners and staff only the OTPs (Google returns
+ * may use all three; shop owners only the OTPs (Google returns
  * OTP_LOGIN_REQUIRED). The account is created at the first successful login
- * with consent recorded (U-20).
+ * with consent recorded (U-20). Staff logins have no phone or email, so these
+ * lookups never find one; staff log in at /auth/staff (StaffAuthService).
  */
 @Injectable()
 export class UserAuthService {
@@ -30,7 +37,7 @@ export class UserAuthService {
     private readonly google: GoogleIdentityService,
   ) {}
 
-  async sendOtp(contact: Contact, client: ClientInfo): Promise<number> {
+  async sendOtp(contact: Contact, client: ClientInfo): Promise<OtpSent> {
     await this.rateLimit.consumePerIp('otp-send', client.ip, IP_LIMITS.OTP_SEND);
     return this.otp.send(target(contact));
   }

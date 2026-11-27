@@ -7,12 +7,14 @@ import type { SessionKind } from './token.service';
 
 const NAMES: Record<SessionKind, string> = {
   user: COOKIES.USER_REFRESH,
+  staff: COOKIES.STAFF_REFRESH,
   admin: COOKIES.ADMIN_REFRESH,
 };
 
 /** Refresh cookies are sent only to the auth routes that read them. */
 const PATHS: Record<SessionKind, string> = {
   user: '/auth',
+  staff: '/auth/staff',
   admin: '/auth/admin',
 };
 

@@ -37,7 +37,7 @@ export class OwnerSignupController {
   @ApiOkResponse({ type: OtpSentDto })
   @ApiConflictResponse({ description: 'ALREADY_REGISTERED' })
   async phone(@Body() body: OwnerSignupPhoneDto, @Req() req: Request): Promise<OtpSent> {
-    return { expiresIn: await this.signup.sendPhoneOtp(body.phone, clientInfo(req)) };
+    return this.signup.sendPhoneOtp(body.phone, clientInfo(req));
   }
 
   @Post('phone/verify')
@@ -58,9 +58,7 @@ export class OwnerSignupController {
   @ApiOkResponse({ type: OtpSentDto })
   @ApiConflictResponse({ description: 'ALREADY_REGISTERED or EMAIL_IN_USE' })
   async email(@Body() body: OwnerSignupEmailDto, @Req() req: Request): Promise<OtpSent> {
-    return {
-      expiresIn: await this.signup.sendEmailOtp(body.signupToken, body.email, clientInfo(req)),
-    };
+    return this.signup.sendEmailOtp(body.signupToken, body.email, clientInfo(req));
   }
 
   @Post('email/verify')

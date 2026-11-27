@@ -14,34 +14,40 @@ export const DEFAULT_MAX_STAFF: Readonly<Record<PlanCode, number>> = {
 };
 
 export interface PlanLimits {
-  /** Visible items with an offer price at the same time (S-05). */
-  maxOfferItems: number;
+  /**
+   * Live offer posts at the same time (S-05): published and not yet ended,
+   * 1 to 3 photos each. Drafts, paused, ended and removed offers don't count.
+   */
+  maxOffers: number;
   /** Coupons switched on and not expired at the same time (S-05). */
   maxCoupons: number;
   maxBanners: number;
   maxStaff: number;
-  /** The plan can buy the Delivery add-on; orders are home delivery only. */
+  /**
+   * The plan can buy the Delivery add-on; orders are home delivery only. True
+   * for every plan by default (Free included): the add-on is separate from the plan.
+   */
   deliveryAddonAllowed: boolean;
 }
 
 /** Fallback when a plan row is missing; the `Plan` table wins at runtime. */
 export const DEFAULT_PLAN_LIMITS: Readonly<Record<PlanCode, PlanLimits>> = {
   free: {
-    maxOfferItems: 0,
+    maxOffers: 0,
     maxCoupons: 0,
     maxBanners: 0,
     maxStaff: DEFAULT_MAX_STAFF.free,
-    deliveryAddonAllowed: false,
+    deliveryAddonAllowed: true,
   },
   basic: {
-    maxOfferItems: 20,
+    maxOffers: 20,
     maxCoupons: 3,
     maxBanners: 0,
     maxStaff: DEFAULT_MAX_STAFF.basic,
     deliveryAddonAllowed: true,
   },
   premium: {
-    maxOfferItems: 80,
+    maxOffers: 80,
     maxCoupons: 3,
     maxBanners: 3,
     maxStaff: DEFAULT_MAX_STAFF.premium,
@@ -49,7 +55,7 @@ export const DEFAULT_PLAN_LIMITS: Readonly<Record<PlanCode, PlanLimits>> = {
   },
 };
 
-/** Offers need a paid plan: Free is a listing only (PRD §4). */
+/** Offers need a paid plan (PRD §4). */
 export function planAllowsOffers(code: PlanCode): boolean {
   return code !== 'free';
 }
@@ -68,7 +74,8 @@ export function deliveryAddonActive(
  * owner has delivery switched on. Store items are only for these shops (S-06);
  * other shops publish offers and coupons only, and items they added earlier
  * are kept but hidden and read-only. `reason` says what is missing:
- * plan = upgrade from Free, addon = buy the Delivery add-on, delivery_off =
+ * plan = the shop's plan can't buy the add-on (switched off in A-09; every
+ * plan can by default), addon = buy the Delivery add-on, delivery_off =
  * switch delivery on in the delivery settings.
  */
 export function ordersAccess(

@@ -84,14 +84,17 @@ export const ErrorCode = {
   // Catalogue: items, offers, coupons (S-06 – S-09, S-13, U-14)
   /**
    * Store items are only for shops that take orders (home delivery with the Delivery
-   * add-on): details { reason: 'plan' | 'addon' | 'delivery_off' }. plan = upgrade from
-   * Free; addon = buy the Delivery add-on; delivery_off = switch delivery on.
+   * add-on): details { reason: 'plan' | 'addon' | 'delivery_off' }. plan = the shop's
+   * plan can't buy the add-on (an admin switched it off); addon = buy the Delivery
+   * add-on; delivery_off = switch delivery on.
    */
   ITEMS_NEED_ORDERS: 'ITEMS_NEED_ORDERS',
   /** The offer or coupon can't change now: details { reason } (e.g. a coupon was claimed). */
   OFFER_LOCKED: 'OFFER_LOCKED',
   /** This status change isn't allowed (e.g. publishing an ended offer). details: { status } */
   OFFER_STATE_INVALID: 'OFFER_STATE_INVALID',
+  /** A manager removed this coupon or item (A-11): the shop can't switch it on or show it again. */
+  CONTENT_REMOVED: 'CONTENT_REMOVED',
   /** The coupon can't be claimed now: offer not live, coupon off or expired, or shop not live. */
   COUPON_UNAVAILABLE: 'COUPON_UNAVAILABLE',
   /** Every coupon has been claimed. */
@@ -148,7 +151,10 @@ export const ErrorCode = {
   ALREADY_SUBSCRIBED: 'ALREADY_SUBSCRIBED',
   /** The plan can't be bought now: Free, switched off, or no price set yet. */
   PLAN_UNAVAILABLE: 'PLAN_UNAVAILABLE',
-  /** The Delivery add-on needs an active Basic or Premium plan. */
+  /**
+   * The shop's plan can't buy the Delivery add-on: an admin switched it off for
+   * that plan (Plan.deliveryAddonAllowed). Every plan, Free included, can by default.
+   */
   ADDON_NEEDS_PLAN: 'ADDON_NEEDS_PLAN',
   /** Nothing to cancel, extend or refund. */
   NO_SUBSCRIPTION: 'NO_SUBSCRIPTION',

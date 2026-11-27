@@ -42,6 +42,8 @@ export type OtpVerifyInput = z.input<typeof otpVerifySchema>;
 export const otpSentSchema = z.object({
   /** Seconds until the code expires. */
   expiresIn: z.number().int(),
+  /** Seconds before "Resend code" may be used (grows with each resend). */
+  resendIn: z.number().int(),
 });
 export type OtpSent = z.infer<typeof otpSentSchema>;
 
@@ -90,8 +92,44 @@ export const adminChallengeSchema = z.object({
   /** Pass to POST /auth/admin/login/verify with the emailed code. */
   challengeId: z.string(),
   expiresIn: z.number().int(),
+  /** Seconds before logging in again sends a new code. */
+  resendIn: z.number().int(),
 });
 export type AdminChallenge = z.infer<typeof adminChallengeSchema>;
+
+// ─── Staff login (S-18): login ID + password made by the shop owner ─
+
+export const STAFF_PASSWORD_MIN_LENGTH = 8;
+
+const staffNewPassword = z
+  .string()
+  .min(STAFF_PASSWORD_MIN_LENGTH, `Use at least ${STAFF_PASSWORD_MIN_LENGTH} characters`)
+  .max(256);
+
+/**
+ * POST /auth/staff/login. A temporary password (new login or owner reset)
+ * answers PASSWORD_CHANGE_REQUIRED: send the same body again with
+ * `newPassword` and `consent`.
+ */
+export const staffLoginSchema = z
+  .object({
+    loginId: z.string().trim().toLowerCase().min(1).max(100),
+    password: z.string().min(1).max(256),
+    newPassword: staffNewPassword.optional(),
+    consent: consent.optional(),
+  })
+  .refine((b) => b.newPassword === undefined || b.consent === true, {
+    message: 'Consent to the Terms and Privacy Policy is required',
+    path: ['consent'],
+  });
+export type StaffLoginInput = z.input<typeof staffLoginSchema>;
+
+/** POST /auth/staff/password: the logged-in staff member changes their password. */
+export const staffChangePasswordSchema = z.object({
+  currentPassword: z.string().min(1).max(256),
+  newPassword: staffNewPassword,
+});
+export type StaffChangePasswordInput = z.input<typeof staffChangePasswordSchema>;
 
 // ─── Responses ──────────────────────────────────────────────────────
 

@@ -7,6 +7,20 @@ export const OTP = {
   SEND_WINDOW_SECONDS: 10 * 60,
   /** Wrong codes allowed before the code is discarded. */
   MAX_VERIFY_ATTEMPTS: 5,
+  /** Max sends per phone/email per day (SMS cost; on top of the 10-minute limit). */
+  SENDS_PER_DAY: 10,
+  DAY_SECONDS: 24 * 60 * 60,
+  /**
+   * Wrong codes per phone/email across all codes and purposes in FAIL_WINDOW_SECONDS
+   * (counted from the first one). At this number OTP locks for that phone/email
+   * until the window ends; a correct code clears the count. The window is short
+   * (1 hour) so a stranger who only knows a phone number can't keep the owner
+   * locked out; guessing is still capped by 10 sends x 5 tries a day.
+   */
+  MAX_FAILED_PER_CONTACT: 10,
+  FAIL_WINDOW_SECONDS: 60 * 60,
+  /** Wait before each resend: after the 1st code 30 s, then 1, 2 and 5 minutes. */
+  RESEND_WAIT_SECONDS: [30, 60, 120, 300],
 } as const;
 
 /**
@@ -17,10 +31,23 @@ export const IP_LIMITS = {
   OTP_SEND: { limit: 20, windowSeconds: 10 * 60 },
   OTP_VERIFY: { limit: 60, windowSeconds: 10 * 60 },
   ADMIN_LOGIN: { limit: 20, windowSeconds: 10 * 60 },
+  STAFF_LOGIN: { limit: 30, windowSeconds: 10 * 60 },
 } as const;
 
 export const ADMIN_LOCKOUT = {
   MAX_FAILED_PASSWORDS: 5,
+  LOCK_SECONDS: 15 * 60,
+} as const;
+
+/**
+ * Staff logins (S-18). Login IDs are easy to guess, so a stranger must not be
+ * able to lock a staff member out: wrong passwords are counted per login ID
+ * and IP together (10 lock that IP for 15 minutes). The login ID itself locks
+ * only at a much higher count from all IPs together (a spread-out attack).
+ */
+export const STAFF_LOCKOUT = {
+  MAX_FAILED_PER_IP: 10,
+  MAX_FAILED_PASSWORDS: 100,
   LOCK_SECONDS: 15 * 60,
 } as const;
 
@@ -39,6 +66,8 @@ export const REFRESH_REUSE_GRACE_MS = 15_000;
 export const COOKIES = {
   /** End users and shop owners (web app). */
   USER_REFRESH: 'adsapp_rt',
+  /** Staff logins (S-18); separate so the person's own customer login stays open. */
+  STAFF_REFRESH: 'adsapp_staff_rt',
   /** Admin panel; separate name so both apps can be open in one browser. */
   ADMIN_REFRESH: 'adsapp_admin_rt',
 } as const;

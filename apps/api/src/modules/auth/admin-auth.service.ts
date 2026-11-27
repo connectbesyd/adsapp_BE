@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { HttpStatus, Inject, Injectable, type OnModuleInit } from '@nestjs/common';
-import { ADMIN_ROLES, ErrorCode } from '@adsapp/shared';
+import { type AdminChallenge, ADMIN_ROLES, ErrorCode } from '@adsapp/shared';
 import * as argon2 from 'argon2';
 import type Redis from 'ioredis';
 import { AppError } from '../../common/errors/app-error';
@@ -52,11 +52,7 @@ export class AdminAuthService implements OnModuleInit {
   }
 
   /** Step 1: checks the password and emails an OTP. Returns the challenge id. */
-  async login(
-    email: string,
-    password: string,
-    client: ClientInfo,
-  ): Promise<{ challengeId: string; expiresIn: number }> {
+  async login(email: string, password: string, client: ClientInfo): Promise<AdminChallenge> {
     await this.rateLimit.consumePerIp('admin-login', client.ip, IP_LIMITS.ADMIN_LOGIN);
 
     const user = await this.prisma.user.findUnique({
@@ -64,7 +60,8 @@ export class AdminAuthService implements OnModuleInit {
       select: { id: true, role: true, status: true, adminCredential: true },
     });
     const credential = user && ADMIN_ROLES.includes(user.role) ? user.adminCredential : null;
-    if (!user || !credential) {
+    // No password yet = invite pending (A-02): same answer as an unknown email.
+    if (!user || !credential?.passwordHash) {
       await argon2.verify(this.dummyHash, password);
       throw invalidCredentials();
     }
@@ -113,7 +110,7 @@ export class AdminAuthService implements OnModuleInit {
     }
 
     // A-01 requires the OTP for every admin login.
-    const expiresIn = await this.otp.send({ purpose: 'admin_login', channel: 'email', to: email });
+    const sent = await this.otp.send({ purpose: 'admin_login', channel: 'email', to: email });
     const challengeId = randomBytes(24).toString('base64url');
     const challenge: Challenge = { userId: user.id, email };
     await this.redis.set(
@@ -122,7 +119,7 @@ export class AdminAuthService implements OnModuleInit {
       'EX',
       ADMIN_CHALLENGE_TTL_SECONDS,
     );
-    return { challengeId, expiresIn };
+    return { challengeId, ...sent };
   }
 
   /** Step 2: checks the emailed OTP and starts an admin session. */

@@ -1,0 +1,192 @@
+import { z } from 'zod';
+import { DiscountType } from './catalog';
+import { publicDeliverySchema } from './delivery';
+import { mediaSchema, shopTimingsSchema } from './shops';
+
+/**
+ * Public browsing (U-04 – U-10, U-19): no login needed. The browser sends a
+ * location; the server never stores a guest's location (rule 1).
+ */
+
+export const RADII_KM = [1, 3, 5, 10, 20, 30] as const;
+export const DEFAULT_RADIUS_KM = 5;
+export const BROWSE_PAGE_SIZE = 20;
+
+const queryBool = z.enum(['true', 'false']).transform((v) => v === 'true');
+
+/** Query of GET /browse/feed and GET /browse/shops. */
+export const browseQuerySchema = z.object({
+  lat: z.coerce.number().min(-90).max(90),
+  lng: z.coerce.number().min(-180).max(180),
+  radiusKm: z.coerce
+    .number()
+    .refine((r) => (RADII_KM as readonly number[]).includes(r), {
+      message: 'Radius must be 1, 3, 5, 10, 20 or 30 km',
+    })
+    .default(DEFAULT_RADIUS_KM),
+  /** Category slug. */
+  category: z.string().trim().max(60).optional(),
+  openNow: queryBool.optional(),
+  /** Search shop names, item names and offer titles. */
+  q: z.string().trim().min(2).max(60).optional(),
+  sort: z.enum(['distance', 'newest']).default('distance'),
+  page: z.coerce.number().int().min(1).max(50).default(1),
+});
+export type BrowseQuery = z.output<typeof browseQuerySchema>;
+
+export const feedQuerySchema = browseQuerySchema.extend({
+  /** offers = offers without a claimable coupon; coupons = offers with one (U-07). */
+  type: z.enum(['all', 'offers', 'coupons']).default('all'),
+});
+export type FeedQuery = z.output<typeof feedQuerySchema>;
+
+/** Query of GET /browse/banners. */
+export const bannerQuerySchema = browseQuerySchema.pick({ lat: true, lng: true, radiusKm: true });
+
+const latLng = z.object({ lat: z.number(), lng: z.number() });
+const categoryRef = z.object({ slug: z.string(), name: z.string() });
+
+export const shopSummarySchema = z.object({
+  id: z.string(),
+  slug: z.string(),
+  name: z.string(),
+  logo: mediaSchema.nullable(),
+  category: categoryRef.nullable(),
+  addressLine: z.string().nullable(),
+  location: latLng,
+  /** Metres from the searched location (rounded to ~1 km for caching; recompute on the device if needed). */
+  distanceM: z.number().int(),
+  isOpenNow: z.boolean(),
+});
+export type ShopSummary = z.infer<typeof shopSummarySchema>;
+
+const offerCard = z.object({
+  id: z.string(),
+  title: z.string(),
+  poster: mediaSchema.nullable(),
+  discountType: z.enum(DiscountType),
+  discountLabel: z.string(),
+  validTo: z.iso.datetime(),
+  publishedAt: z.iso.datetime().nullable(),
+});
+
+const couponCard = z.object({
+  id: z.string(),
+  remaining: z.number().int(),
+  expiresAt: z.iso.datetime(),
+});
+
+/** One card in the offers and coupons feed (U-05). */
+export const feedItemSchema = z.object({
+  offer: offerCard,
+  coupon: couponCard.nullable(),
+  shop: shopSummarySchema,
+});
+export type FeedItem = z.infer<typeof feedItemSchema>;
+
+export const feedPageSchema = z.object({
+  items: z.array(feedItemSchema),
+  page: z.number().int(),
+  hasMore: z.boolean(),
+});
+export type FeedPage = z.infer<typeof feedPageSchema>;
+
+/** Shops list and map pins (U-06). */
+export const shopCardSchema = shopSummarySchema.extend({
+  signboardPhoto: mediaSchema.nullable(),
+  liveOffers: z.number().int(),
+  liveCoupons: z.number().int(),
+  followerCount: z.number().int(),
+});
+export type ShopCard = z.infer<typeof shopCardSchema>;
+
+export const shopPageSchema = z.object({
+  items: z.array(shopCardSchema),
+  page: z.number().int(),
+  hasMore: z.boolean(),
+});
+export type ShopPage = z.infer<typeof shopPageSchema>;
+
+export const publicItemSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  description: z.string().nullable(),
+  category: z.string().nullable(),
+  photo: mediaSchema.nullable(),
+  price: z.number().int(),
+  offerPrice: z.number().int().nullable(),
+  discountPercent: z.number().int().nullable(),
+  isOfferItem: z.boolean(),
+  inStock: z.boolean(),
+});
+export type PublicItem = z.infer<typeof publicItemSchema>;
+
+export const publicOfferSchema = offerCard.extend({
+  terms: z.string().nullable(),
+  validFrom: z.iso.datetime(),
+  items: z.array(z.object({ id: z.string(), name: z.string() })),
+  coupon: couponCard
+    .extend({
+      /** Null for guests; true if the logged-in user already has it. */
+      claimed: z.boolean().nullable(),
+    })
+    .nullable(),
+});
+export type PublicOffer = z.infer<typeof publicOfferSchema>;
+
+/** The public shop page (U-08, U-09), shared by link (U-19). */
+export const publicShopSchema = z.object({
+  id: z.string(),
+  slug: z.string(),
+  name: z.string(),
+  description: z.string().nullable(),
+  category: categoryRef.nullable(),
+  areaName: z.string().nullable(),
+  logo: mediaSchema.nullable(),
+  signboardPhoto: mediaSchema.nullable(),
+  bannerImage: mediaSchema.nullable(),
+  photos: z.array(mediaSchema),
+  location: latLng.nullable(),
+  addressLine: z.string().nullable(),
+  landmark: z.string().nullable(),
+  pincode: z.string().nullable(),
+  timings: shopTimingsSchema.nullable(),
+  isOpenNow: z.boolean(),
+  whatsapp: z.string().nullable(),
+  landline: z.string().nullable(),
+  followerCount: z.number().int(),
+  /** Null for guests. */
+  isFollowing: z.boolean().nullable(),
+  /** Home delivery details; null when the shop doesn't deliver (no add-on, or switched off). */
+  delivery: publicDeliverySchema.nullable(),
+  /** Live offers, newest first. */
+  offers: z.array(publicOfferSchema),
+  /** Visible items, offer items first (U-09). */
+  items: z.array(publicItemSchema),
+});
+export type PublicShop = z.infer<typeof publicShopSchema>;
+
+/** A shared offer link (U-19). */
+export const offerPageSchema = publicOfferSchema.extend({
+  shop: z.object({
+    id: z.string(),
+    slug: z.string(),
+    name: z.string(),
+    logo: mediaSchema.nullable(),
+    addressLine: z.string().nullable(),
+    location: latLng.nullable(),
+    isOpenNow: z.boolean(),
+  }),
+});
+export type OfferPage = z.infer<typeof offerPageSchema>;
+
+/** Area banners shown first (U-04). */
+export const bannerSchema = z.object({
+  id: z.string(),
+  image: mediaSchema,
+  shopSlug: z.string(),
+  /** Open this offer, or the shop page when null. */
+  offerId: z.string().nullable(),
+});
+export const bannerListSchema = z.object({ banners: z.array(bannerSchema) });
+export type BannerList = z.infer<typeof bannerListSchema>;

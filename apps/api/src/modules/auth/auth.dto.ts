@@ -13,6 +13,8 @@ import {
   ownerSignupPhoneSchema,
   ownerSignupPhoneVerifiedSchema,
   ownerSignupPhoneVerifySchema,
+  staffChangePasswordSchema,
+  staffLoginSchema,
 } from '@adsapp/shared';
 import { createZodDto, type ZodDto } from 'nestjs-zod';
 import type { z } from 'zod';
@@ -38,6 +40,8 @@ export class OwnerSignupEmailDto extends createZodDto(ownerSignupEmailSchema) {}
 export class OwnerSignupEmailVerifyDto extends createZodDto(ownerSignupEmailVerifySchema) {}
 export class AdminLoginDto extends createZodDto(adminLoginSchema) {}
 export class AdminLoginVerifyDto extends createZodDto(adminLoginVerifySchema) {}
+export class StaffLoginDto extends createZodDto(staffLoginSchema) {}
+export class StaffChangePasswordDto extends createZodDto(staffChangePasswordSchema) {}
 
 // Responses (OpenAPI only)
 export class OtpSentDto extends createZodDto(otpSentSchema) {}
