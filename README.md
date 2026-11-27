@@ -50,19 +50,19 @@ corepack enable && pnpm install
 docker compose -f infra/docker/docker-compose.yml up -d   # PostGIS, Valkey, SeaweedFS (S3), Mailpit
 pnpm db:migrate
 pnpm db:seed
-pnpm dev                                                   # API on :4000 (worker: pnpm --filter api dev:worker)
-curl localhost:4000/health                                 # {"status":"ok","db":"up","valkey":"up"}
+pnpm dev                                                   # API on :4001 (worker: pnpm --filter api dev:worker)
+curl localhost:4001/health                                 # {"status":"ok","db":"up","valkey":"up"}
 ```
 
 | Service                                   | Local URL / port                                                       |
 | ----------------------------------------- | ---------------------------------------------------------------------- |
-| API + OpenAPI docs                        | http://localhost:4000, http://localhost:4000/docs (JSON: `/docs-json`) |
+| API + OpenAPI docs                        | http://localhost:4001, http://localhost:4001/docs (JSON: `/docs-json`) |
 | PostgreSQL + PostGIS                      | `localhost:5434` (user/pass/db `adsapp`)                               |
 | Valkey                                    | `localhost:6380`                                                       |
 | S3 API (SeaweedFS, bucket `adsapp-media`) | http://localhost:9000 — browse files at http://localhost:8888          |
 | Mailpit (email OTPs)                      | SMTP `localhost:1025`, UI http://localhost:8025                        |
 
-Postgres and Valkey use non-default host ports so they don't clash with local installs. MinIO images are no longer published on Docker Hub, so SeaweedFS provides the local S3 API (production uses DigitalOcean Spaces). The frontends run on :3000 (web) and :3001 (admin) and are allowed by `CORS_ORIGINS`.
+Postgres and Valkey use non-default host ports so they don't clash with local installs. MinIO images are no longer published on Docker Hub, so SeaweedFS provides the local S3 API (production uses DigitalOcean Spaces). The frontends run on :3100 (web) and :3101 (admin) and are allowed by `CORS_ORIGINS`.
 
 To run the production image locally against these services: `COMPOSE_PROFILES=app docker compose -f infra/docker/docker-compose.yml up -d --build`.
 
@@ -134,7 +134,7 @@ Deploy steps and infrastructure setup: PRD §13 and the `deploy-digitalocean` sk
 - Radius 1–30 km; only live shops and live offers appear.
 - Shop owners verify both phone and email by OTP; already-registered numbers or emails are stopped before an OTP is sent.
 - A published shop goes live automatically after 1 hour — no admin approval.
-- Plans: Free = listing only; Basic = 20 offer items, 3 coupons, pickup orders; Premium = 80 offer items, 3 offer banners, priority ranking. Home delivery is a paid add-on on Basic and Premium.
+- Plans: Free = listing; Basic = 20 live offer posts (1–3 photos each), 3 coupons; Premium = 80 live offer posts, 3 offer banners, priority ranking. Orders are home delivery only, through the paid Delivery add-on, which any plan can buy (Free included) and which is separate from the plan.
 - Coupons are one per user and redeemed only by the shop, by QR or code.
 - Reports from 3 different users alert the managers; only a manager or above pauses a shop.
 

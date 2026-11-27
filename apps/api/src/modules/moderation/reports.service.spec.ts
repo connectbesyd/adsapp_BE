@@ -5,7 +5,6 @@ import type { PrismaService } from '../../infra/prisma/prisma.service';
 import type { StorageService } from '../../infra/storage/storage.module';
 import type { NotifierService } from '../notifications/notifier.service';
 import { ReportsService } from './reports.service';
-import { AUTO_PAUSE_REASON, type ShopStatusService } from './shop-status.service';
 
 const SHOP = '0196f2a0-0000-7000-8000-000000000001';
 const DAY = 86_400_000;
@@ -36,13 +35,11 @@ describe('ReportsService (U-20a)', () => {
     $queryRaw: jest.fn(),
   };
   const prisma = { ...db, $transaction: jest.fn((fn: (tx: typeof db) => unknown) => fn(db)) };
-  const shopStatus = { apply: jest.fn().mockResolvedValue('paused') };
   const notifier = { notify: jest.fn() };
   const service = new ReportsService(
     prisma as unknown as PrismaService,
     { consume: jest.fn() } as unknown as RateLimitService,
     {} as StorageService,
-    shopStatus as unknown as ShopStatusService,
     notifier as unknown as NotifierService,
   );
   const report = () =>
@@ -57,22 +54,15 @@ describe('ReportsService (U-20a)', () => {
     shopRow = { ownerId: 'owner1', status: 'live', name: 'Rani' };
   });
 
-  it('thanks the user and does not pause the shop for one or two reporters', async () => {
+  it('thanks the user and does not alert managers for one or two reporters', async () => {
     reporters = 2;
     await expect(report()).resolves.toEqual({ id: 'r1', message: 'Thanks, our team will check.' });
-    expect(shopStatus.apply).not.toHaveBeenCalled();
+    expect(notifier.notify).not.toHaveBeenCalled();
   });
 
-  it('3 different users with open reports pause a live shop and alert managers', async () => {
+  it('the 3rd different user alerts managers once, and the shop is not paused', async () => {
     reporters = 3;
     await report();
-    expect(shopStatus.apply).toHaveBeenCalledWith(
-      SHOP,
-      'pause',
-      AUTO_PAUSE_REASON,
-      { id: null },
-      { auto: true },
-    );
     expect(notifier.notify).toHaveBeenCalledWith([expect.objectContaining({ userId: 'mgr' })]);
   });
 

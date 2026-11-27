@@ -10,59 +10,76 @@ describe('PlanLimitService (rule 4, S-05)', () => {
     $queryRaw: jest.fn(),
     shop: { findUniqueOrThrow: jest.fn(() => Promise.resolve({ planCode })) },
     plan: { findUnique: jest.fn().mockResolvedValue(null) }, // fall back to the defaults
+    offer: { count: jest.fn(() => Promise.resolve(used)) },
     item: { count: jest.fn(() => Promise.resolve(used)) },
     coupon: { count: jest.fn(() => Promise.resolve(used)) },
   };
+  const db = tx as unknown as Prisma.TransactionClient;
   const service = new PlanLimitService();
-  const check = (resource: 'offer' | 'offer_item' | 'coupon', adding?: number) =>
-    service
-      .assertCanAdd(tx as unknown as Prisma.TransactionClient, 's1', resource, { adding })
-      .then(() => 'ok')
-      .catch((e: AppError) => ({ code: e.code, details: e.details }));
+  const outcome = (p: Promise<void>) =>
+    p.then(() => 'ok').catch((e: AppError) => ({ code: e.code, details: e.details }));
+  const check = (resource: 'offer' | 'coupon', adding?: number) =>
+    outcome(service.assertCanAdd(db, 's1', resource, { adding }));
 
   beforeEach(() => {
     jest.clearAllMocks();
     used = 0;
   });
 
-  it('keeps offers, offer items and coupons off the Free plan', async () => {
+  it('keeps offers and coupons off the Free plan', async () => {
     planCode = 'free';
-    for (const resource of ['offer', 'offer_item', 'coupon'] as const) {
+    for (const resource of ['offer', 'coupon'] as const) {
       await expect(check(resource)).resolves.toMatchObject({
         code: ErrorCode.PLAN_LIMIT_REACHED,
         details: { resource, limit: 0, plan: 'free' },
       });
     }
+    await expect(outcome(service.assertOffersAllowed(db, 's1'))).resolves.toMatchObject({
+      details: { resource: 'offer', limit: 0, plan: 'free' },
+    });
   });
 
-  it('allows Basic up to 20 offer items and 3 coupons', async () => {
+  it('allows Basic 20 live offers and 3 coupons', async () => {
     planCode = 'basic';
     used = 19;
-    await expect(check('offer_item')).resolves.toBe('ok');
+    await expect(check('offer')).resolves.toBe('ok');
     used = 20;
-    await expect(check('offer_item')).resolves.toMatchObject({ details: { limit: 20 } });
+    await expect(check('offer')).resolves.toMatchObject({
+      code: ErrorCode.PLAN_LIMIT_REACHED,
+      details: { resource: 'offer', limit: 20, plan: 'basic' },
+    });
     used = 2;
     await expect(check('coupon')).resolves.toBe('ok');
     used = 3;
     await expect(check('coupon')).resolves.toMatchObject({ details: { limit: 3 } });
-    await expect(check('offer')).resolves.toBe('ok');
   });
 
-  it('checks a bulk add as a whole, and locks the shop row first', async () => {
+  it('allows Premium 80 live offers', async () => {
+    planCode = 'premium';
+    used = 79;
+    await expect(check('offer')).resolves.toBe('ok');
+    used = 80;
+    await expect(check('offer')).resolves.toMatchObject({ details: { limit: 80 } });
+  });
+
+  it('lets a paid plan save drafts at its limit: a draft takes no slot', async () => {
     planCode = 'basic';
-    used = 15;
-    await expect(check('offer_item', 5)).resolves.toBe('ok');
-    await expect(check('offer_item', 6)).resolves.toMatchObject({
-      code: ErrorCode.PLAN_LIMIT_REACHED,
-    });
+    used = 20;
+    await expect(outcome(service.assertOffersAllowed(db, 's1'))).resolves.toBe('ok');
+    expect(tx.offer.count).not.toHaveBeenCalled();
+  });
+
+  it('locks the shop row first', async () => {
+    planCode = 'basic';
+    await check('offer');
     expect(tx.$queryRaw).toHaveBeenCalled();
   });
 
-  it('counts only visible offer items and live coupons', async () => {
+  it('counts only published offers not yet ended, and live coupons; never items', async () => {
     planCode = 'premium';
-    await check('offer_item');
-    expect(tx.item.count).toHaveBeenCalledWith({
-      where: { shopId: 's1', offerPrice: { not: null }, isHidden: false },
+    await check('offer');
+    expect(tx.offer.count).toHaveBeenCalledWith({
+      where: { shopId: 's1', status: 'active', validTo: { gt: expect.any(Date) as unknown } },
     });
     await check('coupon');
     expect(tx.coupon.count).toHaveBeenCalledWith({
@@ -71,5 +88,6 @@ describe('PlanLimitService (rule 4, S-05)', () => {
         offer: { status: { notIn: ['ended', 'removed'] } },
       }) as unknown,
     });
+    expect(tx.item.count).not.toHaveBeenCalled();
   });
 });

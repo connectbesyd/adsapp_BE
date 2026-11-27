@@ -17,7 +17,7 @@ describe('Store items only for shops that take delivery orders (S-06)', () => {
       findUnique: jest.fn(() =>
         Promise.resolve({
           deliveryAddonAllowed,
-          maxOfferItems: 20,
+          maxOffers: 20,
           maxCoupons: 3,
           maxBanners: 0,
           maxStaff: 1,
@@ -71,8 +71,42 @@ describe('Store items only for shops that take delivery orders (S-06)', () => {
     await expect(error(service.create('s1', item))).resolves.toBe('ok');
   });
 
-  it('refuses a Free shop: upgrade', async () => {
-    shop = { planCode: 'free', deliveryAddonUntil: null, deliveryEnabled: false };
+  it("doesn't cap items with an offer price: the plan limits offer posts, not items", async () => {
+    db.item.count.mockResolvedValue(500);
+    const onOffer = { ...item, offerPrice: 80 };
+    await expect(error(service.create('s1', onOffer))).resolves.toBe('ok');
+    db.item.update.mockResolvedValueOnce(await db.item.create());
+    await expect(error(service.replace('s1', 'i1', onOffer))).resolves.toBe('ok');
+    const rows = Array.from({ length: 30 }, () => onOffer);
+    db.item.createMany.mockResolvedValueOnce({ count: 30 });
+    await expect(service.import('s1', { items: rows })).resolves.toEqual({ created: 30 });
+    expect(db.item.count).not.toHaveBeenCalled();
+    db.item.count.mockResolvedValue(0);
+  });
+
+  it('keeps an item a manager removed hidden; other edits still work (A-11)', async () => {
+    const removed = { id: 'i1', offerPrice: null, isHidden: true, removedAt: new Date() };
+    db.item.findFirst.mockResolvedValueOnce(removed);
+    await expect(error(service.replace('s1', 'i1', item))).resolves.toMatchObject({
+      code: ErrorCode.CONTENT_REMOVED,
+    });
+    expect(db.item.update).not.toHaveBeenCalled();
+
+    db.item.findFirst.mockResolvedValueOnce(removed);
+    db.item.update.mockResolvedValueOnce(await db.item.create());
+    const edit = { ...item, name: 'Glass bangles', isHidden: true };
+    await expect(error(service.replace('s1', 'i1', edit))).resolves.toBe('ok');
+  });
+
+  it('a Free shop with the Delivery add-on takes orders, so it can add items', async () => {
+    shop = { planCode: 'free', deliveryAddonUntil: addonValid(), deliveryEnabled: true };
+    // No plan row: the default for Free allows the add-on.
+    db.plan.findUnique.mockResolvedValueOnce(null as never);
+    await expect(error(service.create('s1', item))).resolves.toBe('ok');
+  });
+
+  it('refuses a shop whose plan an admin closed to the add-on', async () => {
+    shop = { planCode: 'basic', deliveryAddonUntil: null, deliveryEnabled: false };
     deliveryAddonAllowed = false;
     await expect(error(service.create('s1', item))).resolves.toEqual({
       code: ErrorCode.ITEMS_NEED_ORDERS,

@@ -12,6 +12,8 @@ import type { ShopStatusService } from './shop-status.service';
 const manager: RequestUser = { id: 'm1', role: 'manager', sessionId: 'x' };
 const support: RequestUser = { id: 'sp', role: 'support', sessionId: 'x' };
 const OFFER = '0196f2a0-0000-7000-8000-00000000000f';
+const COUPON = '0196f2a0-0000-7000-8000-00000000000c';
+const ITEM = '0196f2a0-0000-7000-8000-00000000000a';
 
 describe('ModerationService (A-11)', () => {
   let shop: Record<string, unknown>;
@@ -30,6 +32,14 @@ describe('ModerationService (A-11)', () => {
       count: jest.fn(() => Promise.resolve(dismissedCount)),
     },
     offer: { findFirst: jest.fn().mockResolvedValue({ id: OFFER }) },
+    coupon: {
+      findFirst: jest.fn().mockResolvedValue({ id: COUPON }),
+      update: jest.fn().mockResolvedValue({ offer: { title: 'Diwali sale' } }),
+    },
+    item: {
+      findFirst: jest.fn().mockResolvedValue({ id: ITEM }),
+      update: jest.fn().mockResolvedValue({ name: 'Bangles' }),
+    },
     user: { updateMany: jest.fn().mockResolvedValue({ count: 1 }), findUnique: jest.fn() },
     activityLog: { create: jest.fn() },
   };
@@ -50,16 +60,13 @@ describe('ModerationService (A-11)', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    shop = { id: 's1', name: 'Rani', status: 'paused', autoPausedAt: new Date(), ownerId: 'o1' };
+    shop = { id: 's1', name: 'Rani', status: 'live', ownerId: 'o1' };
     dismissedCount = 1;
   });
 
-  it('dismissing reports of an auto-paused shop makes it live again and tells reporters', async () => {
+  it('dismissing reports leaves the shop as it is and tells reporters', async () => {
     await service.resolve(manager, 's1', { action: 'dismiss', note: 'Shop is genuine' }, null);
-    expect(shopStatus.apply).toHaveBeenCalledWith('s1', 'restore', 'Shop is genuine', {
-      id: 'm1',
-      ip: null,
-    });
+    expect(shopStatus.apply).not.toHaveBeenCalled();
     expect(db.report.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ status: 'dismissed', handledById: 'm1' }) as unknown,
@@ -81,7 +88,6 @@ describe('ModerationService (A-11)', () => {
   });
 
   it('pausing marks the reports actioned', async () => {
-    shop = { ...shop, status: 'live', autoPausedAt: null };
     await service.resolve(manager, 's1', { action: 'pause', note: 'Fake offers' }, null);
     expect(shopStatus.apply).toHaveBeenCalledWith('s1', 'pause', 'Fake offers', {
       id: 'm1',
@@ -90,6 +96,25 @@ describe('ModerationService (A-11)', () => {
     expect(db.report.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ status: 'actioned' }) as unknown }),
     );
+  });
+
+  it("marks a removed coupon or item, so the shop can't switch it back on", async () => {
+    await service.removeContent('m1', 's1', { type: 'coupon', id: COUPON }, 'Fake discount.');
+    expect(db.coupon.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: COUPON },
+        data: { isActive: false, removedAt: expect.any(Date) as Date },
+      }),
+    );
+    await service.removeContent('m1', 's1', { type: 'item', id: ITEM }, 'Banned item.');
+    expect(db.item.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: ITEM },
+        data: { isHidden: true, removedAt: expect.any(Date) as Date },
+      }),
+    );
+    expect(db.activityLog.create).toHaveBeenCalledTimes(2);
+    expect(notifier.notify).toHaveBeenCalledTimes(2);
   });
 
   it('support can only ask for content removal (approval request), nothing else', async () => {

@@ -13,6 +13,8 @@ const manager: RequestUser = { id: 'm1', role: 'manager', sessionId: 'x' };
 
 describe('BillingAdminService (A-06, A-07, A-09, A-15)', () => {
   let payment: Record<string, unknown> | null;
+  /** What Razorpay says is refunded on the payment so far. */
+  let remoteRefunded: number;
   const db = {
     payment: {
       findUnique: jest.fn(() => Promise.resolve(payment)),
@@ -21,10 +23,12 @@ describe('BillingAdminService (A-06, A-07, A-09, A-15)', () => {
     },
     plan: { findUnique: jest.fn(), update: jest.fn() },
     activityLog: { create: jest.fn() },
+    $queryRaw: jest.fn(),
   };
   const prisma = { ...db, $transaction: jest.fn((fn: (tx: typeof db) => unknown) => fn(db)) };
   const razorpay = {
     enabled: true,
+    fetchPayment: jest.fn(() => Promise.resolve({ id: 'pay_1', amount_refunded: remoteRefunded })),
     refund: jest.fn().mockResolvedValue({ id: 'rfnd_1', amount: 10000 }),
   };
   const approvals = {
@@ -42,6 +46,41 @@ describe('BillingAdminService (A-06, A-07, A-09, A-15)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     payment = { status: 'paid', amount: 59000, refundedAmount: 49000, razorpayPaymentId: 'pay_1' };
+    remoteRefunded = 49000;
+  });
+
+  it("never refunds twice: a refund Razorpay made but we didn't save is saved, not sent again", async () => {
+    // The first try refunded ₹100 at Razorpay, then saving it here failed
+    // (the approval went back to the queue and was approved again).
+    remoteRefunded = 59000;
+    await service.doRefund(superAdmin.id, 'p1', 10000, 'Double charge');
+    expect(razorpay.refund).not.toHaveBeenCalled();
+    expect(db.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(db.payment.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ refundedAmount: 59000, status: 'refunded' }) as unknown,
+      }),
+    );
+    expect(db.activityLog.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("saves Razorpay's total once, even when the refund webhook saved it first", async () => {
+    payment = { status: 'paid', amount: 59000, refundedAmount: 0, razorpayPaymentId: 'pay_1' };
+    remoteRefunded = 0;
+    // While the refund call ran, the refund webhook already saved ₹100 (10000 paise).
+    db.payment.findUniqueOrThrow
+      .mockResolvedValueOnce(payment)
+      .mockResolvedValueOnce({ ...payment, refundedAmount: 10000 });
+    await service.doRefund(superAdmin.id, 'p1', 10000, 'Late delivery');
+    expect(razorpay.refund).toHaveBeenCalledWith('pay_1', 10000, { reason: 'Late delivery' });
+    expect(db.payment.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          refundedAmount: 10000,
+          status: 'partially_refunded',
+        }) as unknown,
+      }),
+    );
   });
 
   it('a manager asks for a refund: an approval request, no money moves', async () => {
@@ -86,7 +125,7 @@ describe('BillingAdminService (A-06, A-07, A-09, A-15)', () => {
     expect(approvals.request).not.toHaveBeenCalled();
   });
 
-  it('Free stays at ₹0 with no offer items, coupons or banners, and stays on', async () => {
+  it('Free stays at ₹0 with no offers, coupons or banners, and stays on', async () => {
     await expect(
       errorCode(service.updatePlan('sa', 'free', { priceMonthly: 9900 }, null)),
     ).resolves.toBe(ErrorCode.VALIDATION_FAILED);

@@ -15,7 +15,9 @@ model Plan {
   code                 PlanCode @unique
   name                 String
   priceMonthly         Int      @map("price_monthly") // paise, excl. GST
-  maxOfferItems        Int      @map("max_offer_items")
+  /// Live offer posts at a time (S-05): published and not yet ended.
+  /// Drafts, paused, ended and removed offers don't count.
+  maxOffers            Int      @map("max_offers")
   maxCoupons           Int      @map("max_coupons")
   maxBanners           Int      @map("max_banners")
   /// Staff logins besides the owner (S-18): Free 0, Basic 1, Premium 1.

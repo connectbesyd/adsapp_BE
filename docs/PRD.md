@@ -1,13 +1,13 @@
-# Adsapp — Product Requirements Document (PRD) v1.1
+# Adsapp — Product Requirements Document (PRD) v1.2
 
-Nov 9, 2026 · @Sharon
+Nov 24, 2026 · @Sharon
 
 Adsapp is a location-based marketplace where end users on a phone, tablet or laptop find nearby shops, their offers, coupons and banners, follow shops, place orders and redeem coupons in store. This v1.1 PRD fixes the scope for a **web MVP live in 20 days, by 3 December 2026**, on a DigitalOcean setup built to scale; the native apps and the AI Offer Creative Studio follow in Phase 2.
 
 | Item | Detail |
 | --- | --- |
 | Product | Adsapp — Local Shop Discovery & Offers Platform |
-| Document | PRD v1.1 — replaces v1.0 and the scope in proposal PR-2026-002 |
+| Document | PRD v1.2 — replaces v1.1, v1.0 and the scope in proposal PR-2026-002. New in v1.2: every offer needs 1 to 3 photos (S-08); offers and events show as Instagram-style photo cards that users can like and share (U-05, U-19, U-29); anyone logged in can post a paid event (U-30 – U-33, A-11b); feeds put the most popular nearby posts first (U-34, section 10); user reports go to a manager, who decides whether to pause or remove a shop, video or event |
 | Prepared by | Sharon |
 | Prepared for | \[CLIENT COMPANY NAME\] |
 | MVP window | 20 days: 14 November – 3 December 2026 |
@@ -24,8 +24,9 @@ Most small shops promote offers through walk-in footfall, word of mouth and What
 
 ### Solution
 
-- **End users:** open Adsapp on any device, allow location, choose a radius up to 30 km, and see banners, nearby shops, offers and coupons, nearest first. Follow shops to get their new offers as notifications. Log in by phone OTP, email OTP or Google only to order or claim a coupon.
-- **Shop owners:** verify their phone and their email by OTP, register the shop with full details and go live at once, add offers, coupons and in-store items, take orders, redeem coupons by code or QR, and track followers, visitors, clicks and buyers on charts.
+- **End users:** open Adsapp on any device, allow location, choose a radius up to 30 km, and see banners, nearby shops, offers and coupons, with the most popular nearby posts first. Each offer is a photo card, like an Instagram post, that users can like and share. Follow shops to get their new offers as notifications. Log in by phone OTP, email OTP or Google only to follow, like, order or claim a coupon.
+- **Shop owners:** verify their phone and their email by OTP, register the shop with full details and go live at once, add offers with 1 to 3 photos each, coupons and in-store items, take orders, redeem coupons by code or QR, and track followers, visitors, likes, clicks and buyers on charts.
+- **Events:** any logged-in end user or shop owner can post a local event — a fair, a festival sale, a concert — with 1 to 3 photos for a fee set by Adsapp; it goes live as soon as it is paid for and shows in the **Events** tab to everyone nearby until it ends.
 - **Company admins:** four roles — one super admin, admins, managers and support — monitor and moderate shops, manage plans, subscriptions and payments, and help users.
 - **Premium shops (Phase 2):** the AI Offer Creative Studio turns an offer into a poster or banner, paid per image with credits.
 
@@ -42,7 +43,7 @@ Success means the web MVP is live on 3 December 2026 with a pilot area dense eno
 1. Ship a working, responsive web MVP for end users, shop owners and admins in 20 days.
 2. Let end users find live offers, coupons and shops within a chosen radius of up to 30 km, with no login to browse.
 3. Let shops turn interest into sales: followers, orders and fraud-proof coupons redeemed only at the shop.
-4. Earn revenue from day one through paid plans and banner slots.
+4. Earn revenue from day one through paid plans, banner slots and paid event posts.
 5. Build on a scalable backend so the native apps, new cities and more traffic need no rebuild.
 
 ### Success metrics
@@ -56,6 +57,7 @@ Success means the web MVP is live on 3 December 2026 with a pilot area dense eno
 | Coupon claim rate | Coupons claimed ÷ coupon views | \[TARGET\] % |
 | Redemption rate | Coupons redeemed ÷ coupons claimed | \[TARGET\] % |
 | Orders per week | Orders placed across all shops | \[TARGET\] |
+| Paid events per week | Events paid for and gone live in a week | \[TARGET\] |
 | Plan renewal | Shops renewing after first paid month | \[TARGET\] % |
 | Nearby search speed | Feed response at 30 km radius, 95th percentile | under 500 ms server time; under 2 s on 4G |
 
@@ -66,6 +68,7 @@ Success means the web MVP is live on 3 December 2026 with a pilot area dense eno
 - Third-party delivery partners; table or service booking.
 - Ratings and reviews, Instagram Reels in videos and the AI Offer Creative Studio (Phase 2). Shops and users share videos only as YouTube Shorts links in the MVP (S-20, U-24 – U-27); **Adsapp does not host video uploads**.
 - Loyalty points, referrals, Malayalam interface, multi-branch shops (add-ons).
+- Comments on offers: in the MVP users can like and share offers, but not comment on them.
 
 ## 3. Users, roles and permissions
 
@@ -74,8 +77,8 @@ Adsapp has three sides — end users, shop owners and company admins — and eve
 | Role | Side | Main work |
 | --- | --- | --- |
 | Guest | End user | Browses banners, shops, offers, coupons and items within a radius |
-| End user (logged in) | End user | Follows shops, gets offer notifications, claims coupons, places and tracks orders |
-| Shop owner | Shop | Shop profile, plan, offers, coupons, items, orders, coupon redemption, analytics |
+| End user (logged in) | End user | Follows shops, likes offers and events, posts paid events, gets offer notifications, claims coupons, places and tracks orders |
+| Shop owner | Shop | Shop profile, plan, offers, coupons, items, orders, coupon redemption, analytics, paid events |
 | Super admin | Company | Exactly one person. Everything, including plan prices, refunds, approvals and system settings. Created only on the server by a script, never from the admin panel |
 | Admin | Company | Runs the team when the super admin is away: invites and manages managers and support, plus everything a manager does |
 | Manager | Company | Day-to-day operations: monitoring new shops, moderation, areas, categories, banners, reports; invites and manages support |
@@ -89,7 +92,7 @@ Adsapp has three sides — end users, shop owners and company admins — and eve
 | Change plan prices, limits and system settings | Yes | No | No | No |
 | Approve requests (refunds, removals) | Yes | No | No | No |
 | Pause, suspend or restore shops | Yes | Yes | Yes | No |
-| Hide or remove offers, coupons, items, banners | Yes | Yes | Yes | Request only |
+| Hide or remove offers, coupons, items, banners, events, videos | Yes | Yes | Yes | Request only |
 | Manage cities, areas and categories | Yes | Yes | Yes | No |
 | View subscriptions and payments | Yes | Yes | Yes | View only, no amounts export |
 | Issue refunds, extend or cancel subscriptions | Yes | Request only | Request only | No |
@@ -111,18 +114,18 @@ Every admin action is written to the activity log with who, what and when; a req
 
 ## 4. Plans and monetisation
 
-Adsapp earns from monthly shop plans, the Delivery add-on, extra banner slots and, from Phase 2, AI credit packs. Free is a listing only; offer items, coupons, orders and offer banners need a paid plan. All prices and limits are admin-editable, so the values below are defaults the company confirms before day 3.
+Adsapp earns from monthly shop plans, the Delivery add-on, extra banner slots, paid event posts and, from Phase 2, AI credit packs. Free is a listing; offers, coupons and offer banners need a paid plan. Orders need the Delivery add-on, which any plan can buy, Free included. All prices and limits are admin-editable, so the values below are defaults the company confirms before day 3.
 
 | Feature | Free | Basic | Premium |
 | --- | --- | --- | --- |
 | Price per month | ₹0 | \[BASIC PRICE\] | \[PREMIUM PRICE\] |
 | Shop listing: shop photo, banner image, Google Map location, timings, call and WhatsApp | Yes | Yes | Yes |
 | Shown in nearby search; users can follow | Yes | Yes | Yes |
-| Offer items | 0 | 20 | 80 |
+| Live offer posts (1 to 3 photos each) | 0 | 20 | 80 |
 | Coupons | 0 | 3 | \[N\] (at least 3) |
 | Offer banners in the area feed | 0 | 0 | 3 |
-| Priority ranking in search | No | No | Yes |
-| Orders (home delivery) | No | With the Delivery add-on | With the Delivery add-on |
+| Priority ranking in the feed, search and offer banners (×1.5 score boost, section 10) | No | No | Yes |
+| Orders (home delivery) | With the Delivery add-on | With the Delivery add-on | With the Delivery add-on |
 | Logins: owner (shop admin) + staff | Owner only | Owner + 1 staff | Owner + 1 staff |
 | Followers notified of new offers | — | Yes | Yes |
 | Insights charts | Visitors and followers | All charts | All charts |
@@ -130,9 +133,11 @@ Adsapp earns from monthly shop plans, the Delivery add-on, extra banner slots an
 | Free AI credits each month (Phase 2) | 0 | 0 | \[N\] (default 10) |
 | Shop videos: YouTube Shorts links (S-20) | No | \[N\] | \[N\] |
 
-Orders are home delivery only, and only for shops with the Delivery add-on; there are no pickup orders. Store items are only for shops that take orders: Basic or Premium with an active Delivery add-on and delivery switched on. Other shops publish offers and coupons only, describing the items in the offer text; if a shop stops taking orders (add-on ended or delivery switched off), its items are kept but hidden from customers and can't be edited until it takes orders again. How the limits are counted: store items without an offer price are unlimited for shops that take orders; "offer items" are visible items with an offer price at the same time; "coupons" are coupons switched on and not expired at the same time; offers themselves need a paid plan. Every limit is checked on the server when something is created, published or switched on.
+Orders are home delivery only, and only for shops with the Delivery add-on; there are no pickup orders. Store items are only for shops that take orders: any plan with an active Delivery add-on and delivery switched on. Other shops publish offers and coupons only, describing the items in the offer text; if a shop stops taking orders (add-on ended or delivery switched off), its items are kept but hidden from customers and can't be edited until it takes orders again. How the limits are counted: "live offer posts" are offers published and not yet ended at the same time; drafts, paused and ended offers don't count, so a shop can prepare a post and publish it when a slot is free; "coupons" are coupons switched on and not expired at the same time; store items are not limited by the plan (with or without an offer price), only by whether the shop takes orders. Every limit is checked on the server when something is published or switched on. Moving from Premium to Basic never takes offers down: offers already live stay until they end, but no new one can be published until the shop is under its limit (dropping to Free still pauses all offers until a paid plan is back).
 
-**Delivery add-on** — \[DELIVERY ADD-ON PRICE\] per month, for Basic and Premium shops. It is the only way to take orders: customers order items for home delivery and pay in cash on delivery. The delivery settings open only after the add-on is bought: delivery on/off, delivery hours (e.g. 10 AM–8 PM), time to deliver (e.g. 30–45 min), delivery distance (up to 30 km), delivery fee, minimum order amount and free delivery above an amount. When the add-on ends, the settings are kept but paused, and the shop's items are hidden until it is bought again. The add-on is switched on only by payment (billing); there is no manual switch.
+**Delivery add-on** — \[DELIVERY ADD-ON PRICE\] per month, for any shop, Free included. It is its own monthly subscription, separate from the plan: changing, cancelling or losing the plan doesn't end the add-on, and cancelling the add-on doesn't change the plan. It is the only way to take orders: customers order items for home delivery and pay in cash on delivery. The delivery settings open only after the add-on is bought: delivery on/off, delivery hours (e.g. 10 AM–8 PM), time to deliver (e.g. 30–45 min), delivery distance (up to 30 km), delivery fee, minimum order amount and free delivery above an amount. When the add-on ends, the settings are kept but paused, and the shop's items are hidden until it is bought again. The add-on is switched on only by payment (billing); there is no manual switch.
+
+**Event posts** — \[EVENT PRICE\] per event, paid once through Razorpay with a GST invoice, by any logged-in end user or shop owner on any plan; events are not part of any plan's limits. The super admin sets the price and the most days an event can stay up (default \[30\]) in A-09; a new price applies only to events posted after the change. The event goes live as soon as the payment is verified. There is no refund when the poster deletes an event or a manager removes it for breaking the rules; if the payment went through but the event could not go live, it is refunded automatically.
 
 ### AI credits
 
@@ -160,10 +165,10 @@ End users browse freely and log in only at the moment of value — follow, claim
 1. Open Adsapp in the browser on a phone, tablet or laptop, or from the installed home-screen app. No login.
 2. Allow location, or type an area or drop a pin on the map.
 3. Choose a radius: 1, 3, 5, 10, 20 or 30 km. Default 5 km; 30 km is the maximum.
-4. See banners for that area first, then offers and coupons, and the shops running them, nearest first; switch between list and map; filter by category, offers only, coupons only, open now.
+4. See banners for that area first, then offers and coupons, most popular first — more likes rank higher, and nearer and newer posts get a lift (U-34) — and the shops running them, nearest first. Each offer is a photo card like an Instagram post: swipe through its photos, see how many people liked it, tap the heart to like it or **Share** to send it to friends. Switch between list and map; filter by category, offers only, coupons only, open now.
 5. Tap a coupon or a shop to open the shop page: all its offers, coupons and items, with items on offer listed first; filter and sort them. A Report button on every shop and offer lets users flag fake or unwanted stores.
 6. Tap **Follow**. From now on, every new offer or coupon from that shop arrives as a notification (in-app bell, plus browser push if allowed).
-7. Tap **Get coupon** or **Order**. If not logged in, verify a phone number or email by OTP, or continue with Google, then return to the same screen.
+7. Tap **Like**, **Get coupon** or **Order**. If not logged in, verify a phone number or email by OTP, or continue with Google, then return to the same screen.
 8. Coupon: it appears in the wallet with a unique code and QR. At the counter the shop owner scans the QR or types the code in the dashboard; it is redeemed instantly on every device.
 9. Order: add items to the cart, choose a saved address, place the order for home delivery (cash on delivery in the MVP), and follow its status on the order timeline. Only shops with the Delivery add-on take orders.
 
@@ -174,17 +179,25 @@ End users browse freely and log in only at the moment of value — follow, claim
 3. Adsapp checks with YouTube that the video exists and is public, and shows a preview (thumbnail, title, channel). The user confirms and the video is live at once.
 4. Anyone browsing near that place sees it in the **Videos** tab, nearest first, within the radius they chose (up to 30 km), and on the tagged shop's page. Tapping plays it inside Adsapp.
 
+### Anyone: post an event
+
+1. A logged-in user or shop owner taps **Post an event**.
+2. They add a title, description, start and end date and time, the place (current GPS, a place search or a pin on the map, inside an active Adsapp area) and 1 to 3 photos; an owner can tag their own shop.
+3. They check the preview and the price, pay by UPI or card through Razorpay, and get a GST invoice by email.
+4. As soon as the payment is verified the event is live: everyone within their chosen radius sees it in the **Events** tab and can like and share it, until it ends.
+5. If users report it, a manager checks the event and pauses or removes it only if it breaks the rules.
+
 ### Shop owner: go live and sell
 
 1. Enter a mobile number and verify it by SMS OTP, then enter an email address and verify it by email OTP. Both are required. If either is already registered, the owner is asked to log in instead before any OTP is sent.
 2. Fill in the shop details wizard: basics, location, photos, timings and contact.
 3. Preview the shop page and tap **Publish my shop**. The shop goes live automatically 1 hour later — no admin confirmation.
 4. Choose Free, Basic or Premium and pay through Razorpay.
-5. Add store items, offer items with an offer price, offers and the coupons attached to them.
+5. Add offers (each needs 1 to 3 photos) and the coupons attached to them, within the plan's live offer posts; shops that take orders also add store items, with an optional offer price.
 6. Followers are notified automatically when a new offer or coupon goes live.
 7. With the Delivery add-on, receive delivery orders: accept or reject, move them through preparing, out for delivery and delivered; see the full order history with a timeline for each order.
 8. Redeem coupons in the Redeem space: scan the customer's QR with the camera or type the code.
-9. Watch the charts: followers, visitors, coupon clicks, item clicks and buyers over time.
+9. Watch the charts: followers, visitors, likes, coupon clicks, item clicks and buyers over time.
 
 ### Company admin: run the platform
 
@@ -202,14 +215,14 @@ One responsive web app serves phones (from 360 px), tablets and laptops and inst
 | U-01 | Responsive on every device | Layouts for phone, tablet and laptop; bottom navigation on phones, side navigation on laptops | P0 |
 | U-02 | Location | Browser GPS on consent; if denied or on a laptop, type an area or drop a pin; logged-in users can also pick one of their saved locations; last location remembered on the device | P0 |
 | U-03 | Radius selector | 1, 3, 5, 10, 20, 30 km; default 5 km; server rejects anything above 30 km | P0 |
-| U-04 | Area banners first | Active banners whose area overlaps the user's radius show at the top, rotating; tap opens the shop or offer | P0 |
-| U-05 | Offers and coupons feed | Live offers and coupons from live shops inside the radius, nearest first, distance shown; 20 per page, infinite scroll | P0 |
-| U-06 | Shops list and map | Same results grouped by shop; map view with pins; tap a pin for a shop card | P0 |
-| U-07 | Filters and search | Category, offers only, coupons only, open now; search by shop, item or offer name; sort by distance or newest | P0 |
+| U-04 | Area banners first | Active banners whose area overlaps the user's radius show at the top, rotating: Premium shops' banners first, then by the score of the offer they open (U-34); tap opens the shop or offer | P0 |
+| U-05 | Offers and coupons feed | Live offers and coupons from live shops inside the radius, most popular first (U-34), distance shown; 20 per page, infinite scroll. Each offer shows as a photo card like an Instagram post: shop logo and name, distance, the offer's photos in a 4:5 frame (swipe between up to 3, with dots), title and discount, a heart with the like count (U-29), a Share button (U-19), and Get coupon when the offer has one. Double-tapping the photo also likes it | P0 |
+| U-06 | Shops list and map | Same results grouped by shop, shops nearest first; map view with pins; tap a pin for a shop card | P0 |
+| U-07 | Filters and search | Category, offers only, coupons only, open now; search by shop, item or offer name; sort by Popular (default, U-34), Nearest or Newest | P0 |
 | U-08 | Shop page | Photos, logo, timings, open/closed now, map, call and WhatsApp, follower count, Follow button, offers, coupons and items | P0 |
 | U-09 | Offer items first | Items on offer listed before other items; filter by category and price; sort by price or discount | P0 |
 | U-10 | Guest browsing | Everything above works without login | P0 |
-| U-11 | Login at moment of value | Phone (SMS OTP), email OTP or Continue with Google, asked only on Follow, Get coupon or Order; user returns to the same screen | P0 |
+| U-11 | Login at moment of value | Phone (SMS OTP), email OTP or Continue with Google, asked only on Follow, Like, Get coupon, Order or Post an event; user returns to the same screen | P0 |
 | U-12 | Follow and unfollow shops | One tap; followed shops listed in the profile | P0 |
 | U-13 | Notifications from followed shops | New offer or coupon from a followed shop creates an in-app notification (bell with unread count) and a browser push if allowed; tap opens the offer | P0 |
 | U-14 | Claim coupon | One coupon per user per offer; blocked when the limit is reached or the offer expired; claim counted for the shop | P0 |
@@ -217,13 +230,19 @@ One responsive web app serves phones (from 360 px), tablets and laptops and inst
 | U-16 | Cart and order | Only from shops with the Delivery add-on; cart from one shop at a time; quantity; home delivery to a saved address inside the shop's delivery distance, during its delivery hours, above its minimum order; note to shop; cash on delivery | P0 |
 | U-17 | Order tracking | Order list and detail with a status timeline: placed, accepted, preparing, out for delivery, delivered, cancelled or rejected | P0 |
 | U-18 | Profile | Name, phone, email, saved locations (Home, Work, …: a map pin plus address, used to browse nearby shops and as delivery addresses), followed shops, notification settings, delete account | P0 |
-| U-19 | Share | Share a shop or offer link on WhatsApp; shared link opens the page directly | P0 |
+| U-19 | Share | A Share button on every shop page, offer card and event card opens the phone's share sheet (WhatsApp, Instagram or any app); where the browser has no share sheet (most laptops), WhatsApp and Copy link buttons instead. Works without login. The shared link opens the shop, offer or event page directly and shows a preview with the first photo, title and shop or poster name. Each share of an offer is counted for the shop (S-15) | P0 |
 | U-20 | Consent and privacy | Consent at first login; privacy policy; account deletion removes personal data | P0 |
-| U-20a | Report a fake or unwanted shop | Report button on every shop page and offer. Reasons: fake shop, shop not at this location, offer or coupon not honoured, banned or wrong items, offensive content, duplicate, other (with a note and optional photo). OTP login required; one report per user per shop every 30 days. The user sees "Thanks, our team will check" and is told the outcome. Reports from 3 different users pause the shop automatically until a manager reviews it | P0 |
+| U-20a | Report a fake or unwanted shop | Report button on every shop page and offer. Reasons: fake shop, shop not at this location, offer or coupon not honoured, banned or wrong items, offensive content, duplicate, other (with a note and optional photo). OTP login required; one report per user per shop every 30 days. The user sees "Thanks, our team will check" and is told the outcome. A report never pauses the shop by itself: every report goes to the managers' reports queue (A-11), and the 3rd different reporter sends the managers an alert. A manager checks the shop and pauses it only if it breaks the rules | P0 |
 | U-24 | Creator videos feed | A **Videos** tab shows YouTube Shorts posted by users within the chosen radius (1, 3, 5, 10, 20 or 30 km; above 30 km rejected), nearest first, 20 per page, sort by distance or newest; works without login like browsing. Each card: thumbnail, title, creator name, YouTube channel, place name and distance. Tapping plays the Short inside Adsapp in a 9:16 player (YouTube's privacy-enhanced player, loaded only on tap). A shop page also lists the videos tagged to that shop. Only live videos are shown; changes appear within a minute | P0 |
 | U-25 | Post a video (creators) | Logged-in end users and shop owners (not staff logins) paste a YouTube Shorts link; a video tagged to the owner's own shop is a shop video (S-20) and follows its plan limit, so it can't be used to skip it and pick the video's location (GPS, place search or map pin, inside an active area; never the creator's home by default); optional tag of a live shop on Adsapp; optional caption (up to 200 characters). The server accepts only YouTube links, takes the video ID, checks with YouTube (oEmbed, no API key) that it is public and embeddable, and stores the ID, title, thumbnail and channel name; it never stores YouTube's HTML. Each YouTube video can be posted once on Adsapp; at most \[5\] posts per user per day. The video is live at once | P0 |
-| U-26 | My videos | The creator's list of their posts with status (live, hidden after reports, removed by Adsapp, unavailable on YouTube); edit the caption, location or shop tag; delete. Deleting the account deletes all their videos | P0 |
-| U-27 | Report a video | Report button on every video. Reasons: offensive or adult content, spam or misleading, wrong location, not my video (reposted without permission), copyright, other (with a note). OTP login required; one report per user per video. Reports from 3 different users hide the video until a moderator reviews it; reporter and creator are told the outcome | P0 |
+| U-26 | My videos | The creator's list of their posts with status (live, hidden by Adsapp, removed by Adsapp, unavailable on YouTube); edit the caption, location or shop tag; delete. Deleting the account deletes all their videos | P0 |
+| U-27 | Report a video | Report button on every video. Reasons: offensive or adult content, spam or misleading, wrong location, not my video (reposted without permission), copyright, other (with a note). OTP login required; one report per user per video. A report never hides the video by itself: every report goes to the managers' video reports queue (A-11a), and the 3rd different reporter sends the managers an alert. A manager checks the video and hides or removes it only if it breaks the rules; reporter and creator are told the outcome | P0 |
+| U-29 | Like offers and events | A heart on every offer and event card and page: tap it (or double-tap the photo) to like the post, tap again to unlike. Login needed (U-11); one like per user per post. The like count shows to everyone, guests included; a coupon card shows its offer's likes. Shop owners and staff can't like their own shop's offers, and posters can't like their own events. Likes stay when a post ends; deleting an account removes that user's likes. Rate-limited per user | P0 |
+| U-30 | Events feed | An **Events** tab shows live events within the chosen radius (1, 3, 5, 10, 20 or 30 km; above 30 km rejected), ordered by the same score as offers (U-34) but with no Premium boost, 20 per page; works without login. Each event is a photo card like an offer: poster's name (or the tagged shop), place name and distance, date and time, its photos in a 4:5 frame (swipe between up to 3), title, a heart with the like count (U-29) and a Share button (U-19). Tapping opens the event page: all photos, description, date and time, and the place on a map with directions. A shop page also lists the live events tagged to that shop. An event shows from the moment its payment is verified until it ends; changes appear within a minute | P0 |
+| U-31 | Post an event (paid) | Logged-in end users and shop owners (not staff), on any plan, tap **Post an event** and add: title (up to 80 characters), description (up to 1,000 characters), start and end date and time, the place (GPS, place search or map pin, inside an active area; the place name is shown), 1 to 3 photos (at least one required, `EVENT_IMAGE_REQUIRED`; same photo rules as offers, S-08) and, for owners, an optional tag of their own shop. The event must end at most \[30\] days after it is posted (admin setting, A-09). Before paying, the poster sees a preview and the price (A-09), then pays by Razorpay (UPI or card; one-time payment, GST invoice by email). The event goes live as soon as the payment is verified (signature checked and the payment read back from Razorpay, never trusting the browser); until then it is a draft only the poster sees. If the payment went through but the event can't go live, the payment is refunded automatically | P0 |
+| U-32 | My events | The poster's list of events with status (draft — not paid, live, paused by Adsapp, ended, removed by Adsapp) and their GST invoices; edit the title, description and photos (still 1 to 3) of a live event; the date, time and place are fixed once paid; delete an event (no refund). Deleting the account deletes their events; payment records are kept for GST | P0 |
+| U-33 | Report an event | Report button on every event. Reasons: offensive or adult content, fake or misleading event, spam, wrong place or date, other (with a note). OTP login required; one report per user per event. A report never hides or removes an event by itself: every report goes to the managers' event reports queue (A-11b), and the 3rd different reporter sends the managers an alert. Only a manager or above pauses or removes an event, after checking it; the reporter and the poster are told the outcome | P0 |
+| U-34 | Popular-first order | The offers feed, offer search and the events feed put the most popular nearby posts first, by a score of likes, nearness and freshness, with a ×1.5 boost for offers from Premium shops (section 10, Feed ranking). More likes usually win (10 likes at 2 km comes before 2 likes at 500 m), but a post far away or a month old doesn't stay on top on likes alone. Users can switch to Nearest or Newest (U-07) | P0 |
 | U-21 | Online payment for orders | UPI or card at checkout, settled to the shop | P1 |
 | U-22 | Ratings and reviews | Only after a redeemed coupon or delivered order | P1 |
 | U-23 | Native app | All P0 features in the Android and iOS app | P1 |
@@ -262,12 +281,12 @@ Tapping **Publish my shop** starts a 1-hour wait; when it ends, the shop goes li
 | Setting up | Verification or wizard not finished | Continue where they stopped | No |
 | Going live | Published; waiting out the 1-hour timer | See the countdown; add items, offers and coupons | No |
 | Live | Published by the owner | Everything the plan allows | Yes |
-| Paused | Paused by a manager, or by 3 user reports | See the reason; fix it or contact support | No |
+| Paused | Paused by a manager, for example after checking user reports | See the reason; fix it or contact support | No |
 | Suspended | Fraud or banned items | Contact support to appeal | No |
 
 **Safety after going live**
 
-- End users can report a shop or an offer; reports from 3 different users pause the shop automatically until a manager looks at it.
+- End users can report a shop or an offer. Reports never pause a shop by themselves: they go to the managers' queue, the 3rd different reporter sends the managers an alert, and a manager checks the shop and pauses it if it breaks the rules.
 - Managers see a **New shops** list (last 7 days) with the shop-front photo (if added), map pin for spot checks, with shops still waiting to go live at the top, so an obviously fake shop can be paused before anyone sees it, and can pause, suspend or restore any shop with a reason.
 - Changes to the shop name, location or category apply at once and show up in the managers' New shops list.
 - Shops signed up by the company's field team use the same form, filled in by the field executive with the owner's phone and email OTPs.
@@ -284,9 +303,9 @@ Tapping **Publish my shop** starts a 1-hour wait; when it ends, the shop goes li
 | Home | Today's orders, coupons redeemed today, new followers, shop status and plan, quick links |
 | Orders | New orders with sound alert, order history, filters by status and date, order detail with timeline |
 | Redeem | Camera QR scanner and code entry, last 20 redemptions |
-| Offers & coupons | Create, schedule, pause and end offers; attach coupons; see claims and redemptions per offer |
+| Offers & coupons | Create offers with 1 to 3 photos; schedule, pause and end them; attach coupons; see likes, shares, claims and redemptions per offer |
 | Items | Store catalogue: items in stock, offer items, prices, photos, availability |
-| Insights | Charts of followers, visitors, coupon clicks, item clicks and buyers |
+| Insights | Charts of followers, visitors, likes, coupon clicks, item clicks and buyers |
 | Shop profile | Details, photos, timings, delivery settings (with the Delivery add-on) |
 | Plan & billing | Current plan, limits used, upgrade, invoices, banner slot purchase |
 | Help | Raise and track support tickets |
@@ -299,17 +318,17 @@ Tapping **Publish my shop** starts a 1-hour wait; when it ends, the shop goes li
 | S-02 | Shop registration | Name, category, area, address, map pin, timings, contact, and optionally a shop-front photo, banner image and up to \[N\] more photos, collected through the shop details wizard (delivery settings come later, with the Delivery add-on); the shop goes live automatically 1 hour after the owner taps Publish (Shop registration, above) | P0 |
 | S-03 | Shop status | One status card: setting up, going live (with countdown), live, paused, suspended | P0 |
 | S-04 | Plan and payment | Free, Basic, Premium through Razorpay subscription; GST invoice by email; auto-renewal; downgrade after a \[N\]-day grace period | P0 |
-| S-05 | Plan limits | Adding beyond max offers, items or banners is blocked on the server with an upgrade prompt | P0 |
-| S-06 | Items | Only for shops that take orders (Basic or Premium with an active Delivery add-on and delivery switched on). Add, edit, hide; name, photo, category, price, optional offer price, in stock on/off; bulk add by CSV. When the shop stops taking orders, items are kept but hidden and read-only | P0 |
+| S-05 | Plan limits | Publishing beyond the plan's live offer posts (Basic 20, Premium 80), or adding coupons or banners beyond the plan, is blocked on the server with an upgrade prompt. Drafts don't count; store items are not limited by the plan | P0 |
+| S-06 | Items | Only for shops that take orders (any plan with an active Delivery add-on and delivery switched on). Add, edit, hide; name, photo, category, price, optional offer price, in stock on/off; bulk add by CSV. When the shop stops taking orders, items are kept but hidden and read-only | P0 |
 | S-07 | Offer items listed first | Items with an offer price are flagged and appear first on the shop page and in item filters | P0 |
-| S-08 | Offers | Title, poster, discount type (% / flat / buy-X-get-Y / free item), terms, valid from–to, linked items (optional; only for shops that take orders, others name the items in the text); auto-expiry | P0 |
+| S-08 | Offers | Title, photos (1 to 3), discount type (% / flat / buy-X-get-Y / free item), terms, valid from–to, linked items (optional; only for shops that take orders, others name the items in the text); auto-expiry. **At least one photo is required:** on create and on every edit the server refuses an offer with no photo (`OFFER_IMAGE_REQUIRED`) or with more than 3, so the last photo can't be removed. Photos are JPG, PNG or WebP, uploaded straight to Spaces (on a phone the camera or gallery opens); the owner can reorder them, and the first is the cover in the feed and in shared links | P0 |
 | S-09 | Coupons for offers | Turn on coupons for an offer; total limit, per-user limit (default 1), expiry; terms locked once the first coupon is claimed (discount, terms, dates and expiry fixed; the limit can only be raised); ending the offer or switching the coupon off stops new claims, and coupons already claimed stay valid until they expire | P0 |
 | S-10 | Notify followers | Publishing an offer or coupon notifies all followers automatically; max \[N\] follower notifications per shop per day | P0 |
 | S-11 | Receive orders | With the Delivery add-on: new-order alert (sound + browser push); accept or reject with a reason; set preparing, out for delivery, delivered, cancelled | P0 |
 | S-12 | Order history and timeline | List with filters (status, date); detail shows items, customer name and phone, address, notes, total, payment method and a timestamped status timeline | P0 |
 | S-13 | Redeem space | Scan QR with the device camera or type the code; shows offer, user's first name and validity; one tap confirms; a second scan fails with "already redeemed" | P0 |
-| S-14 | Insights charts | Daily line charts for followers, visitors (unique shop page views), coupon clicks, item clicks and buyers; ranges 7, 30, 90 days; totals and change vs previous period | P0 |
-| S-15 | Per-offer stats | Views, coupon clicks, claims, redemptions, orders per offer | P0 |
+| S-14 | Insights charts | Daily line charts for followers, visitors (unique shop page views), likes, coupon clicks, item clicks and buyers; ranges 7, 30, 90 days; totals and change vs previous period | P0 |
+| S-15 | Per-offer stats | Views, likes, shares, coupon clicks, claims, redemptions, orders per offer | P0 |
 | S-16 | Support tickets | Raise a ticket and see replies | P0 |
 | S-17 | Banner slot purchase | Choose area and dates, pay, banner goes to admin review | P1 |
 | S-18 | Staff logins | The owner is the shop admin and adds staff logins within the plan limit (Free 0, Basic 1, Premium 1). Staff log in with a login ID and password the owner creates (no phone or email; they set their own password at first login) and can manage items, offers and coupons, handle orders and redeem coupons; they cannot change the shop profile, plan or payments, see insights, or manage staff. Removing a staff member ends their access at once. If the shop's plan drops below its staff count (e.g. downgrade to Free), the staff login is paused, not deleted, and comes back automatically when the shop renews or upgrades | P0 |
@@ -330,12 +349,13 @@ The company runs the platform from one admin panel with four roles — super adm
 | A-04 | New shop monitoring | Shops waiting to go live (at the top) and shops that went live in the last 7 days, with shop-front photo (if added) and map pin; pause, suspend or restore with a reason; owner notified by SMS, email and in-app | P0 |
 | A-05 | Shops directory | Search and filter by area, category, plan, status; open a shop's profile, offers, items, orders and stats | P0 |
 | A-06 | Subscriptions | Every subscription with shop, plan, status (active, past due, cancelled, expired), start, next renewal and amount; "expiring in 7 days" and "payment failed" views; super admin can extend or cancel | P0 |
-| A-07 | Payments | Every Razorpay payment with date, shop, type (plan or banner), amount, GST, method, status (paid, failed, refunded), Razorpay ID and invoice; super admin issues refunds | P0 |
+| A-07 | Payments | Every Razorpay payment with date, shop, type (plan, banner or event), amount, GST, method, status (paid, failed, refunded), Razorpay ID and invoice; super admin issues refunds | P0 |
 | A-08 | Revenue reports | By day, month, plan and area; CSV export | P0 |
-| A-09 | Plans and limits | Every price and limit is edited here, nothing is fixed in code: monthly price per plan, max offer items, coupons, banner slots, staff logins, shop videos, plan flags (Delivery add-on allowed, priority ranking, follower notifications, all insights), active on/off, display order, the Delivery add-on price and the extra banner slot price. Only the super admin can change; admin, manager and support can view. Every change is written to the activity log with the old and new values. Lowering a limit never deletes anything: existing items stay, but new ones are blocked. A new price applies to new subscriptions and renewals; paying shops keep their price until they renew or switch (a changed price creates a new Razorpay plan). Free keeps price 0 and 0 offer items, coupons and banners. A public read-only plans list feeds the upgrade screen. Built together with billing (S-04) | P0 |
+| A-09 | Plans and limits | Every price and limit is edited here, nothing is fixed in code: monthly price per plan, max live offer posts, coupons, banner slots, staff logins, shop videos, plan flags (Delivery add-on allowed, priority ranking, follower notifications, all insights), active on/off, display order, the Delivery add-on price, the extra banner slot price, the event post price, the most days an event can stay up, and the feed ranking settings (5 km, 7 days, ×1.5; section 10, Feed ranking). Only the super admin can change; admin, manager and support can view. Every change is written to the activity log with the old and new values. Lowering a limit never deletes anything: existing items stay, but new ones are blocked. A new price applies to new subscriptions and renewals; paying shops keep their price until they renew or switch (a changed price creates a new Razorpay plan). Free keeps price 0 and 0 offers, coupons and banners. A public read-only plans list feeds the upgrade screen. Built together with billing (S-04) | P0 |
 | A-10 | Cities, areas, categories | Add, edit, activate or deactivate | P0 |
 | A-11 | Moderation | Reports queue grouped by shop with reasons, count and reporters, most-reported shops first (the 3rd reporter alerts the managers; a shop is never paused automatically); actions: dismiss, warn the owner, remove content, pause or suspend the shop, restore; reporter and owner notified; users who file repeated false reports lose the report option | P0 |
-| A-11a | Video moderation | Reports queue for creator videos, hidden videos first; play the video, see location, shop tag, reasons and reporters; actions: dismiss (video back live), remove, correct the location or shop tag, block the creator from posting; creator and reporters notified. Illegal content is removed within the time the IT Rules require | P0 |
+| A-11a | Video moderation | Reports queue for creator videos, most-reported first; a reported video stays live until a manager decides (the 3rd reporter alerts the managers). Play the video, see location, shop tag, reasons and reporters; actions: dismiss (video stays live), hide (until a manager restores it), remove, correct the location or shop tag, block the creator from posting; creator and reporters notified. Illegal content is removed within the time the IT Rules require | P0 |
+| A-11b | Event moderation | Event reports queue, most-reported first; a reported event stays live until a manager decides (the 3rd reporter alerts the managers). See the event's photos, text, place, date, poster, reasons and reporters; actions: dismiss (event stays live), pause (hidden until a manager restores it; the end date doesn't move and there is no refund), remove the event (no refund), block the poster from posting events; poster and reporters notified. Managers and above can also remove an event with no report; support can only request it (section 3). Illegal content is removed within the time the IT Rules require | P0 |
 | A-12 | Users | Search end users and owners; see their orders, coupons and follows; block; delete on request | P0 |
 | A-13 | Order and coupon look-up | By order ID, coupon code or phone number, with full timeline | P0 |
 | A-14 | Support tickets | From users and shops; assign to staff; open, in progress, resolved; internal notes | P0 |
@@ -363,7 +383,7 @@ Image models often misspell text, invent prices and cannot reliably render Malay
 
 | Format | Size (px) | Used for |
 | --- | --- | --- |
-| Offer poster | 1080 × 1350 (4:5) | Offer page in Adsapp, Instagram feed |
+| Offer poster | 1080 × 1350 (4:5) | An offer's photo in the Adsapp feed (S-08), Instagram feed |
 | Square post | 1080 × 1080 | WhatsApp, Facebook, Instagram |
 | Story / status | 1080 × 1920 (9:16) | WhatsApp status, Instagram story |
 | Area banner | 1600 × 600 | Premium banner slot on the Adsapp home feed |
@@ -381,7 +401,7 @@ Image models often misspell text, invent prices and cannot reliably render Malay
 | AI-07 | Text layer editor | Edit headline, discount, price, validity, shop name, logo position and QR on/off; colours follow the template; no credit used | P1 |
 | AI-08 | Regenerate | Re-run with the same or edited settings; costs credits again | P1 |
 | AI-09 | Save to media library | Final image saved as JPG/WebP with an "AI-generated" tag in its metadata | P1 |
-| AI-10 | Use the image | Set as offer poster, submit as banner (goes to admin review), download, or share to WhatsApp | P1 |
+| AI-10 | Use the image | Add to an offer's photos (at most 3), submit as banner (goes to admin review), download, or share to WhatsApp | P1 |
 | AI-11 | Credit wallet | Balance split into monthly and purchased credits with expiry dates; full history of grants, purchases, spends and refunds | P1 |
 | AI-12 | Buy credit pack | Razorpay one-time payment; credits added only after payment signature is verified; GST invoice emailed | P1 |
 | AI-13 | Low-credit alert | Notify at \[N\] credits left and at zero | P1 |
@@ -425,45 +445,82 @@ One PostgreSQL database holds every table; locations are PostGIS points so radiu
 | Category | name, icon, sort\_order |  |
 | Shop | owner\_id, area\_id, category\_id, name, location (point), timings, photos, signboard\_photo, status (setting up, going live, live, paused, suspended), status\_reason, published\_at, went\_live\_at, delivery\_addon\_until, delivery\_enabled, delivery\_radius\_m, delivery\_fee, min\_order\_value, free\_delivery\_above, delivery\_time\_min/max, delivery\_hours, follower\_count | Visible only when live |
 | Plan / Subscription | limits; shop\_id, plan\_id, razorpay\_subscription\_id, status, current\_period\_end, delivery\_addon\_active |  |
-| Payment | for (subscription, banner), amount, gst, method, razorpay\_payment\_id, status, invoice\_url |  |
+| Payment | for (subscription, banner, event), amount, gst, method, razorpay\_payment\_id, status, invoice\_url |  |
 | Item | shop\_id, name, photo, category, price, offer\_price, in\_stock, is\_hidden | Offer items = offer\_price not null |
-| Offer | shop\_id, title, poster, discount\_type, discount\_value, terms, valid\_from, valid\_to, status, item\_ids |  |
+| Offer | shop\_id, title, images (1–3 Spaces keys in display order; the first is the cover), discount\_type, discount\_value, terms, valid\_from, valid\_to, status, item\_ids, like\_count | At least 1 and at most 3 images |
 | Coupon (template) | offer\_id, total\_limit, per\_user\_limit, claimed\_count, expires\_at | One per offer |
 | CouponClaim | coupon\_id, user\_id, code, qr\_payload, status (issued, redeemed, expired), redeemed\_by, redeemed\_at | Unique (coupon\_id, user\_id) |
 | Follow | user\_id, shop\_id, created\_at | Unique pair |
+| Like | user\_id, target\_type (offer, event), target\_id, created\_at | Unique (user\_id, target\_type, target\_id); like and unlike change the post's like\_count (`Offer.like_count`, `Event.like_count`) in the same transaction; deleted with the account |
 | Notification | user\_id, type, shop\_id, offer\_id, title, body, read\_at | Bell list |
 | PushSubscription | user\_id, fcm\_token, device, last\_seen | Browser push |
 | Order | shop\_id, user\_id, address (home delivery only), subtotal, delivery\_fee, total, payment\_method (cash on delivery), status, note |  |
 | OrderItem | order\_id, item\_id, name, price\_at\_order, quantity | Price copied at order time |
 | OrderStatusEvent | order\_id, status, actor\_id, reason, created\_at | Drives the order timeline |
 | Banner | shop\_id, area\_id, image, starts\_at, ends\_at, status |  |
-| ShopEvent | shop\_id, user\_or\_device\_id, type (visit, coupon\_click, item\_click, follow, claim, redeem, order), ref\_id, created\_at | Raw events, partitioned by month |
-| ShopDailyStats | shop\_id, date, followers, visitors, coupon\_clicks, item\_clicks, buyers, orders, redemptions | Rolled up from ShopEvent; feeds the charts |
+| ShopEvent | shop\_id, user\_or\_device\_id, type (visit, like, share, coupon\_click, item\_click, follow, claim, redeem, order), ref\_id, created\_at | Raw events, partitioned by month |
+| ShopDailyStats | shop\_id, date, followers, visitors, likes, shares, coupon\_clicks, item\_clicks, buyers, orders, redemptions | Rolled up from ShopEvent; feeds the charts |
 | SupportTicket / ActivityLog | as in v1.0 |  |
-| CreatorVideo | user\_id, by\_shop (true when posted from the shop dashboard, S-20), platform (youtube; instagram in Phase 2), external\_id, title, thumbnail\_url, channel\_name, caption, location (point), place\_name, area\_id, shop\_id (optional tag), status (live, hidden, removed, unavailable), report\_count, checked\_at, created\_at | Unique (platform, external\_id); GiST index on location; deleted with the account |
-| Report | reporter\_id, target\_type (shop, offer, coupon, item, video), target\_id, reason, note, photo, status (open, dismissed, actioned), handled\_by, handled\_at | One open report per user per target; 3 open reports from different users pause the shop |
+| CreatorVideo | user\_id, by\_shop (true when posted from the shop dashboard, S-20), platform (youtube; instagram in Phase 2), external\_id, title, thumbnail\_url, channel\_name, caption, location (point), place\_name, area\_id, shop\_id (optional tag), status (live, hidden, removed, unavailable), report\_count, checked\_at, created\_at | Unique (platform, external\_id); GiST index on location; deleted with the account; `hidden` is set only by a manager |
+| Event | user\_id, shop\_id (optional tag of the poster's own shop), title, description, starts\_at, ends\_at, location (point), place\_name, area\_id, images (1–3 Spaces keys in display order), status (draft, live, paused, ended, removed), payment\_id, price\_paid, like\_count, report\_count, went\_live\_at, created\_at | GiST index on location; live only after a verified payment; deleted with the account (its Payment row is kept) |
+| Report | reporter\_id, target\_type (shop, offer, coupon, item, video, event), target\_id, reason, note, photo, status (open, dismissed, actioned), handled\_by, handled\_at | One open report per user per target. Reports never pause, hide or remove anything by themselves: the 3rd different user with an open report on a shop, video or event alerts the managers, and only a manager or above acts (A-11, A-11a, A-11b) |
 
 ### Rules the API enforces
 
-- Radius search returns only live shops, live offers, active coupons and active banners within at most 30 km, nearest first.
+- Radius search returns only live shops, live offers, active coupons and active banners within at most 30 km. Offers and events are ordered by score (Feed ranking, below); shops and videos nearest first.
 - Plan limits are checked every time a shop adds an offer, item, coupon or banner.
 - Claiming is one row per user per coupon; redeeming is one atomic update, so a second scan fails.
+- Every offer has 1 to 3 images; an offer with none can't be created or saved (`OFFER_IMAGE_REQUIRED`).
+- A user likes a post (offer or event) at most once (unique row); like and unlike update the post's `like_count` in the same transaction; owners and staff can't like their own shop's offers, and posters can't like their own events.
 - A shop can only redeem coupons and see orders that belong to it.
 - Every order status change writes an OrderStatusEvent; status can only move forward along the allowed path.
 - Item price is copied into OrderItem, so later price edits never change an existing order.
 - Visitors are counted once per user or device per shop per day.
-- Creator videos use the same radius search as shops (at most 30 km, nearest first, cached 60 s) and return only `live` videos; a YouTube video can be posted once; a daily job re-checks videos with YouTube and marks deleted or private ones `unavailable`; 3 open reports from different users hide a video.
+- Creator videos use the same radius search as shops (at most 30 km, nearest first, cached 60 s) and return only `live` videos; a YouTube video can be posted once; a daily job re-checks videos with YouTube and marks deleted or private ones `unavailable`; reports never hide a video by themselves; only a manager or above hides or removes it.
+- Events use the same radius search as offers (at most 30 km, cached 60 s) and return only `live` events that haven't ended. An event goes live only after its payment is verified, has 1 to 3 images and a place inside an active area, and ends at most \[30\] days after it was posted. Reports never pause an event by themselves; only a manager or above pauses or removes it.
+
+### Feed ranking
+
+The offers feed (U-05), offer search and the events feed (U-30) show the most popular nearby posts first (U-34). The server takes the posts inside the user's radius (at most 30 km) and gives each one a score; the highest score comes first.
+
+**score = (likes + 1) × nearness × freshness × premium**
+
+| Part | Formula | Effect |
+| --- | --- | --- |
+| Likes | likes + 1 | More likes, higher score; the +1 lets a post with no likes still rank |
+| Nearness | 1 ÷ (1 + km ÷ 5) | 1 next to the user, 0.71 at 2 km, 0.5 at 5 km, 0.33 at 10 km, 0.14 at 30 km |
+| Freshness | 1 ÷ (1 + days ÷ 7) | 1 on the day the post goes live, 0.5 after a week, 0.19 after a month |
+| Premium | ×1.5 for offers from Premium shops, otherwise ×1 | Premium wins when likes are close but can't buy the top spot: a Premium offer with 0 likes still ranks below an offer with 1 like at the same distance and age. Events never get it, since every event pays the same price |
+
+Example, all posts seen at the same moment:
+
+| Post | Likes | Distance | Age | Score | Order |
+| --- | --- | --- | --- | --- | --- |
+| A | 10 | 2 km | 1 day | 11 × 0.71 × 0.88 = 6.9 | 1st |
+| B | 2 | 500 m | today | 3 × 0.91 × 1 = 2.7 | 2nd |
+| C | 15 | 1 km | 30 days | 16 × 0.83 × 0.19 = 2.5 | 3rd |
+| D | 12 | 28 km | 1 day | 13 × 0.15 × 0.88 = 1.7 | 4th |
+| E | 0 | 300 m | today | 1 × 0.94 × 1 = 0.9 | 5th |
+
+The more-liked post A comes before the nearer post B, but a post far away (D) or a month old (C) no longer stays on top on likes alone.
+
+- Distance is measured from the user's location to the shop's pin (offers) or the event's place. Age counts from when the post went live: an offer from the later of its publish time and its valid-from date, an event from its verified payment.
+- Equal scores: nearer first, then newer.
+- 5 km, 7 days and ×1.5 are settings the super admin can change in A-09 (written to the activity log); no code change is needed.
+- The server computes the score for the posts in the radius. The ranked list for a rounded location (about 1 km), radius and filters is cached for 60 seconds and pages of 20 are served from it, so posts don't jump or repeat while scrolling; new likes move a post within a minute.
+- Users can switch the sort to Nearest or Newest (U-07). The shops list (U-06) and the videos feed (U-24) stay nearest first.
+- Offer banners (U-04) rotate with Premium shops' banners first, then by the score of the offer they open.
 
 ## 11. Non-functional requirements
 
 | Area | Requirement |
 | --- | --- |
-| Performance | Radius feed under 500 ms server time at the 95th percentile for 30 km; first page load under 3 s on a mid-range Android on 4G; images served from CDN as WebP in 3 sizes |
+| Performance | Radius feed (including the score order) under 500 ms server time at the 95th percentile for 30 km; first page load under 3 s on a mid-range Android on 4G; images served from CDN as WebP in 3 sizes |
 | Capacity at launch | 10,000 monthly active users, 500 shops, 50 requests a second at peak, with no code change |
 | Scale path | 10× traffic by adding API servers and resizing the database, with no rewrite (section 12) |
 | Notifications | A new offer reaches the in-app bell of all followers within 1 minute; push sent in batches |
 | Availability | 99.5% monthly uptime; browsing works even if SMS, push or payments are down |
-| Security | OTP login, short-lived access tokens with refresh, server-side role checks, rate limits on OTP, follow, claim and order; database and cache reachable only on the private network |
+| Security | OTP login, short-lived access tokens with refresh, server-side role checks, rate limits on OTP, follow, like, claim and order; database and cache reachable only on the private network |
 | Payments | Card and UPI data handled only by Razorpay; every webhook verified by signature and processed once |
 | Privacy | Data hosted in India (Bengaluru); consent, privacy policy and account deletion per the Digital Personal Data Protection Act, 2023; phone numbers shown to shops only for their own orders |
 | Devices | Android 9+ Chrome, iOS 16.4+ Safari (needed for web push from the home-screen app), latest desktop Chrome, Edge, Safari, Firefox; 360 px to 1920 px wide |
@@ -492,7 +549,7 @@ Browsers load pages through Cloudflare and images straight from the Spaces CDN. 
 | Files | DigitalOcean Spaces with built-in CDN | Photos, posters, banners, invoices |
 | Edge | Cloudflare (free plan) | DNS, SSL, firewall, caching of static files |
 | Login | SMS OTP via MSG91, email OTP via a transactional email service, Sign in with Google (Google Identity Services), JWT access + refresh tokens |  |
-| Payments | Razorpay Subscriptions and Payments | Plans and banner slots |
+| Payments | Razorpay Subscriptions and Payments | Plans, banner slots and event posts |
 | Maps | Browser geolocation, Google Maps JavaScript API and Places |  |
 | Push | Firebase Cloud Messaging web push | Follower notifications, new-order alerts |
 | Deploy and monitor | Docker, GitHub Actions, container registry, DigitalOcean Monitoring, Sentry, UptimeRobot |  |
@@ -500,7 +557,7 @@ Browsers load pages through Cloudflare and images straight from the Spaces CDN. 
 ### Design rules that make it scale
 
 1. **Stateless app servers.** No sessions or files on a server: tokens live in the browser, files in Spaces, shared state in Valkey. Any server can answer any request, so a second server behind the load balancer doubles capacity.
-2. **Radius search inside the database.** Locations are `geography(Point, 4326)` columns with a GiST index; queries use `ST_DWithin` with the radius capped at 30,000 m, ordered by distance and paginated. Results for a rounded location (about 1 km) and radius are cached in Valkey for 60 seconds.
+2. **Radius search inside the database.** Locations are `geography(Point, 4326)` columns with a GiST index; queries use `ST_DWithin` with the radius capped at 30,000 m; then the offers and events feeds are ordered by score (section 10, Feed ranking), shops and videos by distance. The ordered results for a rounded location (about 1 km), radius and filters are cached in Valkey for 60 seconds, and pages are served from that cached list.
 3. **Uploads go straight to Spaces.** The API issues a short-lived pre-signed URL, the browser uploads directly, and the worker makes WebP sizes; pages load images from the CDN.
 4. **Slow work goes to the queue.** Follower notifications, push, SMS, email, image processing, rollups and each shop's go-live 1 hour after publishing run on the worker, so the API answers fast; a shop with 5,000 followers is notified in batches of 500.
 5. **Events in, rollups out.** Visits and clicks are written to ShopEvent in batches; a job rolls them into ShopDailyStats every 15 minutes; dashboard charts read only the rollup.
@@ -559,7 +616,7 @@ Droplet backups are not bought: app and worker servers hold no data and are rebu
 | --- | --- | --- | --- |
 | MSG91 (SMS) | Phone OTP, order alerts to shops | Register the company as a principal entity on a DLT portal on **day 1**, then a 6-letter sender ID (e.g. ADSAPP) and the OTP template; link the DLT IDs in MSG91. 6-digit OTP, 5-minute expiry, max 3 per number per 10 minutes. Until DLT is approved, email OTP is the fallback | About ₹0.15–0.25 per SMS + GST; DLT entity fee on some portals about ₹5,000 + GST ([1](https://echai.ventures/d2c/d2c-whatsapp-sms/which-sms-marketing-platform-should-a-small-business-use), [2](https://richautomate.in/blog/sms-api-pricing-india-2026)) |
 | Transactional email (Amazon SES Mumbai or Brevo) | Email OTP, invoices, order and approval emails | Verify the domain with SPF, DKIM and DMARC; send from `no-reply@adsapp.in`; keep transactional mail separate from any marketing | About ₹0–500 a month at pilot volume |
-| Razorpay | Plan subscriptions, banner payments | Complete company KYC from day 1; build in test mode; create plans through the Subscriptions API; webhook to `/webhooks/razorpay` with a secret; verify every signature; switch keys to live after KYC | Per-payment fee + GST, billed by Razorpay |
+| Razorpay | Plan subscriptions, banner and event payments | Complete company KYC from day 1; build in test mode; create plans through the Subscriptions API; webhook to `/webhooks/razorpay` with a secret; verify every signature; switch keys to live after KYC | Per-payment fee + GST, billed by Razorpay |
 | Google Maps Platform | Map view, place search, address autocomplete | Use browser geolocation for "my location"; separate browser and server keys; restrict the browser key to Adsapp domains and only Maps JavaScript and Places; set daily quotas and a budget alert; cache geocoding results | Free monthly usage, then per request |
 | Firebase Cloud Messaging | Browser push to followers and shops | Create a project and web app, add the VAPID key and a service worker to the PWA, store tokens in PushSubscription, delete tokens that fail. On iPhone, push works only after the user adds Adsapp to the Home Screen | Free |
 | YouTube (oEmbed + embedded player) | Creator videos (U-24, U-25) | Check pasted links with `https://www.youtube.com/oembed?url=…&format=json` (no API key; send the Short as a `watch?v=` URL); play with `https://www.youtube-nocookie.com/embed/<id>` in a 9:16 iframe loaded only on tap; allow that domain in the CSP `frame-src`; follow YouTube's embed terms (no hiding the YouTube branding) | Free |
@@ -625,9 +682,14 @@ Work runs in parallel from day 3; staging gets a working build every evening, an
 | iPhone push needs the Home Screen app | Some iOS users miss alerts | In-app bell always works; prompt to add to Home Screen; native app in Phase 2 |
 | Sudden traffic growth | Slow feed, higher bills | Feed cache, rate limits, the scaling stages in section 12, monthly cost report |
 | Fake or wrong shop listings, since shops go live without admin confirmation | Misleading offers and coupons; users lose trust | Verified phone and email (OTP), map pin, report button (the 3rd reporter alerts the managers), daily spot checks of new shops |
-| Offensive, spam or reposted creator videos | Users and shops lose trust; legal exposure as a platform hosting user posts | Login required to post; \[5\] posts per user per day; each video once; report button with auto-hide at 3 reports; moderation queue (A-11a); creators who break the rules lose posting; YouTube's player always shows the real channel |
-| IT Rules 2021 (intermediary duties for user posts) | Legal risk | Publish a grievance officer and contact in the app; acknowledge complaints and remove unlawful content within the legal time limits; keep moderation records in the activity log; legal review before launch |
+| Offensive, spam or reposted creator videos | Users and shops lose trust; legal exposure as a platform hosting user posts | Login required to post; \[5\] posts per user per day; each video once; report button; the 3rd reporter alerts the managers, who check the video and hide or remove it (A-11a); creators who break the rules lose posting; YouTube's player always shows the real channel |
+| IT Rules 2021 (intermediary duties for user posts) | Legal risk | Publish a grievance officer and contact in the app; acknowledge complaints and remove unlawful content within the legal time limits; since reports never take anything down by themselves, managers check the report queues every day and act on a 3rd-report alert at once; keep moderation records in the activity log; legal review before launch |
 | False reports from competitors | Genuine shops paused | Only OTP-verified users can report; one report per user per shop; 3 different users alert the managers, and only a manager or above pauses a shop; repeat false reporters lose the report option |
+| Fake likes from friends or fake accounts | Misleading like counts; posts pushed up the feed | Only OTP-verified users can like; one like per user per post; owners and staff can't like their own shop's offers, and posters can't like their own events; rate limit on likes; likes are only one part of the score (distance and age count too) |
+| Offensive or fake events, with photos uploaded by users | Users lose trust; legal exposure for hosting user photos | Login and payment needed to post; report button on every event; managers check every report (A-11b) and remove unlawful content within the IT Rules time limits; posters who break the rules lose posting |
+| Shops use cheap events as long-running adverts | Fewer shops buy plans or banners | An event stays up at most \[30\] days; the super admin sets the event price |
+| Offer photos, likes, shares and paid events added on 24 November, after the day-3 scope freeze | 3 December launch at risk | Events reuse the video feed's radius search, the report flow and Razorpay one-time payments; progress checked at the day-14 demo |
+| Shops with no good photo can't post an offer | Fewer offers at launch | The phone camera opens straight from the offer form; the field team helps the first shops; the AI Studio makes offer images in Phase 2 |
 
 ### Open questions for the company (needed by day 3)
 
@@ -641,6 +703,7 @@ Work runs in parallel from day 3; staging gets a working build every evening, an
 - [ ] Who is the super admin (one person), and how many admins, managers and support staff are needed?
 - [ ] Legal review of the terms of use and privacy policy (and, for Phase 2, the AI content label).
 - [ ] Shop videos (S-20): how many per plan, and should Free shops get any? Creator videos: daily post limit per user (5 assumed); who is the grievance officer under the IT Rules; should owners be able to tag only their own shop or any shop?
+- [ ] Paid events: price per event; the most days an event can stay up (30 assumed); refund rule (assumed: refund only when a paid event fails to go live, not when the poster deletes it or a manager removes it).
 
 ### Sign-off
 

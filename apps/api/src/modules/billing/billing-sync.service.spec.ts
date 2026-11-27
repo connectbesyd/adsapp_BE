@@ -70,7 +70,7 @@ describe('BillingSyncService (S-04, S-18)', () => {
     expect(notifier.notify).toHaveBeenCalled();
   });
 
-  it('a lapse drops to Free and pauses live offers (Free is a listing only)', async () => {
+  it('a lapse drops to Free and pauses live offers (offers need a paid plan)', async () => {
     shop = { planCode: 'basic', deliveryAddonUntil: null };
     subs = [paid('basic', -1)];
     await expect(service.sync('s1')).resolves.toMatchObject({ from: 'basic', to: 'free' });

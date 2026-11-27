@@ -61,7 +61,7 @@ describe('ShopDeliveryService: settings only after buying the Delivery add-on', 
     await expect(error(service.update('s1', settings))).resolves.toMatchObject({
       code: ErrorCode.DELIVERY_ADDON_REQUIRED,
     });
-    shop = base({ planCode: 'free' });
+    shop = base({ planCode: 'basic' });
     deliveryAddonAllowed = false;
     await expect(error(service.update('s1', settings))).resolves.toEqual({
       code: ErrorCode.DELIVERY_ADDON_REQUIRED,

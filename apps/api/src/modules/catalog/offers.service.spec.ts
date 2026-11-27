@@ -32,9 +32,10 @@ describe('OffersService (S-08, S-09)', () => {
     offerItem: { deleteMany: jest.fn() },
     coupon: { update: jest.fn(), create: jest.fn() },
     item: { count: jest.fn() },
+    $queryRaw: jest.fn(),
   };
   const prisma = { ...db, $transaction: jest.fn((fn: (tx: typeof db) => unknown) => fn(db)) };
-  const limits = { assertCanAdd: jest.fn() };
+  const limits = { assertCanAdd: jest.fn(), assertOffersAllowed: jest.fn() };
   const notifier = { announceOffer: jest.fn() };
   const service = new OffersService(
     prisma as unknown as PrismaService,
@@ -77,9 +78,20 @@ describe('OffersService (S-08, S-09)', () => {
   });
 
   it('needs a paid plan to create an offer', async () => {
-    limits.assertCanAdd.mockRejectedValueOnce(new Error('PLAN_LIMIT_REACHED'));
+    limits.assertOffersAllowed.mockRejectedValueOnce(new Error('PLAN_LIMIT_REACHED'));
     await expect(service.create('s1', input)).rejects.toThrow('PLAN_LIMIT_REACHED');
     expect(db.offer.create).not.toHaveBeenCalled();
+  });
+
+  it('a draft takes no live-offer slot; publishing checks the limit', async () => {
+    db.offer.create.mockResolvedValue(row());
+    await service.create('s1', input);
+    expect(limits.assertCanAdd).not.toHaveBeenCalled();
+
+    limits.assertCanAdd.mockRejectedValueOnce(new Error('PLAN_LIMIT_REACHED'));
+    await expect(service.publish('s1', 'o1')).rejects.toThrow('PLAN_LIMIT_REACHED');
+    expect(limits.assertCanAdd).toHaveBeenCalledWith(db, 's1', 'offer');
+    expect(db.offer.update).not.toHaveBeenCalled();
   });
 
   it('links items only for shops that take orders; free-item offers can use text instead', async () => {
@@ -113,6 +125,20 @@ describe('OffersService (S-08, S-09)', () => {
     ).resolves.toBeDefined();
   });
 
+  it('locks the coupon (busy lock) before checking for claims, so a claim at the same moment waits', async () => {
+    offer = row({ status: 'active', coupon: coupon() });
+    await service.replace('s1', 'o1', { ...input, title: 'New title' });
+    await service.setCoupon('s1', 'o1', { totalLimit: 100, expiresAt: input.validTo });
+    expect(db.$queryRaw).toHaveBeenCalledTimes(2);
+    const [sql, ...values] = db.$queryRaw.mock.calls[0] as [string[], ...unknown[]];
+    expect(sql.join('?')).toContain('FOR UPDATE');
+    expect(values).toEqual(['o1', 's1']);
+    const locks = db.$queryRaw.mock.invocationCallOrder;
+    const reads = db.offer.findFirst.mock.invocationCallOrder;
+    expect(locks[0]).toBeLessThan(reads[0]!);
+    expect(locks[1]).toBeLessThan(reads[1]!);
+  });
+
   it('after the first claim the coupon limit can only go up, and the expiry is fixed', async () => {
     offer = row({ status: 'active', coupon: coupon() });
     await expect(
@@ -136,6 +162,18 @@ describe('OffersService (S-08, S-09)', () => {
     expect(db.coupon.create).toHaveBeenCalledWith({
       data: { offerId: 'o1', shopId: 's1', totalLimit: 20, expiresAt: input.validTo },
     });
+  });
+
+  it("can't switch on a coupon a manager removed (A-11)", async () => {
+    offer = row({
+      status: 'active',
+      coupon: coupon({ isActive: false, lockedAt: null, removedAt: new Date() }),
+    });
+    await expect(errorCode(service.setCoupon('s1', 'o1', { totalLimit: 20 }))).resolves.toBe(
+      ErrorCode.CONTENT_REMOVED,
+    );
+    expect(db.coupon.update).not.toHaveBeenCalled();
+    expect(db.coupon.create).not.toHaveBeenCalled();
   });
 
   it('refuses a coupon that outlives its offer', async () => {

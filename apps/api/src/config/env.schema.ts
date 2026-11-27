@@ -39,8 +39,8 @@ const secret = z.string().min(16);
 export const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'staging', 'production']).default('development'),
-    PORT: z.coerce.number().int().positive().default(4000),
-    CORS_ORIGINS: csv('http://localhost:3000,http://localhost:3001'),
+    PORT: z.coerce.number().int().positive().default(4001),
+    CORS_ORIGINS: csv('http://localhost:3100,http://localhost:3101'),
     /** Show /docs (Swagger). Unset: on in development and test, off in staging and production. */
     DOCS_ENABLED: z
       .enum(['true', 'false'])
@@ -94,9 +94,9 @@ export const envSchema = z
     ADMIN_IDLE_TIMEOUT: duration.default(30 * 60),
 
     /** Admin panel base URL, for invite and password-reset links (A-02). */
-    ADMIN_APP_URL: z.url().default('http://localhost:3001'),
+    ADMIN_APP_URL: z.url().default('http://localhost:3101'),
     /** Web app base URL, for push notification links and invoice emails. */
-    WEB_APP_URL: z.url().default('http://localhost:3000'),
+    WEB_APP_URL: z.url().default('http://localhost:3100'),
 
     /** Seller details printed on GST invoices (S-04). */
     INVOICE_SELLER_NAME: z.string().min(1).default('Adsapp'),

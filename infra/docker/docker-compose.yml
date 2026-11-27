@@ -93,7 +93,7 @@ services:
       S3_ENDPOINT: http://seaweedfs:8333
       SMTP_HOST: mailpit
     ports:
-      - '4000:4000'
+      - '4001:4001'
     depends_on:
       postgres:
         condition: service_healthy

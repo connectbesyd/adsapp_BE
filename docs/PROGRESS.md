@@ -38,11 +38,11 @@ All checks pass: typecheck, lint, build and 303 unit tests. Every flow below was
 4. **Orders are home delivery only, and only with the Delivery add-on.** There are no pickup orders. Delivery settings appear only after the shop buys the add-on, and only billing switches it on (no manual switch; the super admin can grant it). When the add-on ends, the settings are kept but paused.
    **Store items are only for shops that take orders** (add-on active and delivery on). Other shops publish offers and coupons only, naming the items in the offer text. If a shop stops taking orders, its items are kept but hidden from customers and can't be edited until it takes orders again.
 5. **How plan limits are counted:**
-   - Plain store items are unlimited for shops that take orders.
-   - "Offer items" are visible items with an offer price at the same time (Free 0, Basic 20, Premium 80).
+   - "Live offer posts" are offers published and not yet ended at the same time (Free 0, Basic 20, Premium 80). Drafts and paused offers don't count.
+   - Store items are unlimited for shops that take orders, with or without an offer price.
    - "Coupons" are coupons switched on and not expired at the same time (Free 0, Basic 3, Premium 3).
    - Offers need a paid plan.
-   - Limits are checked when something is created, published or switched on.
+   - Limits are checked when something is published or switched on.
 6. **After the first coupon is claimed:**
    - The offer's discount, terms and dates, and the coupon's expiry, are locked.
    - The coupon limit can only be raised.
@@ -131,7 +131,7 @@ The owner and staff can use all of these.
 | Endpoint | What it does |
 | --- | --- |
 | `GET /shop/items` | All items, hidden ones too, offer items first, plus `itemsEnabled` (false = the shop takes no delivery orders: items are read-only and hidden from customers) |
-| `POST /shop/items`, `PUT /shop/items/:id` | Shops that take orders only (else `ITEMS_NEED_ORDERS`). Add or edit an item. Hide with `isHidden`; in stock on or off with `inStock`. An offer price makes it an offer item |
+| `POST /shop/items`, `PUT /shop/items/:id` | Shops that take orders only (else `ITEMS_NEED_ORDERS`). Add or edit an item. Hide with `isHidden`; in stock on or off with `inStock`. An offer price lists it first (not limited by the plan) |
 | `POST /shop/items/import` | Bulk add: the web app reads the CSV and sends up to 200 rows. All are added or none |
 | `POST /shop/catalog/uploads` | Pre-signed upload for an item photo or offer poster |
 | `GET /shop/offers` | Offers, newest first, with their state: draft, scheduled, live, paused, expired, ended or removed |
@@ -189,11 +189,11 @@ Shop owner only (staff can't see billing).
 | Endpoint | What it does |
 | --- | --- |
 | `GET /plans` | Public: plans with prices excl. and incl. GST, limits, the add-on price, `paymentsEnabled` |
-| `GET /shop/billing` | Current plan, the subscription giving it, the Delivery add-on, limits used (offer items, coupons, staff) |
+| `GET /shop/billing` | Current plan, the subscription giving it, the Delivery add-on, limits used (live offers, coupons, staff) |
 | `POST /shop/billing/subscribe { plan }` | Basic or Premium: creates the Razorpay subscription and returns what Checkout needs (`razorpaySubscriptionId`, `keyId`, amount) |
-| `POST /shop/billing/delivery-addon` | The same for the Delivery add-on (Basic or Premium only) |
+| `POST /shop/billing/delivery-addon` | The same for the Delivery add-on (any plan, Free included; separate from the plan) |
 | `POST /shop/billing/verify` | Checkout's `razorpayPaymentId`, `razorpaySubscriptionId`, `razorpaySignature`: signature checked, subscription read back from Razorpay, plan starts |
-| `POST /shop/billing/cancel`, `/delivery-addon/cancel` | Stop renewing; runs to the end of the paid month |
+| `POST /shop/billing/cancel`, `/delivery-addon/cancel` | Stop renewing; runs to the end of the paid month. Each cancels only its own subscription (cancelling the plan keeps the add-on) |
 | `GET /shop/billing/payments`, `GET …/payments/:id/invoice` | Payments with GST invoice numbers; the invoice as an HTML page |
 | `POST /webhooks/razorpay` | Razorpay only: signature-checked, stored by event id, processed once |
 
@@ -226,7 +226,7 @@ Every logged-in account (customers, owners, staff, admins).
 | `POST /notifications/push-tokens { token, device? }` | Save the browser's FCM token (moves to this account if it was another's) |
 | `POST /notifications/push-tokens/remove { token }` | On logout or push off |
 
-Sent: new offer / new coupon (followers), new order (owner + staff), order updates (customer), shop paused / suspended / restored / warned / content removed (owner), plan and add-on changes, payment failed (owner), report outcome (reporters), ticket replies, approval requests and decisions (admins). Push goes through FCM in batches of 500; tokens FCM reports as gone are deleted.
+Sent: new offer / new coupon (followers), new order (owner + staff), order updates (customer), shop paused / suspended / restored / warned / content removed (owner), plan and add-on changes, payment failed (owner), report outcome (reporters), ticket replies, approval requests and decisions (admins). Push goes through FCM in batches of 500; tokens FCM reports as gone are deleted. Read notifications are deleted 90 days after they were sent.
 
 ## Insights (S-14, S-15)
 
@@ -271,7 +271,7 @@ Customers and owners: `POST /tickets`, `GET /tickets`, `GET /tickets/:id`, `POST
 | `analytics.flush` | Every 10 s | Buffered events → `shop_events` |
 | `analytics.rollup` | Every 15 min | Daily shop and offer totals for yesterday and today |
 | `billing.expire` | Every 15 min | Ends lapsed plans and add-ons |
-| `maintenance.cleanup` | 03:00 India time | Activity log older than 1 year; sessions expired over a week ago |
+| `maintenance.cleanup` | 03:00 India time | Activity log older than 1 year; sessions expired over a week ago; read notifications older than 90 days (unread ones are kept) |
 
 ## Database changes
 

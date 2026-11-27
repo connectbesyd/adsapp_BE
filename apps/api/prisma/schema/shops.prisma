@@ -129,19 +129,21 @@ model ShopStaff {
 
 /// Store catalogue. An "offer item" is an item with offerPrice set (S-06, S-07).
 model Item {
-  id          String   @id @default(uuid(7)) @db.Uuid
-  shopId      String   @map("shop_id") @db.Uuid
+  id          String    @id @default(uuid(7)) @db.Uuid
+  shopId      String    @map("shop_id") @db.Uuid
   name        String
   description String?
   photo       String?
   category    String? // the shop's own grouping, e.g. "Sarees"
   price       Int // paise
-  offerPrice  Int?     @map("offer_price") // paise
-  inStock     Boolean  @default(true) @map("in_stock")
-  isHidden    Boolean  @default(false) @map("is_hidden")
-  sortOrder   Int      @default(0) @map("sort_order")
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  offerPrice  Int?      @map("offer_price") // paise
+  inStock     Boolean   @default(true) @map("in_stock")
+  isHidden    Boolean   @default(false) @map("is_hidden")
+  /// A manager removed this item (A-11): it stays hidden and the shop can't show it again.
+  removedAt   DateTime? @map("removed_at") @db.Timestamptz(3)
+  sortOrder   Int       @default(0) @map("sort_order")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   shop       Shop        @relation(fields: [shopId], references: [id], onDelete: Cascade)
   offers     OfferItem[]
@@ -232,6 +234,8 @@ model Coupon {
   lockedAt      DateTime? @map("locked_at") @db.Timestamptz(3)
   /// Followers were told about this coupon (S-10), so switching it on again never notifies twice.
   notifiedAt    DateTime? @map("notified_at") @db.Timestamptz(3)
+  /// A manager removed this coupon (A-11): it stays off and the shop can't switch it on again.
+  removedAt     DateTime? @map("removed_at") @db.Timestamptz(3)
   createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
