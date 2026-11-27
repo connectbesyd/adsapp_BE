@@ -4,6 +4,7 @@ import { QueueName } from '@adsapp/shared';
 import { AuthModule } from '../auth/auth.module';
 import { PlacesModule } from '../places/places.module';
 import { ShopController } from './shop.controller';
+import { ShopDeliveryService } from './shop-delivery.service';
 import { ShopLifecycleService } from './shop-lifecycle.service';
 import { ShopMediaService } from './shop-media.service';
 import { ShopProfileService } from './shop-profile.service';
@@ -14,7 +15,13 @@ import { StaffService } from './staff.service';
 @Module({
   imports: [AuthModule, PlacesModule, BullModule.registerQueue({ name: QueueName.SHOPS })],
   controllers: [ShopController, StaffController],
-  providers: [ShopProfileService, ShopLifecycleService, ShopMediaService, StaffService],
-  exports: [StaffService],
+  providers: [
+    ShopProfileService,
+    ShopLifecycleService,
+    ShopMediaService,
+    ShopDeliveryService,
+    StaffService,
+  ],
+  exports: [StaffService, ShopMediaService],
 })
 export class ShopsModule {}

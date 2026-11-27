@@ -18,7 +18,7 @@ import {
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
-import { ShopPermission, type StaffList, type StaffMember } from '@adsapp/shared';
+import { ShopPermission, type StaffCredentials, type StaffList } from '@adsapp/shared';
 import {
   CurrentShop,
   CurrentUser,
@@ -26,7 +26,7 @@ import {
   ShopAccess,
   type ShopAccessContext,
 } from '../auth/decorators';
-import { AddStaffDto, StaffListDto, StaffMemberDto } from './shops.dto';
+import { AddStaffDto, StaffCredentialsDto, StaffListDto } from './shops.dto';
 import { StaffService } from './staff.service';
 
 /** Staff logins (S-18): owner only. */
@@ -46,18 +46,34 @@ export class StaffController {
 
   @Post()
   @ApiOperation({
-    summary: 'Add a staff login by phone or email',
-    description: 'The staff member then logs in with that phone or email by OTP.',
+    summary: 'Create a staff login',
+    description:
+      'A shop-only login with no phone or email. Returns the login ID ("ravi@<shop slug>") and a temporary password, shown only this once: the owner hands them over, and the staff member logs in at POST /auth/staff/login and chooses their own password.',
   })
-  @ApiCreatedResponse({ type: StaffMemberDto })
+  @ApiCreatedResponse({ type: StaffCredentialsDto })
   @ApiForbiddenResponse({ description: 'PLAN_LIMIT_REACHED { resource, limit, plan }' })
-  @ApiConflictResponse({ description: 'STAFF_NOT_ELIGIBLE' })
+  @ApiConflictResponse({ description: 'STAFF_USERNAME_TAKEN { field: username }' })
   add(
     @CurrentShop() shop: ShopAccessContext,
     @CurrentUser() user: RequestUser,
     @Body() body: AddStaffDto,
-  ): Promise<StaffMember> {
+  ): Promise<StaffCredentials> {
     return this.staff.add(shop.shopId, user.id, body);
+  }
+
+  @Post(':staffId/reset-password')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'New temporary password (forgotten password)',
+    description:
+      'Unlocks the login, logs the staff member out everywhere, and asks for a new password at their next login.',
+  })
+  @ApiOkResponse({ type: StaffCredentialsDto })
+  resetPassword(
+    @CurrentShop() shop: ShopAccessContext,
+    @Param('staffId', new ParseUUIDPipe()) staffId: string,
+  ): Promise<StaffCredentials> {
+    return this.staff.resetPassword(shop.shopId, staffId);
   }
 
   @Delete(':staffId')

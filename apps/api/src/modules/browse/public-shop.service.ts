@@ -1,0 +1,274 @@
+import { HttpStatus, Injectable } from '@nestjs/common';
+import {
+  DEFAULT_PLAN_LIMITS,
+  deliveryHoursSchema,
+  discountLabel,
+  ErrorCode,
+  isDeliveringAt,
+  isOpenAt,
+  type Media,
+  type OfferPage,
+  type PublicItem,
+  type PublicOffer,
+  type PublicDelivery,
+  type PublicShop,
+  shopTakesOrders,
+  type ShopTimings,
+  shopTimingsSchema,
+} from '@adsapp/shared';
+import { AppError } from '../../common/errors/app-error';
+import type { Prisma } from '../../generated/prisma/client';
+import { PrismaService } from '../../infra/prisma/prisma.service';
+import { StorageService } from '../../infra/storage/storage.module';
+import { discountPercent } from '../catalog/catalog.mapper';
+
+const liveOfferWhere = (now: Date): Prisma.OfferWhereInput => ({
+  status: 'active',
+  validFrom: { lte: now },
+  validTo: { gt: now },
+});
+
+const offerInclude = {
+  coupon: true,
+  items: { select: { item: { select: { id: true, name: true, isHidden: true } } } },
+} satisfies Prisma.OfferInclude;
+
+type OfferRow = Prisma.OfferGetPayload<{ include: typeof offerInclude }>;
+
+/**
+ * The public shop page (U-08, U-09) and a shared offer (U-19). Only `live`
+ * shops and live offers are shown; anything else is NOT_FOUND. Logged-in
+ * visitors also see whether they follow the shop and which coupons they have.
+ */
+@Injectable()
+export class PublicShopService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly storage: StorageService,
+  ) {}
+
+  async shop(slug: string, userId?: string): Promise<PublicShop> {
+    const now = new Date();
+    const shop = await this.prisma.shop.findFirst({
+      where: { slug, status: 'live' },
+      include: {
+        category: { select: { slug: true, name: true } },
+        area: { select: { name: true } },
+        offers: {
+          where: liveOfferWhere(now),
+          orderBy: { publishedAt: 'desc' },
+          include: offerInclude,
+        },
+        items: { where: { isHidden: false }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] },
+      },
+    });
+    if (!shop) throw notFound('This shop is not on Adsapp right now.');
+
+    const [location, following, claimed] = await Promise.all([
+      this.location(shop.id),
+      userId
+        ? this.prisma.follow.findUnique({
+            where: { userId_shopId: { userId, shopId: shop.id } },
+            select: { userId: true },
+          })
+        : null,
+      this.claimedCoupons(userId, shop.offers),
+    ]);
+    const timings = parseTimings(shop.timings);
+    // Items are shown only while the shop takes orders (S-06); otherwise they stay hidden.
+    const itemsShown = await this.takesOrders(shop);
+
+    const items: PublicItem[] = (itemsShown ? shop.items : [])
+      .map((i) => ({
+        id: i.id,
+        name: i.name,
+        description: i.description,
+        category: i.category,
+        photo: this.media(i.photo),
+        price: i.price,
+        offerPrice: i.offerPrice,
+        discountPercent: discountPercent(i.price, i.offerPrice),
+        isOfferItem: i.offerPrice !== null,
+        inStock: i.inStock,
+      }))
+      // U-09: items on offer first.
+      .sort((a, b) => Number(b.isOfferItem) - Number(a.isOfferItem));
+
+    return {
+      id: shop.id,
+      slug: shop.slug,
+      name: shop.name,
+      description: shop.description,
+      category: shop.category,
+      areaName: shop.area?.name ?? null,
+      logo: this.media(shop.logo),
+      signboardPhoto: this.media(shop.signboardPhoto),
+      bannerImage: this.media(shop.bannerImage),
+      photos: shop.photos.map((k) => this.media(k)!),
+      location,
+      addressLine: shop.addressLine,
+      landmark: shop.landmark,
+      pincode: shop.pincode,
+      timings,
+      isOpenNow: isOpenAt(timings, now),
+      whatsapp: shop.whatsapp,
+      landline: shop.landline,
+      followerCount: shop.followerCount,
+      isFollowing: userId ? following !== null : null,
+      delivery: this.delivery(shop, itemsShown, timings, now),
+      offers: shop.offers.map((o) => this.offer(o, now, userId ? claimed : null, itemsShown)),
+      items,
+    };
+  }
+
+  async offerPage(offerId: string, userId?: string): Promise<OfferPage> {
+    const now = new Date();
+    const offer = await this.prisma.offer.findFirst({
+      where: { id: offerId, ...liveOfferWhere(now), shop: { status: 'live' } },
+      include: {
+        ...offerInclude,
+        shop: {
+          select: {
+            id: true,
+            slug: true,
+            name: true,
+            logo: true,
+            addressLine: true,
+            timings: true,
+            planCode: true,
+            deliveryAddonUntil: true,
+            deliveryEnabled: true,
+          },
+        },
+      },
+    });
+    if (!offer) throw notFound('This offer has ended or is not available.');
+    const itemsShown = await this.takesOrders(offer.shop);
+    const [location, claimed] = await Promise.all([
+      this.location(offer.shop.id),
+      this.claimedCoupons(userId, [offer]),
+    ]);
+    return {
+      ...this.offer(offer, now, userId ? claimed : null, itemsShown),
+      shop: {
+        id: offer.shop.id,
+        slug: offer.shop.slug,
+        name: offer.shop.name,
+        logo: this.media(offer.shop.logo),
+        addressLine: offer.shop.addressLine,
+        location,
+        isOpenNow: isOpenAt(parseTimings(offer.shop.timings), now),
+      },
+    };
+  }
+
+  private offer(
+    o: OfferRow,
+    now: Date,
+    claimed: Set<string> | null,
+    itemsShown: boolean,
+  ): PublicOffer {
+    const c = o.coupon;
+    const couponLive = c && c.isActive && c.expiresAt > now && c.claimedCount < c.totalLimit;
+    return {
+      id: o.id,
+      title: o.title,
+      poster: this.media(o.poster),
+      discountType: o.discountType,
+      discountLabel: discountLabel(o),
+      validFrom: o.validFrom.toISOString(),
+      validTo: o.validTo.toISOString(),
+      publishedAt: o.publishedAt?.toISOString() ?? null,
+      terms: o.terms,
+      items: (itemsShown ? o.items : [])
+        .filter((i) => !i.item.isHidden)
+        .map(({ item }) => ({ id: item.id, name: item.name })),
+      coupon:
+        c && (couponLive || claimed?.has(c.id))
+          ? {
+              id: c.id,
+              remaining: Math.max(0, c.totalLimit - c.claimedCount),
+              expiresAt: c.expiresAt.toISOString(),
+              claimed: claimed ? claimed.has(c.id) : null,
+            }
+          : null,
+    };
+  }
+
+  /** Whether the shop takes orders, so its items are shown (S-06). */
+  private async takesOrders(shop: {
+    planCode: 'free' | 'basic' | 'premium';
+    deliveryAddonUntil: Date | null;
+    deliveryEnabled: boolean;
+  }): Promise<boolean> {
+    const plan = await this.prisma.plan.findUnique({
+      where: { code: shop.planCode },
+      select: { deliveryAddonAllowed: true },
+    });
+    return shopTakesOrders(plan ?? DEFAULT_PLAN_LIMITS[shop.planCode], shop);
+  }
+
+  /** Delivery details while the shop takes delivery orders, else null. */
+  private delivery(
+    shop: {
+      deliveryRadiusM: number | null;
+      deliveryFee: number | null;
+      minOrderValue: number | null;
+      freeDeliveryAbove: number | null;
+      deliveryTimeMin: number | null;
+      deliveryTimeMax: number | null;
+      deliveryHours: unknown;
+    },
+    live: boolean,
+    timings: ShopTimings | null,
+    now: Date,
+  ): PublicDelivery | null {
+    if (!live || shop.deliveryRadiusM == null) return null;
+    const parsed = deliveryHoursSchema.safeParse(shop.deliveryHours);
+    const hours = parsed.success ? parsed.data : null;
+    return {
+      radiusM: shop.deliveryRadiusM,
+      fee: shop.deliveryFee ?? 0,
+      minOrderValue: shop.minOrderValue,
+      freeDeliveryAbove: shop.freeDeliveryAbove,
+      timeMinMinutes: shop.deliveryTimeMin,
+      timeMaxMinutes: shop.deliveryTimeMax,
+      hours,
+      deliversNow: isDeliveringAt(timings, hours, now),
+    };
+  }
+
+  /** Coupon ids among these offers that the user already claimed. */
+  private async claimedCoupons(
+    userId: string | undefined,
+    offers: OfferRow[],
+  ): Promise<Set<string>> {
+    const couponIds = offers.flatMap((o) => (o.coupon ? [o.coupon.id] : []));
+    if (!userId || couponIds.length === 0) return new Set();
+    const rows = await this.prisma.couponClaim.findMany({
+      where: { userId, couponId: { in: couponIds } },
+      select: { couponId: true },
+    });
+    return new Set(rows.map((r) => r.couponId));
+  }
+
+  private async location(shopId: string): Promise<{ lat: number; lng: number } | null> {
+    const rows = await this.prisma.$queryRaw<{ lat: number; lng: number }[]>`
+      SELECT ST_Y(location::geometry) AS lat, ST_X(location::geometry) AS lng
+      FROM shops WHERE id = ${shopId}::uuid AND location IS NOT NULL`;
+    return rows[0] ?? null;
+  }
+
+  private media(key: string | null): Media | null {
+    return key ? { key, url: this.storage.publicUrl(key) } : null;
+  }
+}
+
+function parseTimings(value: unknown) {
+  const parsed = shopTimingsSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
+}
+
+function notFound(message: string): AppError {
+  return new AppError(ErrorCode.NOT_FOUND, message, HttpStatus.NOT_FOUND);
+}

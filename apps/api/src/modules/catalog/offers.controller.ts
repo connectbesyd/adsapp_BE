@@ -1,0 +1,131 @@
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Put,
+} from '@nestjs/common';
+import {
+  ApiBearerAuth,
+  ApiConflictResponse,
+  ApiCreatedResponse,
+  ApiForbiddenResponse,
+  ApiOkResponse,
+  ApiOperation,
+  ApiTags,
+} from '@nestjs/swagger';
+import { type OwnerOffer, ShopPermission } from '@adsapp/shared';
+import { CurrentShop, ShopAccess, type ShopAccessContext } from '../auth/decorators';
+import { CouponInputDto, OfferInputDto, OwnerOfferDto, OwnerOfferListDto } from './catalog.dto';
+import { OffersService } from './offers.service';
+
+const id = () => new ParseUUIDPipe();
+
+/** Offers and their coupon (S-08, S-09). Owner and staff. */
+@ApiTags('shop dashboard / offers')
+@ApiBearerAuth()
+@ShopAccess(ShopPermission.MANAGE_CATALOG)
+@Controller('shop/offers')
+export class OffersController {
+  constructor(private readonly offers: OffersService) {}
+
+  @Get()
+  @ApiOperation({ summary: 'All offers, newest first, with their state and coupon' })
+  @ApiOkResponse({ type: OwnerOfferListDto })
+  async list(@CurrentShop() shop: ShopAccessContext): Promise<{ offers: OwnerOffer[] }> {
+    return { offers: await this.offers.list(shop.shopId) };
+  }
+
+  @Post()
+  @ApiOperation({
+    summary: 'Create an offer (as a draft). Needs a paid plan',
+    description: "A draft doesn't count against the plan's live offers; publishing does.",
+  })
+  @ApiCreatedResponse({ type: OwnerOfferDto })
+  @ApiForbiddenResponse({ description: 'PLAN_LIMIT_REACHED { resource: offer, limit: 0 } on Free' })
+  create(@CurrentShop() shop: ShopAccessContext, @Body() body: OfferInputDto): Promise<OwnerOffer> {
+    return this.offers.create(shop.shopId, body);
+  }
+
+  @Put(':id')
+  @ApiOperation({
+    summary: 'Edit an offer',
+    description: 'Once its coupon is claimed, only the title, poster and linked items can change.',
+  })
+  @ApiOkResponse({ type: OwnerOfferDto })
+  @ApiConflictResponse({ description: 'OFFER_LOCKED or OFFER_STATE_INVALID' })
+  replace(
+    @CurrentShop() shop: ShopAccessContext,
+    @Param('id', id()) offerId: string,
+    @Body() body: OfferInputDto,
+  ): Promise<OwnerOffer> {
+    return this.offers.replace(shop.shopId, offerId, body);
+  }
+
+  @Post(':id/publish')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Publish (draft or paused → active)',
+    description:
+      'Takes one of the plan\'s live-offer slots (Plan.maxOffers: Basic 20, Premium 80). Live = published and not past its end date; drafts, paused and ended offers don\'t count.',
+  })
+  @ApiOkResponse({ type: OwnerOfferDto })
+  @ApiForbiddenResponse({ description: 'PLAN_LIMIT_REACHED { resource: offer | coupon, limit }' })
+  publish(
+    @CurrentShop() shop: ShopAccessContext,
+    @Param('id', id()) offerId: string,
+  ): Promise<OwnerOffer> {
+    return this.offers.publish(shop.shopId, offerId);
+  }
+
+  @Post(':id/pause')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Pause a published offer' })
+  @ApiOkResponse({ type: OwnerOfferDto })
+  pause(
+    @CurrentShop() shop: ShopAccessContext,
+    @Param('id', id()) offerId: string,
+  ): Promise<OwnerOffer> {
+    return this.offers.pause(shop.shopId, offerId);
+  }
+
+  @Post(':id/end')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'End the offer for good (claimed coupons stay valid)' })
+  @ApiOkResponse({ type: OwnerOfferDto })
+  end(
+    @CurrentShop() shop: ShopAccessContext,
+    @Param('id', id()) offerId: string,
+  ): Promise<OwnerOffer> {
+    return this.offers.end(shop.shopId, offerId);
+  }
+
+  @Put(':id/coupon')
+  @ApiOperation({
+    summary: 'Switch the coupon on or change it',
+    description: 'One per user. After the first claim the limit can only go up.',
+  })
+  @ApiOkResponse({ type: OwnerOfferDto })
+  @ApiForbiddenResponse({ description: 'PLAN_LIMIT_REACHED { resource: coupon }' })
+  setCoupon(
+    @CurrentShop() shop: ShopAccessContext,
+    @Param('id', id()) offerId: string,
+    @Body() body: CouponInputDto,
+  ): Promise<OwnerOffer> {
+    return this.offers.setCoupon(shop.shopId, offerId, body);
+  }
+
+  @Delete(':id/coupon')
+  @ApiOperation({ summary: 'Switch the coupon off (claimed coupons stay valid)' })
+  @ApiOkResponse({ type: OwnerOfferDto })
+  disableCoupon(
+    @CurrentShop() shop: ShopAccessContext,
+    @Param('id', id()) offerId: string,
+  ): Promise<OwnerOffer> {
+    return this.offers.disableCoupon(shop.shopId, offerId);
+  }
+}

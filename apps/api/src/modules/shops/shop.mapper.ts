@@ -19,6 +19,7 @@ export function toOwnerShop(
   location: LatLng | null,
   card: ShopStatusCard,
   url: (key: string) => string,
+  delivery: { addonActive: boolean; live: boolean },
 ): OwnerShop {
   const media = (key: string | null): Media | null => (key ? { key, url: url(key) } : null);
   const timings = shopTimingsSchema.safeParse(shop.timings);
@@ -40,12 +41,10 @@ export function toOwnerShop(
     timings: timings.success ? timings.data : null,
     whatsapp: shop.whatsapp,
     landline: shop.landline,
-    pickupEnabled: shop.pickupEnabled,
-    deliveryEnabled: shop.deliveryEnabled,
-    deliveryRadiusM: shop.deliveryRadiusM,
-    deliveryFee: shop.deliveryFee,
-    minOrderValue: shop.minOrderValue,
     planCode: shop.planCode,
+    deliveryAddonActive: delivery.addonActive,
+    deliveryLive: delivery.live,
+    itemsEnabled: delivery.live,
     followerCount: shop.followerCount,
     statusCard: card,
     createdAt: shop.createdAt.toISOString(),

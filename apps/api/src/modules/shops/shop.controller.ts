@@ -3,12 +3,14 @@ import {
   ApiBearerAuth,
   ApiConflictResponse,
   ApiCreatedResponse,
+  ApiForbiddenResponse,
   ApiOkResponse,
   ApiOperation,
   ApiTags,
   ApiUnprocessableEntityResponse,
 } from '@nestjs/swagger';
 import {
+  type DeliverySettings,
   type OwnerShop,
   ShopPermission,
   type ShopStatusCard,
@@ -22,16 +24,18 @@ import {
   ShopAccess,
   type ShopAccessContext,
 } from '../auth/decorators';
+import { ShopDeliveryService } from './shop-delivery.service';
 import { ShopLifecycleService } from './shop-lifecycle.service';
 import { ShopMediaService } from './shop-media.service';
 import { ShopProfileService } from './shop-profile.service';
 import {
+  DeliverySettingsDto,
   OwnerShopDto,
   PublishShopDto,
   ShopBasicsDto,
   ShopContactDto,
+  ShopDeliveryDto,
   ShopLocationDto,
-  ShopOrdersDto,
   ShopPhotosDto,
   ShopStatusCardDto,
   ShopUploadDto,
@@ -51,6 +55,7 @@ export class ShopController {
     private readonly profile: ShopProfileService,
     private readonly lifecycle: ShopLifecycleService,
     private readonly media: ShopMediaService,
+    private readonly deliverySettings: ShopDeliveryService,
   ) {}
 
   @Post()
@@ -132,16 +137,32 @@ export class ShopController {
     return this.profile.updateContact(shop.shopId, body);
   }
 
-  @Put('orders')
+  @Get('delivery')
   @ShopAccess(ShopPermission.MANAGE_PROFILE)
   @ApiOperation({
-    summary: 'Wizard step 5 (Orders): pickup and delivery settings',
+    summary: 'Delivery add-on status and delivery settings',
     description:
-      'Saved on any plan; they apply only on a paid plan, and delivery only with the Delivery add-on.',
+      'addon.active = false: show "Buy the Delivery add-on" instead of the form. Orders are home delivery only.',
   })
-  @ApiOkResponse({ type: OwnerShopDto })
-  orders(@CurrentShop() shop: ShopAccessContext, @Body() body: ShopOrdersDto): Promise<OwnerShop> {
-    return this.profile.updateOrders(shop.shopId, body);
+  @ApiOkResponse({ type: DeliverySettingsDto })
+  delivery(@CurrentShop() shop: ShopAccessContext): Promise<DeliverySettings> {
+    return this.deliverySettings.get(shop.shopId);
+  }
+
+  @Put('delivery')
+  @ShopAccess(ShopPermission.MANAGE_PROFILE)
+  @ApiOperation({
+    summary: 'Save delivery settings (only with an active Delivery add-on)',
+    description:
+      'On/off, delivery hours, time to deliver, distance (max 30 km), fee, minimum order, free delivery above.',
+  })
+  @ApiOkResponse({ type: DeliverySettingsDto })
+  @ApiForbiddenResponse({ description: 'DELIVERY_ADDON_REQUIRED { availableOnPlan }' })
+  saveDelivery(
+    @CurrentShop() shop: ShopAccessContext,
+    @Body() body: ShopDeliveryDto,
+  ): Promise<DeliverySettings> {
+    return this.deliverySettings.update(shop.shopId, body);
   }
 
   @Post('uploads')

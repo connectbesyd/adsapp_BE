@@ -2,14 +2,16 @@ import { randomBytes } from 'node:crypto';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
+  DEFAULT_PLAN_LIMITS,
+  deliveryAddonActive,
   ErrorCode,
   type OwnerShop,
   type shopBasicsSchema,
   type shopContactSchema,
   type shopLocationSchema,
   ShopMediaKind,
-  type shopOrdersSchema,
   type shopPhotosSchema,
+  shopTakesOrders,
   ShopWizardStep,
 } from '@adsapp/shared';
 import type { z } from 'zod';
@@ -28,7 +30,6 @@ type Basics = z.output<typeof shopBasicsSchema>;
 type Location = z.output<typeof shopLocationSchema>;
 type Photos = z.output<typeof shopPhotosSchema>;
 type Contact = z.output<typeof shopContactSchema>;
-type Orders = z.output<typeof shopOrdersSchema>;
 
 /**
  * The shop details wizard (S-02) and, after publishing, the Shop profile page:
@@ -101,9 +102,20 @@ export class ShopProfileService {
       where: { id: shopId },
       include: ownerShopInclude,
     });
-    const location = await this.readLocation(shopId);
-    return toOwnerShop(shop, location, statusCard(shop, this.goLiveDelayMinutes), (key) =>
-      this.media.url(key),
+    const [location, plan] = await Promise.all([
+      this.readLocation(shopId),
+      this.prisma.plan.findUnique({
+        where: { code: shop.planCode },
+        select: { deliveryAddonAllowed: true },
+      }),
+    ]);
+    const live = shopTakesOrders(plan ?? DEFAULT_PLAN_LIMITS[shop.planCode], shop);
+    return toOwnerShop(
+      shop,
+      location,
+      statusCard(shop, this.goLiveDelayMinutes),
+      (key) => this.media.url(key),
+      { addonActive: deliveryAddonActive(shop), live },
     );
   }
 
@@ -145,10 +157,12 @@ export class ShopProfileService {
     return this.get(shopId);
   }
 
-  /** Step 3: the shop-front photo is required; the banner and gallery are optional. */
+  /** Step 3, optional: shop-front photo, banner and gallery. A missing one is cleared. */
   async updatePhotos(shopId: string, input: Photos): Promise<OwnerShop> {
     const current = await this.editable(shopId);
-    this.media.assertKey(shopId, ShopMediaKind.SIGNBOARD, input.signboardPhoto, 'signboardPhoto');
+    if (input.signboardPhoto) {
+      this.media.assertKey(shopId, ShopMediaKind.SIGNBOARD, input.signboardPhoto, 'signboardPhoto');
+    }
     if (input.bannerImage) {
       this.media.assertKey(shopId, ShopMediaKind.BANNER, input.bannerImage, 'bannerImage');
     }
@@ -156,7 +170,7 @@ export class ShopProfileService {
     for (const key of photos) this.media.assertKey(shopId, ShopMediaKind.PHOTO, key, 'photos');
 
     await this.save(shopId, current, ShopWizardStep.PHOTOS, {
-      signboardPhoto: input.signboardPhoto,
+      signboardPhoto: input.signboardPhoto ?? null,
       bannerImage: input.bannerImage ?? null,
       photos,
     });
@@ -170,19 +184,6 @@ export class ShopProfileService {
       timings: input.timings,
       whatsapp: input.whatsapp,
       landline: input.landline ?? null,
-    });
-    return this.get(shopId);
-  }
-
-  /** Step 5: pickup and delivery settings (used by orders on a paid plan). */
-  async updateOrders(shopId: string, input: Orders): Promise<OwnerShop> {
-    const current = await this.editable(shopId);
-    await this.save(shopId, current, ShopWizardStep.ORDERS, {
-      pickupEnabled: input.pickupEnabled,
-      deliveryEnabled: input.deliveryEnabled,
-      deliveryRadiusM: input.deliveryRadiusM ?? null,
-      deliveryFee: input.deliveryFee ?? null,
-      minOrderValue: input.minOrderValue ?? null,
     });
     return this.get(shopId);
   }

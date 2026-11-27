@@ -18,7 +18,6 @@ const statusSelect = {
   categoryId: true,
   areaId: true,
   addressLine: true,
-  signboardPhoto: true,
   timings: true,
   whatsapp: true,
   publishedAt: true,

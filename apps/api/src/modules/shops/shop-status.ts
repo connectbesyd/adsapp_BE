@@ -14,21 +14,19 @@ export interface ShopStatusFields {
   categoryId: string | null;
   areaId: string | null;
   addressLine: string | null;
-  signboardPhoto: string | null;
   timings: unknown;
   whatsapp: string | null;
   publishedAt: Date | null;
   wentLiveAt: Date | null;
 }
 
-/** Wizard fields still needed before "Publish my shop" (S-02). */
+/** Wizard fields still needed before "Publish my shop" (S-02). Photos are optional. */
 export function missingForPublish(shop: ShopStatusFields): ShopRequiredField[] {
   const missing: ShopRequiredField[] = [];
   if (!shop.name.trim()) missing.push(ShopRequiredField.NAME);
   if (!shop.categoryId) missing.push(ShopRequiredField.CATEGORY);
   // areaId is set only together with the pin (and the address line).
   if (!shop.areaId || !shop.addressLine) missing.push(ShopRequiredField.LOCATION);
-  if (!shop.signboardPhoto) missing.push(ShopRequiredField.SIGNBOARD_PHOTO);
   if (!shopTimingsSchema.safeParse(shop.timings).success) missing.push(ShopRequiredField.TIMINGS);
   if (!shop.whatsapp) missing.push(ShopRequiredField.WHATSAPP);
   return missing;
