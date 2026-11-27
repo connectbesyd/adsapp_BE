@@ -3,8 +3,17 @@ import { addDaysToDate, indiaDate, indiaDayStart } from '@adsapp/shared';
 import { PrismaService } from '../../../infra/prisma/prisma.service';
 
 /**
+ * After the worker was down, how many days back the rollup catches up. Kept
+ * small so one run stays short: the flush waits behind it on the same queue.
+ */
+export const CATCH_UP_DAYS = 7;
+
+/**
  * Fills the daily totals the insights charts read (S-14, S-15), every 15
  * minutes, for yesterday and today (India days), so late events still land.
+ * If the worker was down, it also recounts from the day before the last day
+ * that has totals (that day may be half counted), at most 7 days back, so the
+ * charts get no holes. Each day is recounted from scratch, so repeating is safe.
  *
  * Per shop and day: new followers, total followers, unique visitors, coupon
  * and item clicks (from events); claims, redemptions, orders and buyers (from
@@ -23,13 +32,39 @@ export class RollupService {
 
   async run(now = new Date()): Promise<{ days: string[] }> {
     const today = indiaDate(now);
-    const days = [addDaysToDate(today, -1), today];
+    const days = await this.daysToCount(today);
     for (const date of days) {
       await this.shopDay(date);
       await this.offerDay(date);
     }
     this.logger.debug(`Rolled up ${days.join(', ')}`);
     return { days };
+  }
+
+  /**
+   * Yesterday and today; after an outage, from the day before the last day
+   * with totals (it may have missed late events), but never more than
+   * CATCH_UP_DAYS back. Every published shop gets a row each day, so the
+   * latest date in shop_daily_stats is the last day the rollup counted.
+   */
+  private async daysToCount(today: string): Promise<string[]> {
+    const yesterday = addDaysToDate(today, -1);
+    const [row] = await this.prisma.$queryRaw<{ last: string | null }[]>`
+      SELECT to_char(max(date), 'YYYY-MM-DD') AS last FROM shop_daily_stats`;
+    let from = yesterday;
+    if (row?.last) {
+      const resume = addDaysToDate(row.last, -1);
+      const earliest = addDaysToDate(today, -CATCH_UP_DAYS);
+      if (resume < earliest) {
+        this.logger.warn(
+          `Totals stop at ${row.last}; catching up from ${earliest} only (${CATCH_UP_DAYS} days)`,
+        );
+      }
+      if (resume < from) from = resume < earliest ? earliest : resume;
+    }
+    const days: string[] = [];
+    for (let d = from; d <= today; d = addDaysToDate(d, 1)) days.push(d);
+    return days;
   }
 
   private async shopDay(date: string): Promise<void> {

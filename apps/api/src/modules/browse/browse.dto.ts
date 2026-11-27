@@ -1,0 +1,23 @@
+import {
+  bannerListSchema,
+  bannerQuerySchema,
+  browseQuerySchema,
+  feedPageSchema,
+  feedQuerySchema,
+  offerPageSchema,
+  publicShopSchema,
+  shopPageSchema,
+} from '@adsapp/shared';
+import { createZodDto } from 'nestjs-zod';
+
+// Query strings
+export class FeedQueryDto extends createZodDto(feedQuerySchema) {}
+export class BrowseQueryDto extends createZodDto(browseQuerySchema) {}
+export class BannerQueryDto extends createZodDto(bannerQuerySchema) {}
+
+// Responses (OpenAPI only)
+export class FeedPageDto extends createZodDto(feedPageSchema) {}
+export class ShopPageDto extends createZodDto(shopPageSchema) {}
+export class BannerListDto extends createZodDto(bannerListSchema) {}
+export class PublicShopDto extends createZodDto(publicShopSchema) {}
+export class OfferPageDto extends createZodDto(offerPageSchema) {}

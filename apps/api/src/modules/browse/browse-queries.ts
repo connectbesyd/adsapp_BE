@@ -1,0 +1,168 @@
+import { Prisma } from '../../generated/prisma/client';
+
+/**
+ * Radius queries (rule 1): ST_DWithin + ST_Distance on the GiST-indexed
+ * geography columns. Only parameterised Prisma.sql fragments, never strings.
+ * At most MAX_CANDIDATES rows come back; filtering on opening hours, ranking
+ * and paging happen in BrowseService.
+ */
+export const MAX_CANDIDATES = 1000;
+
+export interface Point {
+  lat: number;
+  lng: number;
+}
+
+export interface Filters {
+  category?: string;
+  q?: string;
+}
+
+export interface ShopColumns {
+  shop_id: string;
+  slug: string;
+  name: string;
+  logo: string | null;
+  address_line: string | null;
+  timings: unknown;
+  plan_code: string;
+  category_slug: string | null;
+  category_name: string | null;
+  lat: number;
+  lng: number;
+  distance_m: number;
+}
+
+export interface OfferRow extends ShopColumns {
+  offer_id: string;
+  title: string;
+  poster: string | null;
+  discount_type: 'percent' | 'flat' | 'buy_x_get_y' | 'free_item';
+  discount_value: number | null;
+  buy_qty: number | null;
+  get_qty: number | null;
+  valid_to: Date;
+  published_at: Date | null;
+  coupon_id: string | null;
+  coupon_remaining: number | null;
+  coupon_expires_at: Date | null;
+}
+
+export interface ShopRow extends ShopColumns {
+  signboard_photo: string | null;
+  follower_count: number;
+  went_live_at: Date | null;
+  live_offers: number;
+  live_coupons: number;
+}
+
+const point = (p: Point) =>
+  Prisma.sql`ST_SetSRID(ST_MakePoint(${p.lng}, ${p.lat}), 4326)::geography`;
+
+/** A coupon anyone can still claim. */
+const LIVE_COUPON = Prisma.sql`c.is_active AND c.expires_at > now() AND c.claimed_count < c.total_limit`;
+
+/**
+ * The shop takes orders, so its items are public (S-06): home delivery switched
+ * on, the Delivery add-on active, and a plan that allows the add-on (every plan
+ * by default, Free included, as when the plan row is missing).
+ */
+const ITEMS_SHOWN = Prisma.sql`s.delivery_enabled AND s.delivery_addon_until > now()
+  AND COALESCE((SELECT pl.delivery_addon_allowed FROM plans pl WHERE pl.code = s.plan_code), true)`;
+
+/** An offer that is published and inside its validity window (S-08 auto-expiry). */
+const LIVE_OFFER = Prisma.sql`o.status = 'active' AND o.valid_from <= now() AND o.valid_to > now()`;
+
+/**
+ * Live shops in the circle, plus category and search filters. Search matches
+ * the shop name, and either (feed) this offer's title or linked items, or
+ * (shops list) any live offer or visible item of the shop (U-07). Item names
+ * count only for shops that take orders, since only their items are public.
+ */
+function shopFilters(p: Point, radiusM: number, f: Filters, scope: 'offer' | 'shop'): Prisma.Sql {
+  const pattern = f.q ? `%${escapeLike(f.q)}%` : null;
+  const search = !pattern
+    ? Prisma.empty
+    : scope === 'offer'
+      ? Prisma.sql`AND (s.name ILIKE ${pattern} OR o.title ILIKE ${pattern}
+          OR (${ITEMS_SHOWN} AND EXISTS (SELECT 1 FROM offer_items oi JOIN items i ON i.id = oi.item_id
+                     WHERE oi.offer_id = o.id AND NOT i.is_hidden AND i.name ILIKE ${pattern})))`
+      : Prisma.sql`AND (s.name ILIKE ${pattern}
+          OR EXISTS (SELECT 1 FROM offers so WHERE so.shop_id = s.id AND so.status = 'active'
+                     AND so.valid_from <= now() AND so.valid_to > now() AND so.title ILIKE ${pattern})
+          OR (${ITEMS_SHOWN} AND EXISTS (SELECT 1 FROM items i WHERE i.shop_id = s.id
+                     AND NOT i.is_hidden AND i.name ILIKE ${pattern})))`;
+  return Prisma.sql`
+    s.status = 'live' AND s.location IS NOT NULL
+    AND ST_DWithin(s.location, ${point(p)}, ${radiusM})
+    ${f.category ? Prisma.sql`AND cat.slug = ${f.category}` : Prisma.empty}
+    ${search}`;
+}
+
+const shopColumns = (p: Point) => Prisma.sql`
+  s.id AS shop_id, s.slug, s.name, s.logo, s.address_line, s.timings, s.plan_code::text AS plan_code,
+  cat.slug AS category_slug, cat.name AS category_name,
+  ST_Y(s.location::geometry) AS lat, ST_X(s.location::geometry) AS lng,
+  ST_Distance(s.location, ${point(p)}) AS distance_m`;
+
+/** Live offers of live shops in the circle (U-05). */
+export function feedQuery(
+  p: Point,
+  radiusM: number,
+  f: Filters & { type: 'all' | 'offers' | 'coupons' },
+): Prisma.Sql {
+  const typeFilter =
+    f.type === 'coupons'
+      ? Prisma.sql`AND c.id IS NOT NULL AND ${LIVE_COUPON}`
+      : f.type === 'offers'
+        ? Prisma.sql`AND NOT (c.id IS NOT NULL AND ${LIVE_COUPON})`
+        : Prisma.empty;
+  return Prisma.sql`
+    SELECT ${shopColumns(p)},
+      o.id AS offer_id, o.title, o.poster, o.discount_type::text AS discount_type,
+      o.discount_value, o.buy_qty, o.get_qty, o.valid_to, o.published_at,
+      CASE WHEN c.id IS NOT NULL AND ${LIVE_COUPON} THEN c.id END AS coupon_id,
+      CASE WHEN c.id IS NOT NULL AND ${LIVE_COUPON} THEN c.total_limit - c.claimed_count END AS coupon_remaining,
+      CASE WHEN c.id IS NOT NULL AND ${LIVE_COUPON} THEN c.expires_at END AS coupon_expires_at
+    FROM offers o
+    JOIN shops s ON s.id = o.shop_id
+    LEFT JOIN categories cat ON cat.id = s.category_id
+    LEFT JOIN coupons c ON c.offer_id = o.id
+    WHERE ${LIVE_OFFER} AND ${shopFilters(p, radiusM, f, 'offer')} ${typeFilter}
+    ORDER BY distance_m, o.published_at DESC
+    LIMIT ${MAX_CANDIDATES}`;
+}
+
+/** Live shops in the circle with their live offer and coupon counts (U-06). */
+export function shopsQuery(p: Point, radiusM: number, f: Filters): Prisma.Sql {
+  return Prisma.sql`
+    SELECT ${shopColumns(p)},
+      s.signboard_photo, s.follower_count, s.went_live_at,
+      (SELECT count(*)::int FROM offers o WHERE o.shop_id = s.id AND ${LIVE_OFFER}) AS live_offers,
+      (SELECT count(*)::int FROM offers o JOIN coupons c ON c.offer_id = o.id
+        WHERE o.shop_id = s.id AND ${LIVE_OFFER} AND ${LIVE_COUPON}) AS live_coupons
+    FROM shops s
+    LEFT JOIN categories cat ON cat.id = s.category_id
+    WHERE ${shopFilters(p, radiusM, f, 'shop')}
+    ORDER BY distance_m
+    LIMIT ${MAX_CANDIDATES}`;
+}
+
+/** Active banners whose area circle overlaps the user's circle (U-04). */
+export function bannersQuery(p: Point, radiusM: number): Prisma.Sql {
+  return Prisma.sql`
+    SELECT b.id, b.image, b.offer_id, s.slug AS shop_slug
+    FROM banners b
+    JOIN areas a ON a.id = b.area_id
+    JOIN shops s ON s.id = b.shop_id
+    WHERE b.status = 'active' AND b.starts_at <= now() AND b.ends_at > now()
+      AND s.status = 'live' AND a.is_active AND a.centre IS NOT NULL
+      AND ST_DWithin(a.centre, ${point(p)}, a.radius_m + ${radiusM})
+    ORDER BY b.sort_order, b.created_at
+    LIMIT 10`;
+}
+
+/** % and _ typed by a user are literal characters, not wildcards. */
+function escapeLike(q: string): string {
+  return q.replace(/[\\%_]/g, (c) => `\\${c}`);
+}

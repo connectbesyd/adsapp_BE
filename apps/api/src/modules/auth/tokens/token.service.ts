@@ -17,8 +17,12 @@ export interface AccessClaims {
   sid: string;
 }
 
-/** Which app the session belongs to; decides the refresh lifetime and cookie. */
-export type SessionKind = 'user' | 'admin';
+/**
+ * Which app the session belongs to; decides the refresh lifetime and cookie.
+ * Staff logins (S-18) have their own, so a staff login and the same person's
+ * customer account can be open in one browser.
+ */
+export type SessionKind = 'user' | 'staff' | 'admin';
 
 export interface IssuedTokens {
   accessToken: string;
@@ -62,6 +66,7 @@ export class TokenService {
     this.accessTtl = config.get('JWT_ACCESS_TTL', { infer: true });
     this.refreshTtl = {
       user: config.get('JWT_REFRESH_TTL', { infer: true }),
+      staff: config.get('JWT_REFRESH_TTL', { infer: true }),
       admin: config.get('ADMIN_IDLE_TIMEOUT', { infer: true }),
     };
     this.refreshSecret = config.get('JWT_REFRESH_SECRET', { infer: true });
@@ -74,7 +79,8 @@ export class TokenService {
 
   /**
    * Exchanges a refresh token for a new pair. `kind` is the cookie it came
-   * from: admin cookies only work for admin roles and vice versa.
+   * from: admin cookies only work for admin roles, staff cookies for staff,
+   * and the user cookie for end users and owners.
    */
   async rotate(refreshToken: string, kind: SessionKind, client: ClientInfo): Promise<IssuedTokens> {
     const session = await this.prisma.session.findUnique({
@@ -183,5 +189,6 @@ export class TokenService {
 }
 
 export function kindOf(role: UserRole): SessionKind {
-  return isAdminRole(role) ? 'admin' : 'user';
+  if (isAdminRole(role)) return 'admin';
+  return role === 'staff' ? 'staff' : 'user';
 }

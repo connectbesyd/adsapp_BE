@@ -1,0 +1,153 @@
+import { HttpStatus, Injectable, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { ErrorCode, formatRupees, GST_PERCENT } from '@adsapp/shared';
+import { AppError } from '../../common/errors/app-error';
+import { SettingsService } from '../../common/settings/settings.service';
+import { type Env } from '../../config/env.schema';
+import type { Prisma } from '../../generated/prisma/client';
+import { MailService } from '../../infra/mail/mail.module';
+import { PrismaService } from '../../infra/prisma/prisma.service';
+import { financialYear, invoiceNumber } from './billing-rules';
+
+type Tx = Prisma.TransactionClient;
+
+const invoiceInclude = {
+  subscription: { select: { kind: true, plan: { select: { name: true } } } },
+  shop: {
+    select: {
+      name: true,
+      addressLine: true,
+      pincode: true,
+      area: { select: { name: true, city: { select: { name: true, state: true } } } },
+      owner: { select: { name: true, email: true, phone: true } },
+    },
+  },
+} satisfies Prisma.PaymentInclude;
+
+type InvoiceRow = Prisma.PaymentGetPayload<{ include: typeof invoiceInclude }>;
+
+/**
+ * GST invoices for paid subscription payments (S-04): consecutive numbers per
+ * financial year ("ADS/26-27/000123", gap-free: assigned in the payment's
+ * transaction), an HTML invoice the owner can open or print, and an email
+ * copy when the payment is made. Amounts include 18% GST: CGST 9% + SGST 9%
+ * when the shop is in the seller's state, else IGST 18%.
+ */
+@Injectable()
+export class InvoiceService {
+  private readonly logger = new Logger(InvoiceService.name);
+  private readonly seller: { name: string; gstin?: string; address?: string; state: string };
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly settings: SettingsService,
+    private readonly mail: MailService,
+    config: ConfigService<Env, true>,
+  ) {
+    this.seller = {
+      name: config.get('INVOICE_SELLER_NAME', { infer: true }),
+      gstin: config.get('INVOICE_SELLER_GSTIN', { infer: true }),
+      address: config.get('INVOICE_SELLER_ADDRESS', { infer: true }),
+      state: config.get('INVOICE_SELLER_STATE', { infer: true }),
+    };
+  }
+
+  /** The next invoice number; call inside the transaction that marks the payment paid. */
+  async nextNumber(tx: Tx, paidAt: Date): Promise<string> {
+    const fy = financialYear(paidAt);
+    return invoiceNumber(fy, await this.settings.nextInSequence(tx, `invoice_seq:${fy}`));
+  }
+
+  /** The invoice page (HTML) of a paid payment of this shop. */
+  async html(shopId: string, paymentId: string): Promise<string> {
+    const payment = await this.prisma.payment.findFirst({
+      where: { id: paymentId, shopId },
+      include: invoiceInclude,
+    });
+    if (!payment?.invoiceNumber) {
+      throw new AppError(ErrorCode.NOT_FOUND, 'No invoice for this payment.', HttpStatus.NOT_FOUND);
+    }
+    return this.render(payment);
+  }
+
+  /** Emails the invoice to the owner. Never throws (the payment is already recorded). */
+  async email(paymentId: string): Promise<void> {
+    try {
+      const payment = await this.prisma.payment.findUnique({
+        where: { id: paymentId },
+        include: invoiceInclude,
+      });
+      const to = payment?.shop.owner.email;
+      if (!payment?.invoiceNumber || !to) return;
+      await this.mail.send({
+        to,
+        subject: `Adsapp invoice ${payment.invoiceNumber}: ₹${formatRupees(payment.amount)} paid`,
+        text: `Thank you. We received ₹${formatRupees(payment.amount)} (incl. GST) for ${describe(payment)}. Invoice ${payment.invoiceNumber} is attached below and in Plan & billing.`,
+        html: this.render(payment),
+      });
+    } catch (error) {
+      this.logger.warn(`Invoice email for payment ${paymentId} failed: ${String(error)}`);
+    }
+  }
+
+  private render(p: InvoiceRow): string {
+    const taxable = p.amount - p.gstAmount;
+    const shopState = p.shop.area?.city.state;
+    const intraState = !!shopState && shopState.toLowerCase() === this.seller.state.toLowerCase();
+    const half = Math.floor(p.gstAmount / 2);
+    const taxRows = intraState
+      ? [
+          [`CGST @ ${GST_PERCENT / 2}%`, half],
+          [`SGST @ ${GST_PERCENT / 2}%`, p.gstAmount - half],
+        ]
+      : [[`IGST @ ${GST_PERCENT}%`, p.gstAmount]];
+    const rupees = (paise: number) => `₹${formatRupees(paise)}`;
+    const date = (d: Date | null) =>
+      d ? d.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium' }) : '';
+    const shopAddress = [
+      p.shop.addressLine,
+      p.shop.area?.name,
+      p.shop.area?.city.name,
+      p.shop.pincode,
+    ]
+      .filter(Boolean)
+      .join(', ');
+    return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Invoice ${esc(p.invoiceNumber)}</title>
+<style>body{font-family:system-ui,sans-serif;max-width:720px;margin:24px auto;color:#111;padding:0 16px}
+table{width:100%;border-collapse:collapse;margin:16px 0}td,th{padding:8px;border-bottom:1px solid #ddd;text-align:left}
+td.n,th.n{text-align:right}h1{font-size:20px}small{color:#555}</style></head><body>
+<h1>Tax invoice</h1>
+<p><strong>${esc(this.seller.name)}</strong><br>${esc(this.seller.address ?? '')}${
+      this.seller.gstin ? `<br>GSTIN ${esc(this.seller.gstin)}` : ''
+    }<br>State: ${esc(this.seller.state)}</p>
+<p>Invoice no. <strong>${esc(p.invoiceNumber)}</strong><br>Date: ${date(p.paidAt)}<br>
+Payment: ${esc(p.method ?? 'online')}${p.razorpayPaymentId ? ` · ${esc(p.razorpayPaymentId)}` : ''}</p>
+<p>Billed to: <strong>${esc(p.shop.name)}</strong><br>${esc(p.shop.owner.name ?? '')}<br>${esc(
+      shopAddress,
+    )}${shopState ? `<br>Place of supply: ${esc(shopState)}` : ''}</p>
+<table><tr><th>Description</th><th>SAC</th><th class="n">Amount</th></tr>
+<tr><td>${esc(describe(p))}${
+      p.periodStart && p.periodEnd
+        ? `<br><small>${date(p.periodStart)} – ${date(p.periodEnd)}</small>`
+        : ''
+    }</td><td>998365</td><td class="n">${rupees(taxable)}</td></tr>
+${taxRows.map(([label, value]) => `<tr><td>${label}</td><td></td><td class="n">${rupees(value as number)}</td></tr>`).join('')}
+<tr><th>Total</th><th></th><th class="n">${rupees(p.amount)}</th></tr></table>
+${p.refundedAmount > 0 ? `<p>Refunded: ${rupees(p.refundedAmount)}</p>` : ''}
+<p><small>Computer-generated invoice; no signature needed.</small></p></body></html>`;
+  }
+}
+
+function describe(p: { purpose: string; subscription: InvoiceRow['subscription'] }): string {
+  if (p.purpose === 'delivery_addon') return 'Adsapp Delivery add-on (1 month)';
+  if (p.purpose === 'banner') return 'Adsapp banner slot';
+  return `Adsapp ${p.subscription?.plan?.name ?? ''} plan (1 month)`.replace('  ', ' ');
+}
+
+function esc(value: string | null): string {
+  return (value ?? '').replace(
+    /[&<>"']/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!,
+  );
+}
