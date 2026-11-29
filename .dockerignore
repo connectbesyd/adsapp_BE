@@ -9,3 +9,4 @@ apps/api/src/generated
 .env.*
 !.env.example
 docs
+audit-plan

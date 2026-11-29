@@ -4,7 +4,7 @@ Local shop discovery and offers platform. End users find nearby shops, offers, c
 
 - **Spec:** [`docs/PRD.md`](docs/PRD.md) (PRD v1.1)
 - **Working with Claude Code:** [`CLAUDE.md`](CLAUDE.md) and the skills in [`.claude/skills/`](.claude/skills)
-- **MVP:** responsive web app + shop owner dashboard + admin panel, live **3 December 2026**
+- **MVP:** responsive web app + shop owner dashboard + admin panel, live **10 December 2026**
 - **Phase 2:** Android/iOS app, AI Offer Creative Studio, online order payment, reviews, video offers
 
 ## Architecture

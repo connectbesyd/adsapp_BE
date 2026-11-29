@@ -12,6 +12,9 @@ coverage/
 # prisma generated client
 apps/api/src/generated/
 
+# local audit notes (security findings): never commit
+audit-plan/
+
 # editors / os
 .DS_Store
 .idea/
