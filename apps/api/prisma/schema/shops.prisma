@@ -79,6 +79,8 @@ model Shop {
   tickets       SupportTicket[]
   events        ShopEvent[]
   dailyStats    ShopDailyStats[]
+  /// Local events the owner tagged to this shop (U-30).
+  localEvents   LocalEvent[]
 
   @@index([location], type: Gist)
   @@index([status, categoryId])
@@ -178,7 +180,12 @@ model Offer {
   id            String       @id @default(uuid(7)) @db.Uuid
   shopId        String       @map("shop_id") @db.Uuid
   title         String
-  poster        String?
+  /// 1 to 3 photo keys in display order; the first is the cover (S-08). The
+  /// API requires at least one; the DB checks at most 3 (offers_images_max_chk),
+  /// since drafts saved before photos were required may still have none.
+  images        String[]     @default([])
+  /// Likes (U-29), changed in the same transaction as OfferLike rows.
+  likeCount     Int          @default(0) @map("like_count")
   discountType  DiscountType @map("discount_type")
   /// percent: 1–100; flat: paise; unused for buy_x_get_y / free_item.
   discountValue Int?         @map("discount_value")
@@ -201,6 +208,7 @@ model Offer {
   banners       Banner[]
   notifications Notification[]
   dailyStats    OfferDailyStats[]
+  likes         OfferLike[]
 
   @@index([shopId, status])
   @@index([status, validTo])

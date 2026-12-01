@@ -34,7 +34,7 @@ const walletInclude = {
           buyQty: true,
           getQty: true,
           terms: true,
-          poster: true,
+          images: true,
         },
       },
     },
@@ -224,7 +224,7 @@ export class ClaimsService {
         title: offer.title,
         discountLabel: discountLabel(offer),
         terms: offer.terms,
-        poster: url(offer.poster),
+        poster: url(offer.images?.[0] ?? null),
       },
       shop: {
         id: row.shop.id,

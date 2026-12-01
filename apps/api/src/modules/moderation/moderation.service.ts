@@ -68,15 +68,19 @@ export class ModerationService {
 
   async queue(q: QueueQuery): Promise<ModerationQueue> {
     const since = new Date(Date.now() - 30 * DAY);
-    const counts = await this.prisma.report.groupBy({
+    // Shop content only: event reports have no shop and have their own queue (A-11b).
+    const grouped = await this.prisma.report.groupBy({
       by: ['shopId'],
-      where:
-        q.view === 'open'
-          ? { status: 'open' }
-          : { status: { not: 'open' }, handledAt: { gte: since } },
+      where: {
+        shopId: { not: null },
+        ...(q.view === 'open'
+          ? { status: 'open' as const }
+          : { status: { not: 'open' as const }, handledAt: { gte: since } }),
+      },
       _count: { _all: true },
       _max: { createdAt: true, handledAt: true },
     });
+    const counts = grouped.flatMap((c) => (c.shopId ? [{ ...c, shopId: c.shopId }] : []));
     const shops = await this.prisma.shop.findMany({
       where: { id: { in: counts.map((c) => c.shopId) } },
       select: {
@@ -346,8 +350,8 @@ export class ModerationService {
     );
   }
 
-  /** 3 dismissed reports in 90 days: the reporter loses the report option (U-20a). */
-  private async checkFalseReporters(reporterIds: string[], actorId: string): Promise<void> {
+  /** 3 dismissed reports in 90 days (shop or event reports): the reporter loses the report option (U-20a). */
+  async checkFalseReporters(reporterIds: string[], actorId: string): Promise<void> {
     const since = new Date(Date.now() - REPORT_RULES.FALSE_REPORTS_WINDOW_DAYS * DAY);
     for (const reporterId of new Set(reporterIds)) {
       const dismissed = await this.prisma.report.count({

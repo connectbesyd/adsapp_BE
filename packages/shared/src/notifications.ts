@@ -16,6 +16,8 @@ export const NotificationType = {
   SHOP_STATUS: 'shop_status',
   REPORT_OUTCOME: 'report_outcome',
   TICKET_REPLY: 'ticket_reply',
+  /** Your event went live, was refunded, paused, restored or removed (U-31, A-11b). */
+  EVENT_UPDATE: 'event_update',
   SYSTEM: 'system',
 } as const;
 export type NotificationType = (typeof NotificationType)[keyof typeof NotificationType];

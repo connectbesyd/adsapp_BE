@@ -36,7 +36,12 @@ export interface ShopColumns {
 export interface OfferRow extends ShopColumns {
   offer_id: string;
   title: string;
-  poster: string | null;
+  images: string[] | null;
+  like_count: number;
+  /** When it went live: the later of its first publish and its valid-from (U-34 freshness). */
+  live_at: Date;
+  /** The shop's plan has priority ranking (Premium): ×boost in the popular order. */
+  priority: boolean;
   discount_type: 'percent' | 'flat' | 'buy_x_get_y' | 'free_item';
   discount_value: number | null;
   buy_qty: number | null;
@@ -56,7 +61,7 @@ export interface ShopRow extends ShopColumns {
   live_coupons: number;
 }
 
-const point = (p: Point) =>
+export const point = (p: Point) =>
   Prisma.sql`ST_SetSRID(ST_MakePoint(${p.lng}, ${p.lat}), 4326)::geography`;
 
 /** A coupon anyone can still claim. */
@@ -69,6 +74,10 @@ const LIVE_COUPON = Prisma.sql`c.is_active AND c.expires_at > now() AND c.claime
  */
 const ITEMS_SHOWN = Prisma.sql`s.delivery_enabled AND s.delivery_addon_until > now()
   AND COALESCE((SELECT pl.delivery_addon_allowed FROM plans pl WHERE pl.code = s.plan_code), true)`;
+
+/** The shop's plan has priority ranking (Premium); Premium if the plan row is missing. */
+const PRIORITY = Prisma.sql`COALESCE((SELECT pl.priority_ranking FROM plans pl WHERE pl.code = s.plan_code),
+  s.plan_code = 'premium')`;
 
 /** An offer that is published and inside its validity window (S-08 auto-expiry). */
 const LIVE_OFFER = Prisma.sql`o.status = 'active' AND o.valid_from <= now() AND o.valid_to > now()`;
@@ -119,8 +128,10 @@ export function feedQuery(
         : Prisma.empty;
   return Prisma.sql`
     SELECT ${shopColumns(p)},
-      o.id AS offer_id, o.title, o.poster, o.discount_type::text AS discount_type,
+      o.id AS offer_id, o.title, o.images, o.like_count, o.discount_type::text AS discount_type,
       o.discount_value, o.buy_qty, o.get_qty, o.valid_to, o.published_at,
+      GREATEST(o.valid_from, COALESCE(o.published_at, o.valid_from)) AS live_at,
+      ${PRIORITY} AS priority,
       CASE WHEN c.id IS NOT NULL AND ${LIVE_COUPON} THEN c.id END AS coupon_id,
       CASE WHEN c.id IS NOT NULL AND ${LIVE_COUPON} THEN c.total_limit - c.claimed_count END AS coupon_remaining,
       CASE WHEN c.id IS NOT NULL AND ${LIVE_COUPON} THEN c.expires_at END AS coupon_expires_at
@@ -148,21 +159,45 @@ export function shopsQuery(p: Point, radiusM: number, f: Filters): Prisma.Sql {
     LIMIT ${MAX_CANDIDATES}`;
 }
 
-/** Active banners whose area circle overlaps the user's circle (U-04). */
+export interface BannerRow {
+  id: string;
+  image: string;
+  offer_id: string | null;
+  shop_slug: string;
+  distance_m: number;
+  priority: boolean;
+  /** The linked offer's likes and go-live time; 0 and now for a banner that opens the shop. */
+  like_count: number;
+  live_at: Date;
+}
+
+/** Banners a user can see at most; the rest wait for a later visit. */
+export const MAX_BANNERS_SHOWN = 10;
+
+/**
+ * Active banners whose area circle overlaps the user's circle (U-04). Up to
+ * 50 candidates; BrowseService puts Premium shops' banners first, then orders
+ * by the linked offer's score, and keeps MAX_BANNERS_SHOWN.
+ */
 export function bannersQuery(p: Point, radiusM: number): Prisma.Sql {
   return Prisma.sql`
-    SELECT b.id, b.image, b.offer_id, s.slug AS shop_slug
+    SELECT b.id, b.image, b.offer_id, s.slug AS shop_slug,
+      COALESCE(ST_Distance(s.location, ${point(p)}), 0) AS distance_m,
+      ${PRIORITY} AS priority,
+      COALESCE(o.like_count, 0) AS like_count,
+      COALESCE(GREATEST(o.valid_from, COALESCE(o.published_at, o.valid_from)), now()) AS live_at
     FROM banners b
     JOIN areas a ON a.id = b.area_id
     JOIN shops s ON s.id = b.shop_id
+    LEFT JOIN offers o ON o.id = b.offer_id
     WHERE b.status = 'active' AND b.starts_at <= now() AND b.ends_at > now()
       AND s.status = 'live' AND a.is_active AND a.centre IS NOT NULL
       AND ST_DWithin(a.centre, ${point(p)}, a.radius_m + ${radiusM})
     ORDER BY b.sort_order, b.created_at
-    LIMIT 10`;
+    LIMIT 50`;
 }
 
 /** % and _ typed by a user are literal characters, not wildcards. */
-function escapeLike(q: string): string {
+export function escapeLike(q: string): string {
   return q.replace(/[\\%_]/g, (c) => `\\${c}`);
 }

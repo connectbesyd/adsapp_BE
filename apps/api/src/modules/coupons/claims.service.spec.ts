@@ -68,7 +68,7 @@ describe('ClaimsService (U-14, rule 5)', () => {
           buyQty: null,
           getQty: null,
           terms: null,
-          poster: null,
+          images: [],
         },
       },
       shop: {

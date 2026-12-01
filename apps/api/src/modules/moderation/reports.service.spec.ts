@@ -14,7 +14,9 @@ describe('ReportsService (U-20a)', () => {
   let recent: { createdAt: Date } | null;
   let reporters: number;
   let shopRow: { ownerId: string; status: string; name: string };
+  let event: { id: string; title: string; userId: string } | null;
   const db = {
+    localEvent: { findFirst: jest.fn(() => Promise.resolve(event)) },
     user: {
       findUniqueOrThrow: jest.fn(() => Promise.resolve({ canReport })),
       findMany: jest.fn().mockResolvedValue([{ id: 'mgr' }]),
@@ -52,6 +54,38 @@ describe('ReportsService (U-20a)', () => {
     recent = null;
     reporters = 1;
     shopRow = { ownerId: 'owner1', status: 'live', name: 'Rani' };
+    event = { id: 'e1', title: 'Onam fair', userId: 'poster1' };
+  });
+
+  describe('events (U-33)', () => {
+    const EVENT = '0196f2a0-0000-7000-8000-0000000000e1';
+    const reportEvent = (by = 'u9') =>
+      service.create(by, { targetType: 'event', targetId: EVENT, reason: 'misleading' });
+
+    it('saves an event report without a shop, and never hides the event', async () => {
+      await expect(reportEvent()).resolves.toMatchObject({ id: 'r1' });
+      const [args] = db.report.create.mock.calls[0] as unknown as [{ data: object }];
+      expect(args.data).toMatchObject({ shopId: null, targetType: 'event', targetId: 'e1' });
+      // Nothing but a lookup touches the event: no write method exists on the mock.
+      expect(db.shop.findUnique).not.toHaveBeenCalled();
+    });
+
+    it('alerts the managers once, at the 3rd different reporter', async () => {
+      reporters = 3;
+      await reportEvent();
+      expect(notifier.notify).toHaveBeenCalledTimes(1);
+      const [items] = notifier.notify.mock.calls[0] as unknown as [{ link: string }[]];
+      expect(items[0]!.link).toBe('/moderation/events?event=e1');
+    });
+
+    it('one report per user per event; not your own; only live events', async () => {
+      recent = { createdAt: new Date() };
+      await expect(errorCode(reportEvent())).resolves.toBe(ErrorCode.ALREADY_REPORTED);
+      recent = null;
+      await expect(errorCode(reportEvent('poster1'))).resolves.toBe(ErrorCode.FORBIDDEN);
+      event = null;
+      await expect(errorCode(reportEvent())).resolves.toBe(ErrorCode.NOT_FOUND);
+    });
   });
 
   it('thanks the user and does not alert managers for one or two reporters', async () => {

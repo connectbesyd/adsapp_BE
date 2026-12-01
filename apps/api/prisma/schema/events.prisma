@@ -1,0 +1,73 @@
+// Paid local events (U-30 – U-33, A-11b). Named LocalEvent so it is never
+// confused with ShopEvent, the raw analytics events.
+
+enum LocalEventStatus {
+  /// Not paid yet; only the poster sees it.
+  draft
+  /// Paid: shown in the Events feed until endsAt ("ended" is derived from the time).
+  live
+  /// Paused by a manager (A-11b); a manager can restore it. Its end date doesn't move.
+  paused
+  /// Removed by a manager (A-11b). Never shown again.
+  removed
+
+  @@map("local_event_status")
+}
+
+/// A local event posted by an end user or a shop owner (not staff). Only
+/// `live` events that haven't ended show in the feed. The place must be inside
+/// an active area (areaId is set by the server from the point). Date, time and
+/// place are fixed once paid; title, description and photos can still change.
+model LocalEvent {
+  id           String                                @id @default(uuid(7)) @db.Uuid
+  /// The poster.
+  userId       String                                @map("user_id") @db.Uuid
+  /// Optional tag of the poster's own shop (owners only).
+  shopId       String?                               @map("shop_id") @db.Uuid
+  areaId       String?                               @map("area_id") @db.Uuid
+  title        String
+  description  String
+  startsAt     DateTime                              @map("starts_at") @db.Timestamptz(3)
+  endsAt       DateTime                              @map("ends_at") @db.Timestamptz(3)
+  /// Set with SQL (PostGIS); see schema.prisma.
+  location     Unsupported("geography(Point,4326)")?
+  placeName    String                                @map("place_name")
+  /// 1 to 3 photo keys in display order (`events/<userId>/…`); the first is the cover.
+  images       String[]                              @default([])
+  status       LocalEventStatus                      @default(draft)
+  /// Why a manager paused or removed it.
+  statusReason String?                               @map("status_reason")
+  /// Likes (U-29), changed in the same transaction as EventLike rows.
+  likeCount    Int                                   @default(0) @map("like_count")
+  /// When its payment was verified: the start of its feed freshness (U-34).
+  wentLiveAt   DateTime?                             @map("went_live_at") @db.Timestamptz(3)
+  createdAt    DateTime                              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime                              @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user     User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  shop     Shop?       @relation(fields: [shopId], references: [id], onDelete: SetNull)
+  area     Area?       @relation(fields: [areaId], references: [id], onDelete: SetNull)
+  likes    EventLike[]
+  payments Payment[]
+
+  @@index([location], type: Gist)
+  @@index([status, endsAt])
+  @@index([userId, createdAt])
+  @@index([shopId, status])
+  @@map("local_events")
+}
+
+/// U-29 for events: one like per user per event; LocalEvent.likeCount changes
+/// in the same transaction.
+model EventLike {
+  userId    String   @map("user_id") @db.Uuid
+  eventId   String   @map("event_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user  User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  event LocalEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@id([userId, eventId])
+  @@index([eventId])
+  @@map("event_likes")
+}

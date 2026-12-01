@@ -1,18 +1,18 @@
-# Adsapp — Product Requirements Document (PRD) v1.2
+# Adsapp — Product Requirements Document (PRD) v1.3
 
-Nov 24, 2026 · @Sharon
+Nov 28, 2026 · @Sharon
 
-Adsapp is a location-based marketplace where end users on a phone, tablet or laptop find nearby shops, their offers, coupons and banners, follow shops, place orders and redeem coupons in store. This v1.1 PRD fixes the scope for a **web MVP live in 20 days, by 3 December 2026**, on a DigitalOcean setup built to scale; the native apps and the AI Offer Creative Studio follow in Phase 2.
+Adsapp is a location-based marketplace where end users on a phone, tablet or laptop find nearby shops, their offers, coupons and banners, follow shops, place orders and redeem coupons in store. This PRD fixes the scope for a **web MVP live by 10 December 2026**, on a DigitalOcean setup built to scale; the native apps and the AI Offer Creative Studio follow in Phase 2.
 
 | Item | Detail |
 | --- | --- |
 | Product | Adsapp — Local Shop Discovery & Offers Platform |
-| Document | PRD v1.2 — replaces v1.1, v1.0 and the scope in proposal PR-2026-002. New in v1.2: every offer needs 1 to 3 photos (S-08); offers and events show as Instagram-style photo cards that users can like and share (U-05, U-19, U-29); anyone logged in can post a paid event (U-30 – U-33, A-11b); feeds put the most popular nearby posts first (U-34, section 10); user reports go to a manager, who decides whether to pause or remove a shop, video or event |
+| Document | PRD v1.3 — replaces v1.2, v1.1, v1.0 and the scope in proposal PR-2026-002. New in v1.3: launch moved from 3 to 10 December 2026; the **creator programme** (section 9a) — users apply to become creators and a manager approves them; only creators post reels; each approved creator gets a code like `ADHI-25-W`, and a new user who signs up with it gets 10 coins (10 coins = ₹1); reels rank by how many users joined with the creator's code; shops post reel requests that nearby creators see. New in v1.2: every offer needs 1 to 3 photos (S-08); offers and events show as Instagram-style photo cards that users can like and share (U-05, U-19, U-29); anyone logged in can post a paid event (U-30 – U-33, A-11b); feeds put the most popular nearby posts first (U-34, section 10); user reports go to a manager, who decides whether to pause or remove a shop, video or event |
 | Prepared by | Sharon |
 | Prepared for | \[CLIENT COMPANY NAME\] |
-| MVP window | 20 days: 14 November – 3 December 2026 |
+| MVP window | 27 days: 14 November – 10 December 2026 (launch moved from 3 December) |
 | MVP surfaces | Responsive web app (PWA) for end users, shop owner dashboard, admin panel |
-| Phase 2 | Android + iOS app, AI Offer Creative Studio, online payment for orders, reviews, Instagram Reels in videos |
+| Phase 2 | Android + iOS app, AI Offer Creative Studio, online payment for orders, reviews, Instagram Reels in videos, creator programme (section 9a) |
 | Backend | NestJS API, PostgreSQL + PostGIS, Valkey, Spaces — DigitalOcean Bengaluru (BLR1) |
 | Status | Draft for client review |
 
@@ -28,6 +28,7 @@ Most small shops promote offers through walk-in footfall, word of mouth and What
 - **Shop owners:** verify their phone and their email by OTP, register the shop with full details and go live at once, add offers with 1 to 3 photos each, coupons and in-store items, take orders, redeem coupons by code or QR, and track followers, visitors, likes, clicks and buyers on charts.
 - **Events:** any logged-in end user or shop owner can post a local event — a fair, a festival sale, a concert — with 1 to 3 photos for a fee set by Adsapp; it goes live as soon as it is paid for and shows in the **Events** tab to everyone nearby until it ends.
 - **Company admins:** four roles — one super admin, admins, managers and support — monitor and moderate shops, manage plans, subscriptions and payments, and help users.
+- **Creators (Phase 2, section 9a):** local YouTube creators apply with proof of their subscriber count; once a manager approves them they post reels (YouTube Shorts links), share their creator code (for example `ADHI-25-W`) in their videos — a new user who signs up on Adsapp with it gets 10 coins — and see nearby shops' requests for ad reels. The more users join with a creator's code, the higher the creator's reels show nearby.
 - **Premium shops (Phase 2):** the AI Offer Creative Studio turns an offer into a poster or banner, paid per image with credits.
 
 ### Vision
@@ -36,11 +37,11 @@ Become the default "what's on offer near me" app for a town, starting with one d
 
 ## 2. Goals, success metrics and non-goals
 
-Success means the web MVP is live on 3 December 2026 with a pilot area dense enough that users come back, and shops that renew because they can see followers, coupon use and orders. Targets marked \[TARGET\] are set with the company before day 3.
+Success means the web MVP is live on 10 December 2026 with a pilot area dense enough that users come back, and shops that renew because they can see followers, coupon use and orders. Targets marked \[TARGET\] are set with the company before day 3.
 
 ### Goals
 
-1. Ship a working, responsive web MVP for end users, shop owners and admins in 20 days.
+1. Ship a working, responsive web MVP for end users, shop owners and admins by 10 December 2026.
 2. Let end users find live offers, coupons and shops within a chosen radius of up to 30 km, with no login to browse.
 3. Let shops turn interest into sales: followers, orders and fraud-proof coupons redeemed only at the shop.
 4. Earn revenue from day one through paid plans, banner slots and paid event posts.
@@ -61,13 +62,13 @@ Success means the web MVP is live on 3 December 2026 with a pilot area dense eno
 | Plan renewal | Shops renewing after first paid month | \[TARGET\] % |
 | Nearby search speed | Feed response at 30 km radius, 95th percentile | under 500 ms server time; under 2 s on 4G |
 
-### Non-goals for the 20-day MVP
+### Non-goals for the MVP
 
 - Native Android and iOS apps (Phase 2; the PWA installs on phones meanwhile).
 - Online card or UPI payment for orders (MVP orders are home delivery, paid in cash on delivery).
 - Third-party delivery partners; table or service booking.
 - Ratings and reviews, Instagram Reels in videos and the AI Offer Creative Studio (Phase 2). Shops and users share videos only as YouTube Shorts links in the MVP (S-20, U-24 – U-27); **Adsapp does not host video uploads**.
-- Loyalty points, referrals, Malayalam interface, multi-branch shops (add-ons).
+- Loyalty points, referrals, Malayalam interface, multi-branch shops (add-ons). Creator coins (section 9a; 10 coins = ₹1) are Phase 2, and what users can spend coins on is not decided yet.
 - Comments on offers: in the MVP users can like and share offers, but not comment on them.
 
 ## 3. Users, roles and permissions
@@ -77,7 +78,8 @@ Adsapp has three sides — end users, shop owners and company admins — and eve
 | Role | Side | Main work |
 | --- | --- | --- |
 | Guest | End user | Browses banners, shops, offers, coupons and items within a radius |
-| End user (logged in) | End user | Follows shops, likes offers and events, posts paid events, gets offer notifications, claims coupons, places and tracks orders |
+| End user (logged in) | End user | Follows shops, likes offers and events, posts paid events, gets offer notifications, claims coupons, places and tracks orders, gets 10 coins for signing up with a creator code (section 9a) |
+| Creator (Phase 2) | End user | An end user a manager has approved (section 9a). Keeps everything an end user can do, and also posts reels, gets a creator code to share and sees nearby shops' reel requests. Not a separate login |
 | Shop owner | Shop | Shop profile, plan, offers, coupons, items, orders, coupon redemption, analytics, paid events |
 | Super admin | Company | Exactly one person. Everything, including plan prices, refunds, approvals and system settings. Created only on the server by a script, never from the admin panel |
 | Admin | Company | Runs the team when the super admin is away: invites and manages managers and support, plus everything a manager does |
@@ -93,6 +95,8 @@ Adsapp has three sides — end users, shop owners and company admins — and eve
 | Approve requests (refunds, removals) | Yes | No | No | No |
 | Pause, suspend or restore shops | Yes | Yes | Yes | No |
 | Hide or remove offers, coupons, items, banners, events, videos | Yes | Yes | Yes | Request only |
+| Approve or reject creator applications; revoke a creator; switch off or replace a creator code; void fraudulent code sign-ups (section 9a) | Yes | Yes | Yes | No |
+| Set the coins per code sign-up, the coin value (10 coins = ₹1) and the creator programme settings (section 9a) | Yes | No | No | No |
 | Manage cities, areas and categories | Yes | Yes | Yes | No |
 | View subscriptions and payments | Yes | Yes | Yes | View only, no amounts export |
 | Issue refunds, extend or cancel subscriptions | Yes | Request only | Request only | No |
@@ -174,10 +178,12 @@ End users browse freely and log in only at the moment of value — follow, claim
 
 ### Creator: post a local video
 
+At launch any logged-in user can post a video as below. Once the creator programme (section 9a) is live, only approved creators can post: a user first applies with proof of their subscriber count, a manager approves them, and they post from their creator dashboard; a creator also shares their creator code in the video, and new users who sign up with it get coins.
+
 1. A logged-in user taps **Post a video** and pastes a YouTube Shorts link.
 2. They choose where the video was made: current GPS, a place search or a pin on the map, inside an active Adsapp area. Optionally they tag the shop on Adsapp that the video is about.
 3. Adsapp checks with YouTube that the video exists and is public, and shows a preview (thumbnail, title, channel). The user confirms and the video is live at once.
-4. Anyone browsing near that place sees it in the **Videos** tab, nearest first, within the radius they chose (up to 30 km), and on the tagged shop's page. Tapping plays it inside Adsapp.
+4. Anyone browsing near that place sees it in the **Videos** tab, nearest first, within the radius they chose (up to 30 km), and on the tagged shop's page. Tapping plays it inside Adsapp. With the creator programme, the Videos tab puts reels from creators whose code more new users signed up with first, with nearer and newer reels lifted (section 9a, Reel ranking).
 
 ### Anyone: post an event
 
@@ -208,7 +214,7 @@ End users browse freely and log in only at the moment of value — follow, claim
 
 ## 6. Functional requirements — end user web app
 
-One responsive web app serves phones (from 360 px), tablets and laptops and installs to the home screen as a PWA. Priority: **P0** = in the 20-day MVP, **P1** = Phase 2, **P2** = later or pending a company decision.
+One responsive web app serves phones (from 360 px), tablets and laptops and installs to the home screen as a PWA. Priority: **P0** = in the MVP (live 10 December), **P1** = Phase 2, **P2** = later or pending a company decision.
 
 | ID | Requirement | Acceptance criteria | Priority |
 | --- | --- | --- | --- |
@@ -233,8 +239,8 @@ One responsive web app serves phones (from 360 px), tablets and laptops and inst
 | U-19 | Share | A Share button on every shop page, offer card and event card opens the phone's share sheet (WhatsApp, Instagram or any app); where the browser has no share sheet (most laptops), WhatsApp and Copy link buttons instead. Works without login. The shared link opens the shop, offer or event page directly and shows a preview with the first photo, title and shop or poster name. Each share of an offer is counted for the shop (S-15) | P0 |
 | U-20 | Consent and privacy | Consent at first login; privacy policy; account deletion removes personal data | P0 |
 | U-20a | Report a fake or unwanted shop | Report button on every shop page and offer. Reasons: fake shop, shop not at this location, offer or coupon not honoured, banned or wrong items, offensive content, duplicate, other (with a note and optional photo). OTP login required; one report per user per shop every 30 days. The user sees "Thanks, our team will check" and is told the outcome. A report never pauses the shop by itself: every report goes to the managers' reports queue (A-11), and the 3rd different reporter sends the managers an alert. A manager checks the shop and pauses it only if it breaks the rules | P0 |
-| U-24 | Creator videos feed | A **Videos** tab shows YouTube Shorts posted by users within the chosen radius (1, 3, 5, 10, 20 or 30 km; above 30 km rejected), nearest first, 20 per page, sort by distance or newest; works without login like browsing. Each card: thumbnail, title, creator name, YouTube channel, place name and distance. Tapping plays the Short inside Adsapp in a 9:16 player (YouTube's privacy-enhanced player, loaded only on tap). A shop page also lists the videos tagged to that shop. Only live videos are shown; changes appear within a minute | P0 |
-| U-25 | Post a video (creators) | Logged-in end users and shop owners (not staff logins) paste a YouTube Shorts link; a video tagged to the owner's own shop is a shop video (S-20) and follows its plan limit, so it can't be used to skip it and pick the video's location (GPS, place search or map pin, inside an active area; never the creator's home by default); optional tag of a live shop on Adsapp; optional caption (up to 200 characters). The server accepts only YouTube links, takes the video ID, checks with YouTube (oEmbed, no API key) that it is public and embeddable, and stores the ID, title, thumbnail and channel name; it never stores YouTube's HTML. Each YouTube video can be posted once on Adsapp; at most \[5\] posts per user per day. The video is live at once | P0 |
+| U-24 | Creator videos feed | A **Videos** tab shows YouTube Shorts posted by users within the chosen radius (1, 3, 5, 10, 20 or 30 km; above 30 km rejected), nearest first, 20 per page, sort by distance or newest; works without login like browsing. Each card: thumbnail, title, creator name, YouTube channel, place name and distance. Tapping plays the Short inside Adsapp in a 9:16 player (YouTube's privacy-enhanced player, loaded only on tap). A shop page also lists the videos tagged to that shop. Only live videos are shown; changes appear within a minute. With the creator programme the default order becomes Popular by creator points (CR-11), with Nearest and Newest still available | P0 |
+| U-25 | Post a video (creators) | Once the creator programme is live, only approved creators (CR-05) and shop owners (S-20) can post; until then it works as written here. Logged-in end users and shop owners (not staff logins) paste a YouTube Shorts link; a video tagged to the owner's own shop is a shop video (S-20) and follows its plan limit, so it can't be used to skip it and pick the video's location (GPS, place search or map pin, inside an active area; never the creator's home by default); optional tag of a live shop on Adsapp; optional caption (up to 200 characters). The server accepts only YouTube links, takes the video ID, checks with YouTube (oEmbed, no API key) that it is public and embeddable, and stores the ID, title, thumbnail and channel name; it never stores YouTube's HTML. Each YouTube video can be posted once on Adsapp; at most \[5\] posts per user per day. The video is live at once | P0 |
 | U-26 | My videos | The creator's list of their posts with status (live, hidden by Adsapp, removed by Adsapp, unavailable on YouTube); edit the caption, location or shop tag; delete. Deleting the account deletes all their videos | P0 |
 | U-27 | Report a video | Report button on every video. Reasons: offensive or adult content, spam or misleading, wrong location, not my video (reposted without permission), copyright, other (with a note). OTP login required; one report per user per video. A report never hides the video by itself: every report goes to the managers' video reports queue (A-11a), and the 3rd different reporter sends the managers an alert. A manager checks the video and hides or removes it only if it breaks the rules; reporter and creator are told the outcome | P0 |
 | U-29 | Like offers and events | A heart on every offer and event card and page: tap it (or double-tap the photo) to like the post, tap again to unlike. Login needed (U-11); one like per user per post. The like count shows to everyone, guests included; a coupon card shows its offer's likes. Shop owners and staff can't like their own shop's offers, and posters can't like their own events. Likes stay when a post ends; deleting an account removes that user's likes. Rate-limited per user | P0 |
@@ -308,6 +314,7 @@ Tapping **Publish my shop** starts a 1-hour wait; when it ends, the shop goes li
 | Insights | Charts of followers, visitors, likes, coupon clicks, item clicks and buyers |
 | Shop profile | Details, photos, timings, delivery settings (with the Delivery add-on) |
 | Plan & billing | Current plan, limits used, upgrade, invoices, banner slot purchase |
+| Reel requests (Phase 2) | Post requests for ad reels that nearby creators see; views and contact taps per request (section 9a, CR-12) |
 | Help | Raise and track support tickets |
 
 ### Requirements
@@ -333,7 +340,7 @@ Tapping **Publish my shop** starts a 1-hour wait; when it ends, the shop goes li
 | S-17 | Banner slot purchase | Choose area and dates, pay, banner goes to admin review | P1 |
 | S-18 | Staff logins | The owner is the shop admin and adds staff logins within the plan limit (Free 0, Basic 1, Premium 1). Staff log in with a login ID and password the owner creates (no phone or email; they set their own password at first login) and can manage items, offers and coupons, handle orders and redeem coupons; they cannot change the shop profile, plan or payments, see insights, or manage staff. Removing a staff member ends their access at once. If the shop's plan drops below its staff count (e.g. downgrade to Free), the staff login is paused, not deleted, and comes back automatically when the shop renews or upgrades | P0 |
 | S-19 | AI Offer Creative Studio | Section 9 | P1 |
-| S-20 | Shop videos | The owner (not staff) adds a YouTube Shorts link in the dashboard to show on the shop page and in the Videos feed. Adsapp never stores or hosts the video file; shops cannot upload videos. The video is tagged to the shop and placed at the shop's map pin; the same checks, reports and moderation as creator videos (U-25, U-27, A-11a). Plan limit: Free 0, Basic \[N\], Premium \[N\] live shop videos (`PLAN_LIMIT_REACHED { resource: 'shop_video' }`); the owner can hide or delete a video any time | P0 |
+| S-20 | Shop videos | The owner (not staff) adds a YouTube Shorts link in the dashboard to show on the shop page and in the Videos feed. Adsapp never stores or hosts the video file; shops cannot upload videos. The video is tagged to the shop and placed at the shop's map pin; the same checks, reports and moderation as creator videos (U-25, U-27, A-11a). Plan limit: Free 0, Basic \[N\], Premium \[N\] live shop videos (`PLAN_LIMIT_REACHED { resource: 'shop_video' }`); the owner can hide or delete a video any time. Shop videos don't need creator approval and have no creator code, so with the creator programme they rank with 0 points (CR-11) | P0 |
 
 "Buyers" counts unique users who placed a delivered order or redeemed a coupon at the shop in the period.
 
@@ -364,6 +371,7 @@ The company runs the platform from one admin panel with four roles — super adm
 | A-17 | Banner slot management | Slots per area, prices, booking calendar, banner review | P1 |
 | A-18 | Bulk add shops | CSV import for the field team | P1 |
 | A-19 | AI Studio settings and review queue | Section 9 | P1 |
+| A-20 | Creator programme: applications, creators, codes, coin settings, reel request moderation | Section 9a (CR-15 – CR-18) | P1 |
 
 ## 9. AI Offer Creative Studio (Phase 2 — Premium, paid by credits)
 
@@ -432,9 +440,128 @@ Image models often misspell text, invent prices and cannot reliably render Malay
 - Payment succeeds but the webhook is late: credits appear as "pending" and are added when the signature is verified.
 - Two jobs submitted at once with too few credits: the server holds credits atomically, so the second job is refused.
 
+## 9a. Creator programme (Phase 2 — new in v1.3)
+
+Local YouTube creators bring their viewers to Adsapp. A manager approves each creator after checking their subscriber count, and only creators post reels. Each creator gets a code when they are approved and shares it in their videos: a new user who signs up on Adsapp with it gets 10 coins (10 coins = ₹1), and the more users join with a creator's code, the higher that creator's reels show nearby. Shops can also post requests for ad reels that only nearby creators see; the shop and the creator agree everything between themselves, outside Adsapp. The programme is new scope beyond proposal PR-2026-002.
+
+### How it works
+
+**Become a creator**
+
+1. A logged-in end user taps **Become a creator** in their profile.
+2. They add their YouTube channel link, their subscriber count, 1 to 3 screenshots of their YouTube Studio dashboard showing that count, their home area, up to 3 categories they make videos about, and a short bio. Adsapp shows a verification code (for example `ADSAPP-7KQ2`) for them to paste into the channel's description until the application is decided.
+3. A manager opens the application, compares the screenshots with the channel's public page (the subscriber count, and the verification code in the description), and approves it or rejects it with a reason.
+4. On approval the user becomes a creator and gets their creator code, for example `ADHI-25-W` (CR-06): a **Creator dashboard** appears in their profile, and they are told by in-app notification and email. They can then remove the verification code from the channel.
+
+**Post reels and share a code**
+
+1. In the creator dashboard the creator pastes a YouTube Shorts link from their own approved channel; the rest is as in U-25.
+2. They say their creator code (for example `ADHI-25-W`) in the video, or put the code or their sign-up link `adsapp.in/c/ADHI-25-W` in the video's description.
+3. A viewer who is new to Adsapp signs up and types the code in the **Creator code** box on the sign-up screen (the link fills it in). 10 coins (worth ₹1) are added to their wallet once the account has a verified phone number: at once if they sign up with their phone; if they sign up with email or Google, the account works as usual, the screen says "Add your phone number to get your 10 coins", and the coins come when they verify a phone. Each account can use one creator code, once.
+4. Every new user who joins with a creator's code adds a point to that creator. The more points, the higher the creator's reels show to people near the reel's place (Reel ranking, below).
+
+**A shop asks for a reel**
+
+1. A shop owner posts a **reel request** from the dashboard: what they want (for example "a 30-second reel of our new biryani"), what they offer the creator (optional, for example "₹2,000" or "dinner for two"), up to 3 photos and an end date.
+2. Approved creators near the shop see it in their creator dashboard, nearest first. Nobody else sees it.
+3. A creator who is interested taps **Call** or **WhatsApp**, which use the shop's public numbers. The shop and the creator agree the work, the price and the payment between themselves. Adsapp takes no part in the deal: no chat, no applications, no payment and no commission.
+4. When the reel is out, the creator posts it on Adsapp tagged to the shop and ticks **Paid partnership** if they were paid or given anything for it.
+
+### Rules at a glance
+
+- **Creator is an approval, not a separate account.** The user keeps their end-user login and everything an end user can do. Shop owners, staff and admin accounts can't apply in this release (open question, section 15); shops post their own videos with S-20.
+- **Minimum to apply:** \[1,000\] YouTube subscribers (setting). Instagram followers count only once Instagram Reels are supported (U-28).
+- **Only creators post reels.** When the programme goes live, users who aren't creators can no longer post new videos; videos they posted before stay live with 0 points, and they can apply to become creators. Shop videos (S-20) don't change.
+- **Points** are the number of new users who joined with the creator's code and got their coins in the last \[30\] days (setting). Points only rank reels; they are not coins and can't be spent.
+- **Coins:** a new user who signs up with a creator code gets \[10\] coins, and **10 coins are worth ₹1** (both are settings only the super admin changes). What users can spend coins on is decided later (CR-10). Coins can be used only inside Adsapp: they can't be bought, sold, transferred or cashed out.
+- **One code per new account.** A creator code works only for a new end-user account, once: at sign-up, or within \[7\] days after it (setting). Accounts that already exist, shop owners, staff and admins can't use one, so a creator can't use their own code or another creator's.
+
+### Requirements
+
+| ID | Requirement | Acceptance criteria | Priority |
+| --- | --- | --- | --- |
+| CR-01 | Apply to be a creator | Logged-in end users only (not shop owners, staff or admins); one open application at a time. The form asks for the YouTube channel link (`youtube.com/@handle`; the server keeps the handle), the subscriber count, 1 to 3 screenshots of the YouTube Studio dashboard (JPG, PNG or WebP, uploaded straight to a private folder in Spaces, never public), the home area (an active area), 1 to 3 categories, a bio of up to 300 characters, and consent to the creator terms. A count below the minimum (setting) is refused (`CREATOR_MIN_SUBSCRIBERS`). The applicant sees the status (pending, approved, or rejected with the reason) and can withdraw a pending application. After a rejection they can apply again after \[30\] days (`CREATOR_REAPPLY_WAIT`); a user blocked from the programme can't apply (`CREATOR_BLOCKED`) | P1 |
+| CR-02 | Channel ownership check | Each application gets a verification code (for example `ADSAPP-7KQ2`) that the applicant pastes into the channel's description; the manager checks it on the channel's public page before approving. A channel can belong to only one creator (`CHANNEL_ALREADY_CREATOR`). If the creator later changes their handle, they ask support, and a manager updates it after the same check | P1 |
+| CR-03 | Creator dashboard | Shown only to approved creators: **My reels** (post, edit, delete; statuses as in U-26), **My code** (CR-06), **Points** (current points, and a daily chart of sign-ups with the code over 7, 30 or 90 days), **Reel requests** (CR-13) and **Creator profile** (bio, home area, categories; the channel changes only through support, CR-02) | P1 |
+| CR-04 | Creator on reel cards | Every reel card and page shows the creator's name, their YouTube channel and a **Creator** badge; a reel marked Paid partnership shows a "Paid partnership" label with the tagged shop's name. Tapping the creator's name opens their creator page: bio, categories and live reels, nearest first | P1 |
+| CR-05 | Post reels (creators only) | As U-25 (YouTube Shorts link, checked with YouTube, a place inside an active area, optional tag of a live shop, caption up to 200 characters, each video once, at most \[5\] posts a day), plus: only approved creators can post (`CREATOR_REQUIRED`); the video must come from the creator's approved channel — the channel in YouTube's oEmbed answer must match the approved handle (`VIDEO_NOT_FROM_CHANNEL`; to be tested before building, with the YouTube Data API as the fallback); and a **Paid partnership** tick, which the creator terms require whenever the creator was paid or given anything for the reel | P1 |
+| CR-06 | Creator code, made on approval | When a manager approves a creator, Adsapp makes the creator's code at once: **name – random number – day letter**, for example `ADHI-25-W`. Name: the first word of the creator's name, letters A–Z only, 3 to 8 letters (if the name has fewer than 3 such letters, the channel handle is used). Number: a random 2-digit number (10–99) that makes the code unique; when every number is taken for that name and letter, a 3-digit one. Day letter: the first letter of the weekday of the approval in India time (M, T, W, T, F, S, S). The manager sees the code before approving and can change the name part, for example to fix a spelling or remove a word that isn't allowed. One code per creator; the creator can't change it. **My code** shows the code with a Copy button, the sign-up link `adsapp.in/c/<code>` with a Share button, and the sign-ups today and in total. A manager can replace a leaked or abused code with a new number; the old code stops working at once (`CODE_INVALID`) | P1 |
+| CR-07 | Sign up with a creator code | When someone creates an account, the login sheet (U-11) shows an optional **Creator code** box; the link `adsapp.in/c/<code>` opens Adsapp with the box filled in and the creator's name shown. A user who skipped it can still enter a code from their profile within \[7\] days of creating the account (setting). Upper or lower case, spaces and hyphens don't matter (`adhi25w` works). The \[10\] coins (setting) are added only once the account has a phone number verified by SMS OTP. A phone sign-up gets them at once. An email or Google sign-up works as usual, but the screen says "Add your phone number to get your 10 coins" (also on the Coins page and the profile, with a button to add the phone, U-18); the code stays saved, and the coins and the creator's point are added when the phone is verified. The user sees "You got 10 coins from ADHI". The number of coins is read from the settings when they are added; a later change never alters coins already given | P1 |
+| CR-08 | Sign-up code rules | Only a new end-user account can use a code: once, within the \[7\] days (`CODE_WINDOW_CLOSED`); shop owner, staff and admin accounts can't (`FORBIDDEN`). Refused: an unknown, switched-off or replaced code, or the code of a revoked creator (`CODE_INVALID`); a second code on the same account (`CODE_ALREADY_USED`). 10 wrong codes in an hour lock code entry for the rest of that hour (`CODE_ENTRY_LOCKED { retryAfter }`). Each phone number gets the bonus only once, even after the account is deleted and made again (`CODE_ALREADY_USED`). A code saved on an account with no verified phone gives no coins and no point until the phone is verified; if that phone has already had a bonus on another account, the saved code gives nothing and the user is told | P1 |
+| CR-09 | Coins wallet | A **Coins** page in the profile: the balance and what it is worth (10 coins = ₹1, setting), and every change to it (sign-up bonus from a creator's code; taken back by Adsapp, with the reason; spent, once CR-10 exists). It says plainly that coins can be used only inside Adsapp, can't be transferred or cashed out, and that ways to use them are coming soon. The balance never goes below 0. Deleting the account deletes the coins | P1 |
+| CR-10 | Spend coins | What users can spend coins on (at 10 coins = ₹1), whether coins expire, and who pays for what they buy are decided later; this PRD is updated before it is built | P2 |
+| CR-11 | Reels ordered by points | The Videos tab (U-24) defaults to **Popular**: reels inside the radius ordered by the score in Reel ranking, below (creator points, nearness and freshness). At most \[2\] reels from the same creator in each page of 20, so one big creator can't fill the feed. Revoked creators' reels are not shown. Nearest and Newest stay available. Points are recounted every 15 minutes, so new sign-ups move reels within about 15 minutes | P1 |
+| CR-12 | Post a reel request | The owner (not staff) of a live shop on any plan posts a request: title (up to 80 characters), what the shop wants (up to 1,000), what it offers the creator (optional, up to 200; free text that Adsapp doesn't check or handle), 0 to 3 photos (same photo rules as offers, S-08), the categories of creators wanted (optional), and an end date at most \[30\] days away (setting). At most \[3\] open requests per shop (setting) (`REEL_REQUEST_LIMIT`). The owner can edit, close or delete a request, and it closes by itself at the end date. The dashboard shows views and Call / WhatsApp taps for each request. Posting is free | P1 |
+| CR-13 | Reel requests for creators | A **Reel requests** tab in the creator dashboard lists open requests from live shops within the radius the creator chooses (1, 3, 5, 10, 20 or 30 km, from their current location or home area), nearest first, with no likes or points; filter by category. Each shows the shop's name, logo, category and distance, the request, the offer, its photos and end date, **Call** and **WhatsApp** buttons with the shop's public numbers, and a link to the shop page. Only approved creators can see requests: they appear in no public feed, search or shared link. A note says the deal is between the shop and the creator and Adsapp is not part of it | P1 |
+| CR-14 | Report a reel request | Creators can report a request (fake or misleading, spam, unsafe or illegal work, other with a note); one report per creator per request. As with other reports, a report never removes anything by itself: it goes to the managers' queue, the 3rd different reporter alerts the managers, and a manager can dismiss it, remove the request or pause the shop (A-11) | P1 |
+| CR-15 | Creator applications (admin) | Managers and above. A queue of pending applications, oldest first, showing the channel link, the claimed subscriber count, the screenshots (opened through short-lived signed links), the verification code and the home area. Approve, or reject with a reason the applicant sees; the applicant is told by in-app notification and email. Screenshots are deleted \[30\] days after the decision; the decision and who made it stay in the activity log | P1 |
+| CR-16 | Creators directory (admin) | Managers and above: every creator with channel, approval date, code, points, sign-ups over 7 and 30 days, and live reels. Actions, each with a reason and written to the activity log: revoke creator status (the code stops working at once, reels leave the feed, no new posts; coins already given stay with users unless voided, CR-17), block from the programme (can't apply again), switch off the code or replace it with a new number, restore. The creator is told | P1 |
+| CR-17 | Code abuse controls (admin) | Managers are alerted when a code gets more than \[50\] sign-ups in a day, or more than \[5\]× its daily average over 30 days. Look up the sign-ups with a code: time, account, how it signed up (phone, email or Google) and the network (IP address) it signed up from. Managers are also alerted when more than \[5\] code sign-ups in a day come from one network; this only alerts and never blocks, because many mobile users share one network address. Void chosen sign-ups, or all of a code's sign-ups in a period: the coins are taken back from each account (never below 0), points are recounted and the accounts are told; written to the activity log. The admin overview (A-03) shows the coins users hold and what they are worth in rupees | P1 |
+| CR-18 | Creator programme settings (admin) | Super admin only, in the settings (A-09), each change written to the activity log with the old and new values: minimum subscribers, coins per code sign-up (10), coin value (10 coins = ₹1), days after sign-up a code can still be entered (7), points window (30 days), reel ranking distance and freshness (5 km, 7 days), most reels per creator per page (2), and the most open reel requests per shop and the most days one stays up. A change to the coin value applies to every coin, including coins users already hold | P1 |
+
+### Reel ranking
+
+With the programme live, the Videos tab orders reels like the offers feed (section 10, Feed ranking), with the creator's points in place of likes and no Premium boost.
+
+**score = (points + 1) × nearness × freshness**
+
+| Part | Formula | Effect |
+| --- | --- | --- |
+| Points | creator's points + 1 | The more new users joined with the creator's code in the last 30 days, the higher; the +1 lets reels with 0 points (new creators, shop videos) still rank |
+| Nearness | 1 ÷ (1 + km ÷ 5) | As for offers: 1 next to the user, 0.63 at 3 km, 0.5 at 5 km, 0.14 at 30 km. Distance is from the user to the reel's place |
+| Freshness | 1 ÷ (1 + days ÷ 7) | As for offers: 1 on the day it is posted, 0.5 after a week, 0.1 after two months |
+
+Example, all reels seen at the same moment:
+
+| Reel | Creator points | Distance | Age | Score | Order |
+| --- | --- | --- | --- | --- | --- |
+| A | 120 | 3 km | 2 days | 121 × 0.63 × 0.78 = 59.5 | 1st |
+| C | 300 | 25 km | 1 day | 301 × 0.17 × 0.88 = 45.0 | 2nd |
+| B | 10 | 500 m | today | 11 × 0.91 × 1 = 10.0 | 3rd |
+| A2 (creator A's older reel) | 120 | 3 km | 60 days | 121 × 0.63 × 0.10 = 7.6 | 4th |
+| S (shop video, S-20) | 0 | 1 km | today | 1 × 0.83 × 1 = 0.8 | 5th |
+
+- Points belong to the creator, so all of a creator's reels share them; freshness stops a creator's old reels from staying on top (A2).
+- Points can run into the hundreds, so a creator with many sign-ups comes before one with few even from much farther away (C before B). The 30-day window and the 2-reels-per-page cap stop one creator from holding the top for good.
+- Equal scores: nearer first, then newer. The ranked list is cached for 60 seconds like the other feeds. The distance, freshness and cap are settings (CR-18).
+
+### Data
+
+| Table | Key fields | Notes |
+| --- | --- | --- |
+| CreatorApplication | user\_id, channel\_handle, channel\_url, claimed\_subscribers, screenshots (1–3 private Spaces keys), verification\_code, area\_id, category\_ids, bio, status (pending, approved, rejected, withdrawn), reject\_reason, reviewed\_by, reviewed\_at, created\_at | One pending application per user; screenshots deleted 30 days after the decision |
+| CreatorProfile | user\_id (one per user), channel\_handle (unique), channel\_url, bio, area\_id, home location (point), category\_ids, status (active, revoked, blocked), approved\_by, approved\_at, points, points\_counted\_at | Points recounted by a job every 15 minutes |
+| CreatorCode | creator\_id, code (unique, ignoring case and hyphens), name\_part, number, day\_letter, status (active, off, replaced), signup\_count, created\_at | One active code per creator, made when the creator is approved |
+| CodeSignup | code\_id, creator\_id, user\_id (unique: one per account), coins, phone\_hash (one-way hash of the verified phone number, set when it is verified; unique), signup\_ip, status (waiting\_for\_phone, credited, refused — that phone already had a bonus, voided), credited\_at, voided\_by, void\_reason, created\_at | The coins and the creator's point are added when the account's phone is verified; phone\_hash stops the same phone number getting the bonus twice |
+| CoinTransaction | user\_id, amount (+ or −), reason (signup\_bonus, voided, admin\_adjustment; spending later), ref\_id, balance\_after, created\_at | Rows are only added, never changed; User.coin\_balance changes in the same transaction and never goes below 0 |
+| ReelRequest | shop\_id, title, details, creator\_offer, images (0–3), category\_ids, ends\_at, status (open, closed, removed), view\_count, contact\_tap\_count, created\_at | Placed at the shop's pin; readable only by active creators |
+| Changed tables | CreatorVideo + creator\_id (empty for shop videos), paid\_partnership; User + coin\_balance; Report target\_type + reel\_request | Posting a reel needs an active creator profile, or the shop dashboard (S-20) |
+
+- Adding the sign-up coins is one transaction: the sign-up row moves to `credited`, the coin transaction is added and the balance changes, so a retry or a double tap never gives coins twice.
+- Deleting an account deletes the creator profile, applications, screenshots, code, coins and coin history. Code sign-ups are kept without the user, so creators' points stay right, and so is the phone hash, so the same phone number can't collect the bonus again on a new account, as with other counts (U-20).
+
+### Build order
+
+The MVP videos (U-24 – U-27, S-20, A-11a) come first; they are not started yet. Then the programme is built in three stages, each going live on its own:
+
+| Stage | Requirements | What is built | Estimate |
+| --- | --- | --- | --- |
+| 1. Creators | CR-01 – CR-05, CR-15, CR-16 | Applications with private screenshot upload, verification code, review queue, creator dashboard, creator-only posting with the channel check, creators directory | About 4–5 days backend, 4 days frontend |
+| 2. Sign-up codes, coins and ranking | CR-06 – CR-09, CR-11, CR-17, CR-18 | Code made on approval, the Creator code box at sign-up and the sign-up link, coin ledger and wallet, points job, the new Videos order, abuse alerts and voiding, settings | About 5 days backend, 4 days frontend |
+| 3. Reel requests | CR-12 – CR-14 | Shop request form and stats, creators' list, reports | About 3 days backend, 3 days frontend |
+
+With one backend and one frontend developer working in parallel that is about 2½ to 3 weeks, tests included. Stage 2 can go live before coins can be spent, because new users get them at sign-up. But once the app shows 10 coins = ₹1, every coin given out is money Adsapp will owe when spending opens, so the first use (CR-10) should be decided soon after.
+
+### Not in this release
+
+- No chat, applications, contracts, payments or commission between shops and creators.
+- No video uploads: YouTube Shorts links only; Instagram Reels come with U-28.
+- No automatic subscriber check through the YouTube Data API (a possible later step).
+- No spending of coins (CR-10).
+
 ## 10. Data model and business rules
 
-One PostgreSQL database holds every table; locations are PostGIS points so radius search runs inside the database. The tables below are the MVP set; the AI Studio tables from section 9 are added in Phase 2.
+One PostgreSQL database holds every table; locations are PostGIS points so radius search runs inside the database. The tables below are the MVP set; the AI Studio tables from section 9 and the creator programme tables from section 9a are added in Phase 2.
 
 | Table | Key fields | Notes |
 | --- | --- | --- |
@@ -451,14 +578,14 @@ One PostgreSQL database holds every table; locations are PostGIS points so radiu
 | Coupon (template) | offer\_id, total\_limit, per\_user\_limit, claimed\_count, expires\_at | One per offer |
 | CouponClaim | coupon\_id, user\_id, code, qr\_payload, status (issued, redeemed, expired), redeemed\_by, redeemed\_at | Unique (coupon\_id, user\_id) |
 | Follow | user\_id, shop\_id, created\_at | Unique pair |
-| Like | user\_id, target\_type (offer, event), target\_id, created\_at | Unique (user\_id, target\_type, target\_id); like and unlike change the post's like\_count (`Offer.like_count`, `Event.like_count`) in the same transaction; deleted with the account |
+| Like (OfferLike, EventLike) | user\_id, offer\_id or event\_id, created\_at | One row per user per post; like and unlike change the post's like\_count in the same transaction; daily like totals are counted from these rows; deleted with the account |
 | Notification | user\_id, type, shop\_id, offer\_id, title, body, read\_at | Bell list |
 | PushSubscription | user\_id, fcm\_token, device, last\_seen | Browser push |
 | Order | shop\_id, user\_id, address (home delivery only), subtotal, delivery\_fee, total, payment\_method (cash on delivery), status, note |  |
 | OrderItem | order\_id, item\_id, name, price\_at\_order, quantity | Price copied at order time |
 | OrderStatusEvent | order\_id, status, actor\_id, reason, created\_at | Drives the order timeline |
 | Banner | shop\_id, area\_id, image, starts\_at, ends\_at, status |  |
-| ShopEvent | shop\_id, user\_or\_device\_id, type (visit, like, share, coupon\_click, item\_click, follow, claim, redeem, order), ref\_id, created\_at | Raw events, partitioned by month |
+| ShopEvent | shop\_id, user\_or\_device\_id, type (visit, share, coupon\_click, item\_click, follow, claim, redeem, order), ref\_id, created\_at | Raw events, partitioned by month |
 | ShopDailyStats | shop\_id, date, followers, visitors, likes, shares, coupon\_clicks, item\_clicks, buyers, orders, redemptions | Rolled up from ShopEvent; feeds the charts |
 | SupportTicket / ActivityLog | as in v1.0 |  |
 | CreatorVideo | user\_id, by\_shop (true when posted from the shop dashboard, S-20), platform (youtube; instagram in Phase 2), external\_id, title, thumbnail\_url, channel\_name, caption, location (point), place\_name, area\_id, shop\_id (optional tag), status (live, hidden, removed, unavailable), report\_count, checked\_at, created\_at | Unique (platform, external\_id); GiST index on location; deleted with the account; `hidden` is set only by a manager |
@@ -467,7 +594,7 @@ One PostgreSQL database holds every table; locations are PostGIS points so radiu
 
 ### Rules the API enforces
 
-- Radius search returns only live shops, live offers, active coupons and active banners within at most 30 km. Offers and events are ordered by score (Feed ranking, below); shops and videos nearest first.
+- Radius search returns only live shops, live offers, active coupons and active banners within at most 30 km. Offers and events are ordered by score (Feed ranking, below); shops and videos nearest first (videos by creator points once the creator programme is live, section 9a).
 - Plan limits are checked every time a shop adds an offer, item, coupon or banner.
 - Claiming is one row per user per coupon; redeeming is one atomic update, so a second scan fails.
 - Every offer has 1 to 3 images; an offer with none can't be created or saved (`OFFER_IMAGE_REQUIRED`).
@@ -476,7 +603,7 @@ One PostgreSQL database holds every table; locations are PostGIS points so radiu
 - Every order status change writes an OrderStatusEvent; status can only move forward along the allowed path.
 - Item price is copied into OrderItem, so later price edits never change an existing order.
 - Visitors are counted once per user or device per shop per day.
-- Creator videos use the same radius search as shops (at most 30 km, nearest first, cached 60 s) and return only `live` videos; a YouTube video can be posted once; a daily job re-checks videos with YouTube and marks deleted or private ones `unavailable`; reports never hide a video by themselves; only a manager or above hides or removes it.
+- Creator videos use the same radius search as shops (at most 30 km, nearest first — by creator points once the creator programme is live, section 9a — cached 60 s) and return only `live` videos; a YouTube video can be posted once; a daily job re-checks videos with YouTube and marks deleted or private ones `unavailable`; reports never hide a video by themselves; only a manager or above hides or removes it.
 - Events use the same radius search as offers (at most 30 km, cached 60 s) and return only `live` events that haven't ended. An event goes live only after its payment is verified, has 1 to 3 images and a place inside an active area, and ends at most \[30\] days after it was posted. Reports never pause an event by themselves; only a manager or above pauses or removes it.
 
 ### Feed ranking
@@ -508,7 +635,7 @@ The more-liked post A comes before the nearer post B, but a post far away (D) or
 - Equal scores: nearer first, then newer.
 - 5 km, 7 days and ×1.5 are settings the super admin can change in A-09 (written to the activity log); no code change is needed.
 - The server computes the score for the posts in the radius. The ranked list for a rounded location (about 1 km), radius and filters is cached for 60 seconds and pages of 20 are served from it, so posts don't jump or repeat while scrolling; new likes move a post within a minute.
-- Users can switch the sort to Nearest or Newest (U-07). The shops list (U-06) and the videos feed (U-24) stay nearest first.
+- Users can switch the sort to Nearest or Newest (U-07). The shops list (U-06) stays nearest first. The videos feed (U-24) is nearest first until the creator programme orders it by creator points (section 9a, Reel ranking).
 - Offer banners (U-04) rotate with Premium shops' banners first, then by the score of the offer they open.
 
 ## 11. Non-functional requirements
@@ -635,9 +762,9 @@ Droplet backups are not bought: app and worker servers hold no data and are rebu
 
 Estimates at November 2026 prices and ₹88 per US$; actual bills follow usage. Razorpay fees, the domain and one-time DLT fees are extra.
 
-## 14. 20-day delivery plan
+## 14. MVP delivery plan
 
-The web MVP — end user app, shop owner dashboard and admin panel with every P0 requirement — goes live on 3 December 2026. Twenty days is tight but workable for a team of three only if the scope above is frozen on day 3 and anything new moves to Phase 2.
+The web MVP — end user app, shop owner dashboard and admin panel with every P0 requirement — goes live on 10 December 2026, a week later than the 3 December first planned. The 27 days are tight but workable for a team of three only if the scope above stays frozen and anything new moves to Phase 2.
 
 &#91;embedded content: 20-day MVP plan · 14 Nov – 3 Dec 2026\]
 
@@ -645,26 +772,26 @@ Work runs in parallel from day 3; staging gets a working build every evening, an
 
 ### Who builds what
 
-| Developer | Days 1–7 (14–20 Nov) | Days 8–14 (21–27 Nov) | Days 15–20 (28 Nov – 3 Dec) |
+| Developer | Days 1–7 (14–20 Nov) | Days 8–14 (21–27 Nov) | Days 15–27 (28 Nov – 10 Dec) |
 | --- | --- | --- | --- |
 | Project lead / backend | DigitalOcean setup, schema, OTP login, shops, items, offers, coupons API | Follow, notifications, queues, orders API, Razorpay plans | Rollups, admin APIs, load test, security checks, production deploy |
 | Frontend developer 1 | Design system, location and radius, feed, list and map, shop page | Follow, coupon wallet, cart, order tracking, notification bell, push | PWA install, cross-device testing, polish |
 | Frontend developer 2 | Owner sign-up, shop registration, items, offers and coupons screens | Orders board with timeline, Redeem scanner, insights charts | Admin panel, subscriptions and payments views, testing |
 
-### What the 20 days depend on
+### What the timeline depends on
 
 - Company decisions by day 3: plan prices and limits, categories, pilot area, logo and colours.
 - DLT registration and Razorpay KYC started on day 1 in the company's name; if DLT is not approved by launch, phone OTP starts later and email OTP is used meanwhile.
 - Feedback on each demo within 24 hours.
-- No new features after the feature freeze on 28 November (day 15); the last three working days are for testing and fixes only.
+- No new features after the feature freeze on \[5 December\] (moved from 28 November with the launch); the last three working days, 7–9 December, are for testing and fixes only.
 
 ### After go-live
 
 | Release | Timing | Scope |
 | --- | --- | --- |
-| Pilot support | 3–17 Dec 2026 | Daily fixes, shop onboarding help, performance tuning |
+| Pilot support | 10–24 Dec 2026 | Daily fixes, shop onboarding help, performance tuning |
 | Phase 2a — mobile app | About 8 weeks from mid-December | Android and iOS app with Shop mode on the same API |
-| Phase 2b — growth features | Alongside 2a | Online order payment, reviews, Instagram Reels in videos, banner purchase, AI Offer Creative Studio |
+| Phase 2b — growth features | Alongside 2a | Online order payment, reviews, Instagram Reels in videos, banner purchase, AI Offer Creative Studio, creator programme in three stages (section 9a, Build order) |
 
 ## 15. Risks, open questions and sign-off
 
@@ -672,8 +799,8 @@ Work runs in parallel from day 3; staging gets a working build every evening, an
 
 | Risk | Impact | Mitigation |
 | --- | --- | --- |
-| 20-day timeline slips | Late launch | Scope frozen on day 3; daily staging builds; demos on days 7, 14, 18; P1 items stay out |
-| DLT approval takes longer than 20 days | No SMS OTP at launch | Start on day 1; email OTP works from day 1 as the fallback |
+| Timeline slips past 10 December | Late launch | Scope frozen on day 3; daily staging builds; demos on days 7, 14, 18; P1 items stay out |
+| DLT approval not done by launch | No SMS OTP at launch | Start on day 1; email OTP works from day 1 as the fallback |
 | Razorpay KYC delayed | Paid plans cannot be bought online | Start on day 1; a super admin activates plans manually until payments are live |
 | Too few shops at launch | Users do not come back | One dense pilot area; bulk add by CSV; field team signs the first 100–200 shops |
 | Coupon misuse (screenshots, reuse) | Shops lose trust | One claim per user, shop-confirmed redemption only, atomic redeem |
@@ -688,8 +815,21 @@ Work runs in parallel from day 3; staging gets a working build every evening, an
 | Fake likes from friends or fake accounts | Misleading like counts; posts pushed up the feed | Only OTP-verified users can like; one like per user per post; owners and staff can't like their own shop's offers, and posters can't like their own events; rate limit on likes; likes are only one part of the score (distance and age count too) |
 | Offensive or fake events, with photos uploaded by users | Users lose trust; legal exposure for hosting user photos | Login and payment needed to post; report button on every event; managers check every report (A-11b) and remove unlawful content within the IT Rules time limits; posters who break the rules lose posting |
 | Shops use cheap events as long-running adverts | Fewer shops buy plans or banners | An event stays up at most \[30\] days; the super admin sets the event price |
-| Offer photos, likes, shares and paid events added on 24 November, after the day-3 scope freeze | 3 December launch at risk | Events reuse the video feed's radius search, the report flow and Razorpay one-time payments; progress checked at the day-14 demo |
+| Offer photos, likes, shares and paid events added on 24 November, after the day-3 scope freeze | 10 December launch at risk | Events reuse the video feed's radius search, the report flow and Razorpay one-time payments; progress checked at the day-14 demo |
 | Shops with no good photo can't post an offer | Fewer offers at launch | The phone camera opens straight from the offer form; the field team helps the first shops; the AI Studio makes offer images in Phase 2 |
+| Creator programme added on 28 November | 10 December launch at risk if all of it is built before launch | Phase 2 by default, built in three stages (section 9a, Build order); the MVP videos come first |
+| Faked or borrowed subscriber screenshots | Creators approved who don't own the channel or don't meet the minimum | Verification code in the channel's description, checked by a manager on the public channel page; one creator per channel; managers can revoke a creator at any time |
+| Fake sign-ups with a creator's code | Each fake account pushes the creator's reels up and costs Adsapp ₹1 in coins | The bonus needs a phone number verified by SMS, which is much harder to get in bulk than email addresses or Google accounts; one bonus per phone number, even after deleting the account; only new accounts, one code each; alerts on many sign-ups from one network; spike alerts; managers void sign-ups and revoke the creator (CR-17) |
+| The coin bonus depends on SMS | If SMS OTP is down, has hit its daily cap, or DLT approval is late, new users can't get their coins yet | The code stays saved on the account, and the coins and the point are added whenever the phone is verified |
+| Codes passed around just for the bonus | New users type any code they find (codes like `ADHI-25-W` are also easy to guess) to get 10 coins, so points show who spreads the code most, not whose reels are best | Each account gets 10 coins whichever code it uses, so guessing gives nothing extra; points count only the last 30 days; spike alerts; ranking still weighs distance and age |
+| Big creators fill the top of the Videos tab | New and small local creators are rarely seen; distance matters less once points are high | Points count only the last 30 days; freshness; at most 2 reels per creator per page; ranking settings change without code (CR-18) |
+| Coins worth ₹1 per 10 but no use yet | Every coin given out is money Adsapp will owe once spending opens (10,000 sign-ups = ₹10,000); users who see a rupee value with nothing to spend it on lose trust; lowering the value later upsets them | The overview shows the coins users hold and their rupee value (CR-17); decide the first use soon (CR-10); legal and tax review before spending opens |
+| Coins treated as a payment instrument | RBI rules on prepaid payment instruments could apply if coins can be bought, transferred or cashed | Coins are only earned, never bought, transferred or cashed out; legal review before CR-10 is built |
+| Paid reels not disclosed | Breach of the ASCI influencer guidelines, the government's endorsement guidelines and YouTube's paid-promotion rules | Paid partnership tick and label (CR-04, CR-05); the creator terms make the creator responsible for disclosing it on YouTube too |
+| Shop–creator deals happen outside Adsapp | Adsapp can't settle disputes, can't see whether a reel was made or paid for, and earns nothing from the deal; a scam by either side still reflects on Adsapp | A note on every request that Adsapp isn't part of the deal; reports on requests (CR-14); managers can pause shops and revoke creators; request views and contact taps for the shop |
+| Creators repost other people's videos | Their points rank someone else's content | The video's channel must match the creator's approved channel (CR-05); "not my video" reports (U-27) |
+| Screenshots hold personal data | YouTube Studio screenshots can show email addresses, earnings and other private details | Private storage, short-lived links for managers only, deleted 30 days after the decision (DPDP Act 2023) |
+| More moderation work | Applications, code abuse and reel requests add to managers' daily queues | Queues sorted by age and reports; alerts only on spikes |
 
 ### Open questions for the company (needed by day 3)
 
@@ -704,6 +844,9 @@ Work runs in parallel from day 3; staging gets a working build every evening, an
 - [ ] Legal review of the terms of use and privacy policy (and, for Phase 2, the AI content label).
 - [ ] Shop videos (S-20): how many per plan, and should Free shops get any? Creator videos: daily post limit per user (5 assumed); who is the grievance officer under the IT Rules; should owners be able to tag only their own shop or any shop?
 - [ ] Paid events: price per event; the most days an event can stay up (30 assumed); refund rule (assumed: refund only when a paid event fails to go live, not when the poster deletes it or a manager removes it).
+- [ ] Creator programme (section 9a): build it after the 10 December launch (assumed), or bring stage 1 (creators) into the MVP? Minimum YouTube subscribers (1,000 assumed); should Instagram followers count once Instagram Reels are in; can shop owners also become creators (assumed: no)?
+- [ ] Creator codes and coins (decided: a code like `ADHI-25-W` made on approval, 10 coins for signing up with it, 10 coins = ₹1): how many days after sign-up a code can still be entered (7 assumed); points window (30 days assumed); what coins can be spent on, whether they expire, and who pays for what they buy (Adsapp, shops or both).
+- [ ] Reel requests: free for every shop (assumed) or only on paid plans; how many open at a time per shop (3 assumed) and for how long (30 days assumed)?
 
 ### Sign-off
 

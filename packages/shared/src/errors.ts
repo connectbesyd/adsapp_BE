@@ -93,6 +93,18 @@ export const ErrorCode = {
   OFFER_LOCKED: 'OFFER_LOCKED',
   /** This status change isn't allowed (e.g. publishing an ended offer). details: { status } */
   OFFER_STATE_INVALID: 'OFFER_STATE_INVALID',
+  /** An offer needs at least one photo (S-08): on create, on every edit and before publishing. */
+  OFFER_IMAGE_REQUIRED: 'OFFER_IMAGE_REQUIRED',
+  /** An event needs 1 to 3 photos (U-31). */
+  EVENT_IMAGE_REQUIRED: 'EVENT_IMAGE_REQUIRED',
+  /** The event is paid for: its date, time and place can't change (U-32). details: { fields } */
+  EVENT_LOCKED: 'EVENT_LOCKED',
+  /** Not allowed in the event's state (e.g. paying for a live event, editing a removed one). details: { state } */
+  EVENT_STATE_INVALID: 'EVENT_STATE_INVALID',
+  /** The event's dates don't fit: it must end in the future and at most N days after posting. details: { maxDays } */
+  EVENT_DATES_INVALID: 'EVENT_DATES_INVALID',
+  /** A manager stopped this account from posting events (A-11b). */
+  EVENT_POSTING_BLOCKED: 'EVENT_POSTING_BLOCKED',
   /** A manager removed this coupon or item (A-11): the shop can't switch it on or show it again. */
   CONTENT_REMOVED: 'CONTENT_REMOVED',
   /** The coupon can't be claimed now: offer not live, coupon off or expired, or shop not live. */

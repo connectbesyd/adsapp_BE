@@ -46,6 +46,7 @@ const subscriptionInclude = {
 
 const paymentInclude = {
   shop: { select: { id: true, name: true, slug: true } },
+  user: { select: { id: true, name: true } },
   subscription: { select: { plan: { select: { name: true } } } },
 } satisfies Prisma.PaymentInclude;
 

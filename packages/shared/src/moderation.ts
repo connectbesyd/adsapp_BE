@@ -3,8 +3,9 @@ import { ShopStatus } from './enums';
 import { IMAGE_CONTENT_TYPES, mediaKeySchema, mediaSchema, SHOP_LIMITS } from './shops';
 
 /**
- * Reports (U-20a), the moderation queue (A-11) and the super admin's
- * approval queue (A-15).
+ * Reports (U-20a, U-33), the moderation queues (A-11 shops, A-11b events) and
+ * the super admin's approval queue (A-15). Reports never pause, hide or
+ * remove anything by themselves; a manager or above decides (rule 8).
  */
 
 export const ReportReason = {
@@ -17,6 +18,12 @@ export const ReportReason = {
   BANNED_ITEMS: 'banned_items',
   OFFENSIVE: 'offensive',
   DUPLICATE: 'duplicate',
+  /** Events (U-33): spam. */
+  SPAM: 'spam',
+  /** Events: a fake or misleading event. */
+  MISLEADING: 'misleading',
+  /** Events: wrong place or date. */
+  WRONG_PLACE_OR_DATE: 'wrong_place_or_date',
   /** Needs a note. */
   OTHER: 'other',
 } as const;
@@ -27,13 +34,33 @@ export const ReportTargetType = {
   OFFER: 'offer',
   COUPON: 'coupon',
   ITEM: 'item',
+  /** A local event (U-33); it has no shop. */
+  EVENT: 'event',
 } as const;
 export type ReportTargetType = (typeof ReportTargetType)[keyof typeof ReportTargetType];
 
+/** The reasons each kind of report offers (U-20a for shop content, U-33 for events). */
+export const REPORT_REASONS: Readonly<Record<'shop' | 'event', readonly ReportReason[]>> = {
+  shop: [
+    'fake_shop',
+    'wrong_location',
+    'offer_not_honoured',
+    'banned_items',
+    'offensive',
+    'duplicate',
+    'other',
+  ],
+  event: ['offensive', 'misleading', 'spam', 'wrong_place_or_date', 'other'],
+};
+
+export function reasonFits(target: ReportTargetType, reason: ReportReason): boolean {
+  return REPORT_REASONS[target === 'event' ? 'event' : 'shop'].includes(reason);
+}
+
 export const REPORT_RULES = {
-  /** One report per user per shop in this many days. */
+  /** One report per user per shop in this many days (events: one per user per event, ever). */
   COOLDOWN_DAYS: 30,
-  /** Open reports from this many different users alert the managers (the shop stays live). */
+  /** Open reports from this many different users alert the managers (the target stays live). */
   ALERT_REPORTERS: 3,
   /** Dismissed reports (within the window) after which a user loses the report option. */
   FALSE_REPORTS_LIMIT: 3,
@@ -44,7 +71,7 @@ export const REPORT_RULES = {
 export const createReportSchema = z
   .object({
     targetType: z.enum(ReportTargetType),
-    /** The shop, offer, coupon or item id. */
+    /** The shop, offer, coupon, item or event id. */
     targetId: z.uuid(),
     reason: z.enum(ReportReason),
     note: z.string().trim().max(500).nullish(),
@@ -54,6 +81,10 @@ export const createReportSchema = z
   .refine((r) => r.reason !== 'other' || (r.note?.length ?? 0) >= 5, {
     message: 'Tell us what is wrong',
     path: ['note'],
+  })
+  .refine((r) => reasonFits(r.targetType, r.reason), {
+    message: 'Pick one of the reasons offered',
+    path: ['reason'],
   });
 export type CreateReportInput = z.input<typeof createReportSchema>;
 
@@ -156,6 +187,69 @@ export const moderationResultSchema = z.object({
   shopStatus: z.enum(ShopStatus),
 });
 export type ModerationResult = z.infer<typeof moderationResultSchema>;
+
+// ─── Event moderation (A-11b) ───────────────────────────────────────
+
+export const eventModerationGroupSchema = z.object({
+  event: z.object({
+    id: z.string(),
+    title: z.string(),
+    placeName: z.string(),
+    startsAt: z.iso.datetime(),
+    endsAt: z.iso.datetime(),
+    state: z.enum(['draft', 'live', 'paused', 'ended', 'removed']),
+    statusReason: z.string().nullable(),
+    images: z.array(mediaSchema),
+    likeCount: z.number().int(),
+    poster: z.object({ id: z.string(), name: z.string().nullable(), canPostEvents: z.boolean() }),
+  }),
+  openReports: z.number().int(),
+  /** Different users with open reports. */
+  reporters: z.number().int(),
+  reasons: z.array(z.object({ reason: z.enum(ReportReason), count: z.number().int() })),
+  lastReportAt: z.iso.datetime(),
+  reports: z.array(moderationReportSchema),
+});
+export type EventModerationGroup = z.infer<typeof eventModerationGroupSchema>;
+
+export const eventModerationQueueSchema = z.object({
+  events: z.array(eventModerationGroupSchema),
+});
+export type EventModerationQueue = z.infer<typeof eventModerationQueueSchema>;
+
+export const EventModerationAction = {
+  /** Nothing wrong: the reports are dismissed and the event stays as it is. */
+  DISMISS: 'dismiss',
+  /** Hidden from the feed until a manager restores it; the end date doesn't move, no refund. */
+  PAUSE: 'pause',
+  /** A paused event goes live again; its reports are dismissed. */
+  RESTORE: 'restore',
+  /** Taken down for good; no refund. */
+  REMOVE: 'remove',
+} as const;
+export type EventModerationAction =
+  (typeof EventModerationAction)[keyof typeof EventModerationAction];
+
+/** POST /admin/moderation/events/:eventId/resolve */
+export const eventModerationResolveSchema = z.object({
+  action: z.enum(EventModerationAction),
+  /** Shown to the poster (and in the activity log); reporters get a short outcome. */
+  note: z.string().trim().min(3).max(500),
+  /** Which open reports this settles; default all open reports of the event. */
+  reportIds: z.array(z.uuid()).min(1).max(100).optional(),
+  /** Also stop the poster from posting events (with pause or remove). */
+  blockPoster: z.boolean().default(false),
+});
+export type EventModerationResolveInput = z.input<typeof eventModerationResolveSchema>;
+
+export const eventModerationResultSchema = z.object({
+  status: z.enum(['done', 'requested']),
+  /** Support asked to pause or remove: an approval request for the super admin. */
+  approvalId: z.string().nullable(),
+  reportsResolved: z.number().int(),
+  eventState: z.enum(['draft', 'live', 'paused', 'ended', 'removed']),
+});
+export type EventModerationResult = z.infer<typeof eventModerationResultSchema>;
 
 // ─── Approval requests (A-15) ───────────────────────────────────────
 

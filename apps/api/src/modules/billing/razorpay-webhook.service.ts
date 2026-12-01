@@ -5,6 +5,7 @@ import { AppError } from '../../common/errors/app-error';
 import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { fromUnix } from './billing-rules';
+import { EventPaymentsService } from './event-payments.service';
 import { RazorpayClient, type RazorpayPayment, type RazorpaySubscription } from './razorpay.client';
 import { SubscriptionEventsService } from './subscription-events.service';
 
@@ -25,7 +26,9 @@ interface WebhookBody {
  *
  * Handled: subscription.activated / charged (paid month), pending / halted
  * (renewal failed: grace period), cancelled, completed, payment.failed and
- * refund.processed. Amounts always come from Razorpay, never the browser.
+ * refund.processed; for event posts (one-time orders) payment.captured /
+ * order.paid (the event goes live) and payment.failed. Amounts always come
+ * from Razorpay, never the browser.
  */
 @Injectable()
 export class RazorpayWebhookService {
@@ -35,6 +38,7 @@ export class RazorpayWebhookService {
     private readonly prisma: PrismaService,
     private readonly razorpay: RazorpayClient,
     private readonly events: SubscriptionEventsService,
+    private readonly eventPayments: EventPaymentsService,
   ) {}
 
   async handle(
@@ -89,6 +93,17 @@ export class RazorpayWebhookService {
 
     if (body.event === 'refund.processed' || body.event === 'refund.created') {
       if (payment) await this.events.recordRefund(payment.id, payment.amount_refunded);
+      return;
+    }
+    // Event posts are one-time orders, not subscriptions (U-31).
+    if ((body.event === 'payment.captured' || body.event === 'order.paid') && payment) {
+      if (await this.eventPayments.onCaptured(payment)) return;
+    }
+    if (
+      body.event === 'payment.failed' &&
+      payment &&
+      (await this.eventPayments.onFailed(payment))
+    ) {
       return;
     }
     if (body.event === 'payment.failed') {

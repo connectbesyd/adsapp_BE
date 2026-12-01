@@ -87,11 +87,25 @@ export const DiscountType = {
 } as const;
 export type DiscountType = (typeof DiscountType)[keyof typeof DiscountType];
 
+/** Photos per offer post (S-08): at least one, at most three; the first is the cover. */
+export const OFFER_PHOTOS = { MIN: 1, MAX: 3 } as const;
+
+/**
+ * 1 to 3 photo keys from POST /shop/catalog/uploads (kind `poster`), in display
+ * order. An empty list passes here so the server can answer with the specific
+ * code OFFER_IMAGE_REQUIRED instead of a generic validation error.
+ */
+export const postPhotosSchema = z
+  .array(mediaKeySchema)
+  .max(OFFER_PHOTOS.MAX, { message: `Add at most ${OFFER_PHOTOS.MAX} photos` })
+  .refine((keys) => new Set(keys).size === keys.length, { message: 'A photo is listed twice' });
+
 /** Body of POST /shop/offers and PUT /shop/offers/:id. */
 export const offerInputSchema = z
   .object({
     title: z.string().trim().min(3).max(100),
-    poster: mediaKeySchema.nullish(),
+    /** 1 to 3 photos (S-08); an offer can't be saved without one. */
+    images: postPhotosSchema,
     discountType: z.enum(DiscountType),
     /** percent: 1–100; flat: paise off. Not used for buy-X-get-Y or free item. */
     discountValue: z.number().int().positive().nullish(),
@@ -164,7 +178,11 @@ export type CouponSummary = z.infer<typeof couponSummarySchema>;
 export const ownerOfferSchema = z.object({
   id: z.string(),
   title: z.string(),
+  /** The cover: the first of `images` (kept for older clients). */
   poster: mediaSchema.nullable(),
+  /** 1 to 3 photos in display order (S-08). Older drafts may have none until edited. */
+  images: z.array(mediaSchema),
+  likeCount: z.number().int(),
   discountType: z.enum(DiscountType),
   discountValue: z.number().int().nullable(),
   buyQty: z.number().int().nullable(),

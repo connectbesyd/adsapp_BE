@@ -39,6 +39,16 @@ export const PLATFORM_SETTING_DEFAULTS = {
   graceDays: 3,
   /** Follower notifications a shop can send per day (S-10). */
   followerNotifyDailyCap: 3,
+  /** Feed ranking (U-34, PRD §10): the score halves at this distance (km). */
+  feedDistanceKm: 5,
+  /** Feed ranking: the score halves after this many days. */
+  feedFreshnessDays: 7,
+  /** Feed ranking: score multiplier for offers of plans with priority ranking (Premium). */
+  feedPremiumBoost: 1.5,
+  /** One event post (U-31), excl. GST (paise). 0 until the company sets it; events can't be paid for until then. */
+  eventPrice: 0,
+  /** An event must end at most this many days after it is posted (U-31). */
+  eventMaxDays: 30,
 } as const;
 
 const paise = z.number().int().nonnegative().max(100_000_000);
@@ -48,6 +58,11 @@ export const platformSettingsSchema = z.object({
   bannerSlotPrice: paise,
   graceDays: z.number().int().min(0).max(30),
   followerNotifyDailyCap: z.number().int().min(1).max(50),
+  feedDistanceKm: z.number().min(0.5).max(30),
+  feedFreshnessDays: z.number().min(0.5).max(90),
+  feedPremiumBoost: z.number().min(1).max(5),
+  eventPrice: paise,
+  eventMaxDays: z.number().int().min(1).max(90),
 });
 export type PlatformSettings = z.infer<typeof platformSettingsSchema>;
 
@@ -175,7 +190,8 @@ export const PaymentStatus = {
 } as const;
 export type PaymentStatus = (typeof PaymentStatus)[keyof typeof PaymentStatus];
 
-const paymentPurpose = z.enum(['subscription', 'delivery_addon', 'banner']);
+/** `event`: a paid event post (U-31), paid by its poster, not a shop. */
+const paymentPurpose = z.enum(['subscription', 'delivery_addon', 'banner', 'event']);
 
 /** A payment on the shop's billing screen, with its GST invoice. */
 export const shopPaymentSchema = z.object({
@@ -325,7 +341,12 @@ export const adminPaymentQuerySchema = z.object({
 export type AdminPaymentQuery = z.input<typeof adminPaymentQuerySchema>;
 
 export const adminPaymentSchema = shopPaymentSchema.extend({
-  shop: shopRef,
+  /** Null for event payments, which a person pays (see `payer`). */
+  shop: shopRef.nullable(),
+  /** Who paid an event post (U-31); null for shop payments. */
+  payer: z.object({ id: z.string(), name: z.string().nullable() }).nullable(),
+  /** The event paid for; null for shop payments or once the poster deleted it. */
+  eventId: z.string().nullable(),
   subscriptionId: z.string().nullable(),
   razorpayPaymentId: z.string().nullable(),
   refundedAt: z.iso.datetime().nullable(),

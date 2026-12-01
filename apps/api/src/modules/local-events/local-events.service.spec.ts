@@ -1,0 +1,213 @@
+import { ErrorCode } from '@adsapp/shared';
+import type { AppError } from '../../common/errors/app-error';
+import type { RateLimitService } from '../../common/rate-limit/rate-limit.service';
+import type { SettingsService } from '../../common/settings/settings.service';
+import type { PrismaService } from '../../infra/prisma/prisma.service';
+import type { StorageService } from '../../infra/storage/storage.module';
+import type { PlacesService } from '../places/places.service';
+import { eventState, isEventPhotoKey } from './local-events.mapper';
+import { LocalEventsService, lockedChanges } from './local-events.service';
+
+const DAY = 86_400_000;
+const now = Date.now();
+const photo = 'events/u1/0195a1b2-0000-7000-8000-0000000000aa.jpg';
+const input = {
+  title: 'Onam fair',
+  description: 'Games, food stalls and music.',
+  startsAt: new Date(now + DAY),
+  endsAt: new Date(now + 2 * DAY),
+  location: { lat: 10.0, lng: 76.3 },
+  placeName: 'Town hall grounds',
+  images: [photo],
+  tagMyShop: false,
+};
+const user = { id: 'u1', role: 'user' as const };
+const owner = { id: 'u1', role: 'owner' as const };
+
+describe('LocalEventsService (U-31, U-32)', () => {
+  let event: Record<string, unknown> | null;
+  const db = {
+    localEvent: {
+      create: jest.fn().mockResolvedValue({ id: 'e1' }),
+      findFirst: jest.fn(() => Promise.resolve(event)),
+      findMany: jest.fn().mockResolvedValue([]),
+      update: jest.fn(),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
+    },
+    shop: { findUnique: jest.fn() },
+    user: { findUnique: jest.fn().mockResolvedValue({ canPostEvents: true }) },
+    $executeRaw: jest.fn(),
+    $queryRaw: jest.fn().mockResolvedValue([{ id: 'e1', lat: 10.0, lng: 76.3 }]),
+  };
+  const prisma = { ...db, $transaction: jest.fn((fn: (tx: typeof db) => unknown) => fn(db)) };
+  const places = { findAreaForPoint: jest.fn() };
+  const settings = { get: jest.fn().mockResolvedValue({ eventMaxDays: 30 }) };
+  const rateLimit = { consume: jest.fn() };
+  const service = new LocalEventsService(
+    prisma as unknown as PrismaService,
+    places as unknown as PlacesService,
+    { publicUrl: (k: string) => k, presignPut: jest.fn() } as unknown as StorageService,
+    rateLimit as unknown as RateLimitService,
+    settings as unknown as SettingsService,
+  );
+  const errorCode = (p: Promise<unknown>) => p.catch((e: AppError) => e.code);
+  const row = (extra: Record<string, unknown> = {}) => ({
+    id: 'e1',
+    userId: 'u1',
+    shopId: null,
+    shop: null,
+    payments: [],
+    ...input,
+    status: 'draft',
+    statusReason: null,
+    likeCount: 0,
+    wentLiveAt: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    ...extra,
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    places.findAreaForPoint.mockResolvedValue({ id: 'area-1', name: 'Kakkanad' });
+    event = row();
+  });
+
+  it('saves a draft with the area set by the server from the point', async () => {
+    const view = await service.create(user, input);
+    const [args] = db.localEvent.create.mock.calls[0] as unknown as [{ data: object }];
+    expect(args.data).toMatchObject({ userId: 'u1', areaId: 'area-1', images: [photo] });
+    expect(db.$executeRaw).toHaveBeenCalled();
+    expect(view.state).toBe('draft');
+    expect(view.paid).toBe(false);
+  });
+
+  it('a poster a manager blocked cannot start events (A-11b)', async () => {
+    db.user.findUnique.mockResolvedValueOnce({ canPostEvents: false });
+    await expect(errorCode(service.create(user, input))).resolves.toBe(
+      ErrorCode.EVENT_POSTING_BLOCKED,
+    );
+    expect(db.localEvent.create).not.toHaveBeenCalled();
+  });
+
+  it('needs 1 to 3 photos uploaded by the poster', async () => {
+    await expect(errorCode(service.create(user, { ...input, images: [] }))).resolves.toBe(
+      ErrorCode.EVENT_IMAGE_REQUIRED,
+    );
+    await expect(
+      errorCode(service.create(user, { ...input, images: ['events/someone-else/x.jpg'] })),
+    ).resolves.toBe(ErrorCode.MEDIA_INVALID);
+    expect(db.localEvent.create).not.toHaveBeenCalled();
+  });
+
+  it('must end in the future and within the admin limit', async () => {
+    const tooLate = new Date(now + 31 * DAY);
+    await expect(errorCode(service.create(user, { ...input, endsAt: tooLate }))).resolves.toBe(
+      ErrorCode.EVENT_DATES_INVALID,
+    );
+    settings.get.mockResolvedValueOnce({ eventMaxDays: 40 });
+    await expect(service.create(user, { ...input, endsAt: tooLate })).resolves.toBeDefined();
+    await expect(
+      errorCode(
+        service.create(user, {
+          ...input,
+          startsAt: new Date(now - 2 * DAY),
+          endsAt: new Date(now - DAY),
+        }),
+      ),
+    ).resolves.toBe(ErrorCode.EVENT_DATES_INVALID);
+  });
+
+  it('needs a place inside an active area', async () => {
+    places.findAreaForPoint.mockResolvedValueOnce(null);
+    await expect(errorCode(service.create(user, input))).resolves.toBe(
+      ErrorCode.OUTSIDE_SERVICE_AREA,
+    );
+  });
+
+  it('only owners can tag their own shop', async () => {
+    await expect(errorCode(service.create(user, { ...input, tagMyShop: true }))).resolves.toBe(
+      ErrorCode.VALIDATION_FAILED,
+    );
+    db.shop.findUnique.mockResolvedValueOnce({ id: 'shop-1' });
+    await service.create(owner, { ...input, tagMyShop: true });
+    const [args] = db.localEvent.create.mock.calls[0] as unknown as [{ data: object }];
+    expect(args.data).toMatchObject({ shopId: 'shop-1' });
+    expect(db.shop.findUnique).toHaveBeenCalledWith({
+      where: { ownerId: 'u1' },
+      select: { id: true },
+    });
+  });
+
+  it('once paid, only title, description and photos can change', async () => {
+    event = row({ status: 'live', wentLiveAt: new Date() });
+    await expect(
+      errorCode(service.replace(user, 'e1', { ...input, placeName: 'Somewhere else' })),
+    ).resolves.toBe(ErrorCode.EVENT_LOCKED);
+    await expect(
+      errorCode(service.replace(user, 'e1', { ...input, endsAt: new Date(now + 3 * DAY) })),
+    ).resolves.toBe(ErrorCode.EVENT_LOCKED);
+    expect(db.localEvent.update).not.toHaveBeenCalled();
+
+    const photo2 = 'events/u1/0195a1b2-0000-7000-8000-0000000000bb.png';
+    await service.replace(user, 'e1', { ...input, title: 'Onam fair 2026', images: [photo2] });
+    expect(db.localEvent.update).toHaveBeenCalledWith({
+      where: { id: 'e1' },
+      data: { title: 'Onam fair 2026', description: input.description, images: [photo2] },
+    });
+    // The date check doesn't run again on a paid event.
+    expect(settings.get).not.toHaveBeenCalled();
+  });
+
+  it("a removed event can't be edited; a draft edit is conditional on still being a draft", async () => {
+    event = row({ status: 'removed' });
+    await expect(errorCode(service.replace(user, 'e1', input))).resolves.toBe(
+      ErrorCode.EVENT_STATE_INVALID,
+    );
+    event = row();
+    db.localEvent.updateMany.mockResolvedValueOnce({ count: 0 });
+    await expect(errorCode(service.replace(user, 'e1', input))).resolves.toBe(
+      ErrorCode.EVENT_STATE_INVALID,
+    );
+    const [args] = db.localEvent.updateMany.mock.calls[0] as unknown as [{ where: object }];
+    expect(args.where).toEqual({ id: 'e1', userId: 'u1', status: 'draft' });
+  });
+
+  it('deletes only your own event', async () => {
+    db.localEvent.deleteMany.mockResolvedValueOnce({ count: 0 });
+    await expect(errorCode(service.remove('u2', 'e1'))).resolves.toBe(ErrorCode.NOT_FOUND);
+    expect(db.localEvent.deleteMany).toHaveBeenCalledWith({ where: { id: 'e1', userId: 'u2' } });
+  });
+});
+
+describe('event rules', () => {
+  it('a live or paused event past its end is ended', () => {
+    const past = new Date(Date.now() - 1000);
+    const future = new Date(Date.now() + DAY);
+    expect(eventState({ status: 'live', endsAt: past })).toBe('ended');
+    expect(eventState({ status: 'paused', endsAt: past })).toBe('ended');
+    expect(eventState({ status: 'live', endsAt: future })).toBe('live');
+    expect(eventState({ status: 'draft', endsAt: past })).toBe('draft');
+    expect(eventState({ status: 'removed', endsAt: future })).toBe('removed');
+  });
+
+  it('lists exactly the locked fields an edit would change', () => {
+    const current = { ...input, shopId: null };
+    expect(lockedChanges(current, input.location, input, null)).toEqual([]);
+    expect(
+      lockedChanges(
+        current,
+        input.location,
+        { ...input, location: { lat: 10.01, lng: 76.3 } },
+        's1',
+      ),
+    ).toEqual(['location', 'tagMyShop']);
+  });
+
+  it('accepts only photo keys issued to this user', () => {
+    expect(isEventPhotoKey('u1', photo)).toBe(true);
+    expect(isEventPhotoKey('u2', photo)).toBe(false);
+    expect(isEventPhotoKey('u1', 'events/u1/../x.jpg')).toBe(false);
+  });
+});

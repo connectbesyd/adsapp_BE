@@ -18,3 +18,5 @@ export * from './insights';
 export * from './moderation';
 export * from './admin-panel';
 export * from './support';
+export * from './likes';
+export * from './events';

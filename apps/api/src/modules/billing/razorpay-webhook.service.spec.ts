@@ -1,6 +1,7 @@
 import { ErrorCode } from '@adsapp/shared';
 import type { AppError } from '../../common/errors/app-error';
 import type { PrismaService } from '../../infra/prisma/prisma.service';
+import type { EventPaymentsService } from './event-payments.service';
 import type { RazorpayClient } from './razorpay.client';
 import { RazorpayWebhookService } from './razorpay-webhook.service';
 import type { SubscriptionEventsService } from './subscription-events.service';
@@ -28,10 +29,15 @@ describe('RazorpayWebhookService (rule 11)', () => {
     recordRefund: jest.fn(),
   };
   const razorpay = { verifyWebhook: jest.fn(() => valid) };
+  const eventPayments = {
+    onCaptured: jest.fn().mockResolvedValue(false),
+    onFailed: jest.fn().mockResolvedValue(false),
+  };
   const service = new RazorpayWebhookService(
     prisma as unknown as PrismaService,
     razorpay as unknown as RazorpayClient,
     events as unknown as SubscriptionEventsService,
+    eventPayments as unknown as EventPaymentsService,
   );
   const subscription = {
     entity: { id: 'sub_1', current_start: 1_764_000_000, current_end: 1_766_592_000 },
@@ -106,6 +112,19 @@ describe('RazorpayWebhookService (rule 11)', () => {
     expect(prisma.webhookEvent.update).toHaveBeenCalledWith(
       expect.objectContaining({ data: { error: 'Error: db down' } }),
     );
+  });
+
+  it('sends event-post orders to event payments, and leaves subscriptions alone (U-31)', async () => {
+    const order = { id: 'pay_9', order_id: 'order_1', status: 'captured', amount: 11800 };
+    eventPayments.onCaptured.mockResolvedValueOnce(true);
+    await service.handle(body('payment.captured', { payment: { entity: order } }), 'sig', 'evt_7');
+    expect(eventPayments.onCaptured).toHaveBeenCalledWith(order);
+    expect(events.activate).not.toHaveBeenCalled();
+
+    eventPayments.onFailed.mockResolvedValueOnce(true);
+    await service.handle(body('payment.failed', { payment: { entity: order } }), 'sig', 'evt_8');
+    expect(eventPayments.onFailed).toHaveBeenCalledWith(order);
+    expect(events.recordFailed).not.toHaveBeenCalled();
   });
 
   it('records refunds from the payment total', async () => {

@@ -12,6 +12,7 @@ import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import type { RequestUser } from '../auth/decorators';
 import { BillingAdminService } from '../billing/billing-admin.service';
+import { EventModerationService } from '../moderation/event-moderation.service';
 import { type ContentRef, ModerationService } from '../moderation/moderation.service';
 import { NotifierService } from '../notifications/notifier.service';
 
@@ -26,8 +27,8 @@ type Row = Prisma.ApprovalRequestGetPayload<{ include: typeof include }>;
 
 /**
  * The super admin's approval queue (A-15). Approving runs the requested
- * action (refund, extend or cancel a subscription, remove content) as the
- * super admin; rejecting just closes it. The requester is told either way.
+ * action (refund, extend or cancel a subscription, remove content, pause or
+ * remove an event) as the super admin; rejecting just closes it. The requester is told either way.
  * Others see only their own requests.
  */
 @Injectable()
@@ -37,6 +38,7 @@ export class ApprovalsService {
     private readonly billing: BillingAdminService,
     private readonly moderation: ModerationService,
     private readonly notifier: NotifierService,
+    private readonly eventModeration: EventModerationService,
   ) {}
 
   async list(actor: RequestUser, q: Query): Promise<ApprovalList> {
@@ -81,6 +83,17 @@ export class ApprovalsService {
           );
           break;
         case 'remove_content':
+          // Support asked to pause or remove an event (A-11b).
+          if (row.targetType === 'event') {
+            await this.eventModeration.apply(
+              actor.id,
+              row.targetId,
+              payload.action === 'pause' ? 'pause' : 'remove',
+              str(payload.note) ?? row.reason,
+              { blockPoster: payload.blockPoster === true, ip },
+            );
+            break;
+          }
           await this.moderation.removeContent(
             actor.id,
             str(payload.shopId) ?? '',

@@ -15,14 +15,15 @@ export const CATCH_UP_DAYS = 7;
  * that has totals (that day may be half counted), at most 7 days back, so the
  * charts get no holes. Each day is recounted from scratch, so repeating is safe.
  *
- * Per shop and day: new followers, total followers, unique visitors, coupon
- * and item clicks (from events); claims, redemptions, orders and buyers (from
- * the claim and order tables, which are exact). Buyers = different customers
+ * Per shop and day: new followers, total followers, unique visitors, shares,
+ * coupon and item clicks (from events); likes (from offer_likes: likes made
+ * that day and still standing), claims, redemptions, orders and buyers (from
+ * the like, claim and order tables, which are exact). Buyers = different customers
  * with a delivered order or a redeemed coupon that day. Every published shop
  * gets a row each day, so the follower line has no gaps.
  *
- * Per offer and day: views and coupon clicks (events), claims and
- * redemptions (its coupon), orders containing an item linked to the offer.
+ * Per offer and day: views, shares and coupon clicks (events), likes, claims
+ * and redemptions (its coupon), orders containing an item linked to the offer.
  */
 @Injectable()
 export class RollupService {
@@ -74,6 +75,7 @@ export class RollupService {
       WITH ev AS (
         SELECT shop_id,
                COUNT(DISTINCT actor_key) FILTER (WHERE type = 'visit') AS visitors,
+               COUNT(*) FILTER (WHERE type = 'share') AS shares,
                COUNT(*) FILTER (WHERE type = 'coupon_click') AS coupon_clicks,
                COUNT(*) FILTER (WHERE type = 'item_click') AS item_clicks
         FROM shop_events WHERE created_at >= ${start} AND created_at < ${end}
@@ -82,6 +84,10 @@ export class RollupService {
       fol AS (
         SELECT shop_id, COUNT(*) AS n FROM follows
         WHERE created_at >= ${start} AND created_at < ${end} GROUP BY shop_id
+      ),
+      lk AS (
+        SELECT o.shop_id, COUNT(*) AS n FROM offer_likes l JOIN offers o ON o.id = l.offer_id
+        WHERE l.created_at >= ${start} AND l.created_at < ${end} GROUP BY o.shop_id
       ),
       later_fol AS (
         SELECT shop_id, COUNT(*) AS n FROM follows WHERE created_at >= ${end} GROUP BY shop_id
@@ -109,14 +115,16 @@ export class RollupService {
         ) b GROUP BY shop_id
       )
       INSERT INTO shop_daily_stats AS d (shop_id, date, new_followers, followers_total, visitors,
-        coupon_clicks, item_clicks, claims, redemptions, orders, buyers)
+        likes, shares, coupon_clicks, item_clicks, claims, redemptions, orders, buyers)
       SELECT s.id, ${date}::date,
              COALESCE(fol.n, 0), GREATEST(s.follower_count - COALESCE(later_fol.n, 0), 0),
-             COALESCE(ev.visitors, 0), COALESCE(ev.coupon_clicks, 0), COALESCE(ev.item_clicks, 0),
+             COALESCE(ev.visitors, 0), COALESCE(lk.n, 0), COALESCE(ev.shares, 0),
+             COALESCE(ev.coupon_clicks, 0), COALESCE(ev.item_clicks, 0),
              COALESCE(cl.n, 0), COALESCE(rd.n, 0), COALESCE(ord.n, 0), COALESCE(buy.n, 0)
       FROM shops s
       LEFT JOIN ev ON ev.shop_id = s.id
       LEFT JOIN fol ON fol.shop_id = s.id
+      LEFT JOIN lk ON lk.shop_id = s.id
       LEFT JOIN later_fol ON later_fol.shop_id = s.id
       LEFT JOIN cl ON cl.shop_id = s.id
       LEFT JOIN rd ON rd.shop_id = s.id
@@ -125,7 +133,8 @@ export class RollupService {
       WHERE s.status <> 'setting_up' AND s.created_at < ${end}
       ON CONFLICT (shop_id, date) DO UPDATE SET
         new_followers = EXCLUDED.new_followers, followers_total = EXCLUDED.followers_total,
-        visitors = EXCLUDED.visitors, coupon_clicks = EXCLUDED.coupon_clicks,
+        visitors = EXCLUDED.visitors, likes = EXCLUDED.likes, shares = EXCLUDED.shares,
+        coupon_clicks = EXCLUDED.coupon_clicks,
         item_clicks = EXCLUDED.item_clicks, claims = EXCLUDED.claims,
         redemptions = EXCLUDED.redemptions, orders = EXCLUDED.orders, buyers = EXCLUDED.buyers`;
   }
@@ -137,11 +146,16 @@ export class RollupService {
       WITH ev AS (
         SELECT ref_id AS offer_id,
                COUNT(*) FILTER (WHERE type = 'offer_view') AS views,
+               COUNT(*) FILTER (WHERE type = 'share') AS shares,
                COUNT(*) FILTER (WHERE type = 'coupon_click') AS coupon_clicks
         FROM shop_events
         WHERE created_at >= ${start} AND created_at < ${end}
-          AND type IN ('offer_view', 'coupon_click') AND ref_id IS NOT NULL
+          AND type IN ('offer_view', 'share', 'coupon_click') AND ref_id IS NOT NULL
         GROUP BY ref_id
+      ),
+      lk AS (
+        SELECT offer_id, COUNT(*) AS n FROM offer_likes
+        WHERE created_at >= ${start} AND created_at < ${end} GROUP BY offer_id
       ),
       cl AS (
         SELECT c.offer_id, COUNT(*) AS n FROM coupon_claims cc JOIN coupons c ON c.id = cc.coupon_id
@@ -158,20 +172,24 @@ export class RollupService {
         WHERE o.created_at >= ${start} AND o.created_at < ${end} GROUP BY oi.offer_id
       ),
       touched AS (
-        SELECT offer_id FROM ev UNION SELECT offer_id FROM cl
+        SELECT offer_id FROM ev UNION SELECT offer_id FROM lk UNION SELECT offer_id FROM cl
         UNION SELECT offer_id FROM rd UNION SELECT offer_id FROM ord
       )
-      INSERT INTO offer_daily_stats (offer_id, date, views, coupon_clicks, claims, redemptions, orders)
-      SELECT t.offer_id, ${date}::date, COALESCE(ev.views, 0), COALESCE(ev.coupon_clicks, 0),
+      INSERT INTO offer_daily_stats (offer_id, date, views, likes, shares, coupon_clicks, claims,
+        redemptions, orders)
+      SELECT t.offer_id, ${date}::date, COALESCE(ev.views, 0), COALESCE(lk.n, 0),
+             COALESCE(ev.shares, 0), COALESCE(ev.coupon_clicks, 0),
              COALESCE(cl.n, 0), COALESCE(rd.n, 0), COALESCE(ord.n, 0)
       FROM touched t
       JOIN offers o ON o.id = t.offer_id
       LEFT JOIN ev ON ev.offer_id = t.offer_id
+      LEFT JOIN lk ON lk.offer_id = t.offer_id
       LEFT JOIN cl ON cl.offer_id = t.offer_id
       LEFT JOIN rd ON rd.offer_id = t.offer_id
       LEFT JOIN ord ON ord.offer_id = t.offer_id
       ON CONFLICT (offer_id, date) DO UPDATE SET
-        views = EXCLUDED.views, coupon_clicks = EXCLUDED.coupon_clicks, claims = EXCLUDED.claims,
+        views = EXCLUDED.views, likes = EXCLUDED.likes, shares = EXCLUDED.shares,
+        coupon_clicks = EXCLUDED.coupon_clicks, claims = EXCLUDED.claims,
         redemptions = EXCLUDED.redemptions, orders = EXCLUDED.orders`;
   }
 }

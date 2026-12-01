@@ -7,7 +7,10 @@ import { z } from 'zod';
  * only those totals. Days are India calendar days.
  */
 
-/** Events the browser sends. `refId`: offer for offer_view and coupon_click, item for item_click. */
+/**
+ * Events the browser sends. `refId`: offer for offer_view, coupon_click and
+ * share, item for item_click.
+ */
 export const ClientEventType = {
   /** The shop page was opened (counted once per person or device per shop per day). */
   VISIT: 'visit',
@@ -15,6 +18,8 @@ export const ClientEventType = {
   /** "Get coupon" tapped on an offer. */
   COUPON_CLICK: 'coupon_click',
   ITEM_CLICK: 'item_click',
+  /** An offer was shared from its Share button (U-19); no login needed. */
+  SHARE: 'share',
 } as const;
 export type ClientEventType = (typeof ClientEventType)[keyof typeof ClientEventType];
 
@@ -77,6 +82,10 @@ export const shopInsightsSchema = z.object({
     followers: insightMetricSchema,
     /** Unique shop page visitors per day. */
     visitors: insightMetricSchema,
+    /** New likes on the shop's offers per day (likes taken back the same day don't count). */
+    likes: insightMetricSchema.nullable(),
+    /** Times the shop's offers were shared (U-19). */
+    shares: insightMetricSchema.nullable(),
     couponClicks: insightMetricSchema.nullable(),
     itemClicks: insightMetricSchema.nullable(),
     /** Unique customers with a delivered order or a redeemed coupon. */
@@ -90,6 +99,8 @@ export type ShopInsights = z.infer<typeof shopInsightsSchema>;
 
 const offerTotals = {
   views: z.number().int(),
+  likes: z.number().int(),
+  shares: z.number().int(),
   couponClicks: z.number().int(),
   claims: z.number().int(),
   redemptions: z.number().int(),
@@ -115,6 +126,8 @@ export const offerInsightsSchema = z.object({
   to: z.iso.date(),
   metrics: z.object({
     views: insightMetricSchema,
+    likes: insightMetricSchema,
+    shares: insightMetricSchema,
     couponClicks: insightMetricSchema,
     claims: insightMetricSchema,
     redemptions: insightMetricSchema,

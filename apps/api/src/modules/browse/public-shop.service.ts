@@ -13,6 +13,7 @@ import {
   type PublicDelivery,
   type PublicShop,
   shopTakesOrders,
+  type TaggedEvent,
   type ShopTimings,
   shopTimingsSchema,
 } from '@adsapp/shared';
@@ -64,7 +65,7 @@ export class PublicShopService {
     });
     if (!shop) throw notFound('This shop is not on Adsapp right now.');
 
-    const [location, following, claimed] = await Promise.all([
+    const [location, following, claimed, liked, events] = await Promise.all([
       this.location(shop.id),
       userId
         ? this.prisma.follow.findUnique({
@@ -73,6 +74,8 @@ export class PublicShopService {
           })
         : null,
       this.claimedCoupons(userId, shop.offers),
+      this.likedOffers(userId, shop.offers),
+      this.taggedEvents(shop.id, now),
     ]);
     const timings = parseTimings(shop.timings);
     // Items are shown only while the shop takes orders (S-06); otherwise they stay hidden.
@@ -116,9 +119,39 @@ export class PublicShopService {
       followerCount: shop.followerCount,
       isFollowing: userId ? following !== null : null,
       delivery: this.delivery(shop, itemsShown, timings, now),
-      offers: shop.offers.map((o) => this.offer(o, now, userId ? claimed : null, itemsShown)),
+      offers: shop.offers.map((o) =>
+        this.offer(o, now, userId ? claimed : null, liked, itemsShown),
+      ),
       items,
+      events,
     };
+  }
+
+  /** Live events the owner tagged to this shop (U-30), soonest first. */
+  private async taggedEvents(shopId: string, now: Date): Promise<TaggedEvent[]> {
+    const rows = await this.prisma.localEvent.findMany({
+      where: { shopId, status: 'live', endsAt: { gt: now }, user: { status: 'active' } },
+      orderBy: { startsAt: 'asc' },
+      take: 10,
+      select: {
+        id: true,
+        title: true,
+        startsAt: true,
+        endsAt: true,
+        placeName: true,
+        images: true,
+        likeCount: true,
+      },
+    });
+    return rows.map((e) => ({
+      id: e.id,
+      title: e.title,
+      startsAt: e.startsAt.toISOString(),
+      endsAt: e.endsAt.toISOString(),
+      placeName: e.placeName,
+      poster: this.media(e.images?.[0] ?? null),
+      likeCount: e.likeCount,
+    }));
   }
 
   async offerPage(offerId: string, userId?: string): Promise<OfferPage> {
@@ -144,12 +177,13 @@ export class PublicShopService {
     });
     if (!offer) throw notFound('This offer has ended or is not available.');
     const itemsShown = await this.takesOrders(offer.shop);
-    const [location, claimed] = await Promise.all([
+    const [location, claimed, liked] = await Promise.all([
       this.location(offer.shop.id),
       this.claimedCoupons(userId, [offer]),
+      this.likedOffers(userId, [offer]),
     ]);
     return {
-      ...this.offer(offer, now, userId ? claimed : null, itemsShown),
+      ...this.offer(offer, now, userId ? claimed : null, liked, itemsShown),
       shop: {
         id: offer.shop.id,
         slug: offer.shop.slug,
@@ -166,6 +200,7 @@ export class PublicShopService {
     o: OfferRow,
     now: Date,
     claimed: Set<string> | null,
+    liked: Set<string> | null,
     itemsShown: boolean,
   ): PublicOffer {
     const c = o.coupon;
@@ -173,7 +208,10 @@ export class PublicShopService {
     return {
       id: o.id,
       title: o.title,
-      poster: this.media(o.poster),
+      poster: this.media(o.images?.[0] ?? null),
+      images: (o.images ?? []).map((k) => this.media(k)!),
+      likeCount: o.likeCount,
+      liked: liked ? liked.has(o.id) : null,
       discountType: o.discountType,
       discountLabel: discountLabel(o),
       validFrom: o.validFrom.toISOString(),
@@ -250,6 +288,20 @@ export class PublicShopService {
       select: { couponId: true },
     });
     return new Set(rows.map((r) => r.couponId));
+  }
+
+  /** Offer ids among these that the user liked (U-29); null for guests. */
+  private async likedOffers(
+    userId: string | undefined,
+    offers: OfferRow[],
+  ): Promise<Set<string> | null> {
+    if (!userId) return null;
+    if (offers.length === 0) return new Set();
+    const rows = await this.prisma.offerLike.findMany({
+      where: { userId, offerId: { in: offers.map((o) => o.id) } },
+      select: { offerId: true },
+    });
+    return new Set(rows.map((r) => r.offerId));
   }
 
   private async location(shopId: string): Promise<{ lat: number; lng: number } | null> {

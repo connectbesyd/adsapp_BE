@@ -99,6 +99,8 @@ enum PaymentPurpose {
   subscription
   delivery_addon
   banner
+  /// A paid event post (U-31), paid by its poster.
+  event
 
   @@map("payment_purpose")
 }
@@ -114,9 +116,19 @@ enum PaymentStatus {
 }
 
 /// Every Razorpay payment (A-07). Amounts come from Razorpay, never the client.
+/// Shop payments (plan, add-on, banner) have shopId; event payments (U-31)
+/// have the poster's userId and, until the event is deleted, its eventId
+/// (DB check payments_payer_chk).
 model Payment {
   id                String         @id @default(uuid(7)) @db.Uuid
-  shopId            String         @map("shop_id") @db.Uuid
+  shopId            String?        @map("shop_id") @db.Uuid
+  /// Who paid an event post.
+  userId            String?        @map("user_id") @db.Uuid
+  /// The event paid for; null once the poster deleted it (the record stays for GST).
+  eventId           String?        @map("event_id") @db.Uuid
+  /// GST place of supply fixed when an event payment is paid (the event's state), so
+  /// the invoice never changes even if the event is deleted later.
+  placeOfSupply     String?        @map("place_of_supply")
   subscriptionId    String?        @map("subscription_id") @db.Uuid
   bannerId          String?        @map("banner_id") @db.Uuid
   purpose           PaymentPurpose
@@ -139,11 +151,16 @@ model Payment {
   createdAt         DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt         DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  shop         Shop          @relation(fields: [shopId], references: [id])
+  shop         Shop?         @relation(fields: [shopId], references: [id], onDelete: Restrict)
+  user         User?         @relation(fields: [userId], references: [id], onDelete: Restrict)
+  event        LocalEvent?   @relation(fields: [eventId], references: [id], onDelete: SetNull)
   subscription Subscription? @relation(fields: [subscriptionId], references: [id])
   banner       Banner?       @relation(fields: [bannerId], references: [id])
 
   @@index([shopId, createdAt])
+  @@index([userId, createdAt])
+  @@index([eventId])
+  @@index([razorpayOrderId])
   @@index([status, createdAt])
   @@map("payments")
 }

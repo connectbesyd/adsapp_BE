@@ -27,9 +27,10 @@ model Area {
   createdAt DateTime                              @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime                              @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  city    City     @relation(fields: [cityId], references: [id])
-  shops   Shop[]
-  banners Banner[]
+  city        City         @relation(fields: [cityId], references: [id])
+  shops       Shop[]
+  banners     Banner[]
+  localEvents LocalEvent[]
 
   @@unique([cityId, name])
   @@index([centre], type: Gist)

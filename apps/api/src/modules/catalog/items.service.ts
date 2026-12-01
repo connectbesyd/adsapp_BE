@@ -58,7 +58,7 @@ export class ItemsService {
     return { items, itemsEnabled: access.enabled };
   }
 
-  /** Item photos need items to be enabled; offer posters don't. */
+  /** Item photos need items to be enabled; offer photos (kind `poster`) don't. */
   async createUpload(shopId: string, input: UploadInput): Promise<UploadTicket> {
     if (input.kind === ShopMediaKind.ITEM)
       await this.limits.assertItemsAllowed(this.prisma, shopId);

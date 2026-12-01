@@ -16,6 +16,22 @@ model Follow {
   @@map("follows")
 }
 
+/// U-29. One like per user per offer; Offer.likeCount changes in the same
+/// transaction. Daily like totals (S-14, S-15) are counted from these rows.
+model OfferLike {
+  userId    String   @map("user_id") @db.Uuid
+  offerId   String   @map("offer_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  offer Offer @relation(fields: [offerId], references: [id], onDelete: Cascade)
+
+  @@id([userId, offerId])
+  @@index([offerId, createdAt])
+  @@index([createdAt])
+  @@map("offer_likes")
+}
+
 enum NotificationType {
   new_offer
   new_coupon
@@ -24,6 +40,8 @@ enum NotificationType {
   shop_status
   report_outcome
   ticket_reply
+  /// Your event went live, was refunded, paused, restored or removed (U-31, A-11b).
+  event_update
   system
 
   @@map("notification_type")
@@ -144,6 +162,8 @@ enum ReportTargetType {
   offer
   coupon
   item
+  /// A local event (U-33); event reports have no shop.
+  event
 
   @@map("report_target_type")
 }
@@ -155,6 +175,10 @@ enum ReportReason {
   banned_items
   offensive
   duplicate
+  /// Event reasons (U-33)
+  spam
+  misleading
+  wrong_place_or_date
   other
 
   @@map("report_reason")
@@ -168,12 +192,14 @@ enum ReportStatus {
   @@map("report_status")
 }
 
-/// U-20a, A-11. shopId is always set (the target's shop) so reports group by
-/// shop; 3 open reports from different users alert the managers.
+/// U-20a, A-11, U-33, A-11b. Shop content reports carry the target's shop so
+/// they group by shop; event reports have no shop (DB check reports_shop_chk)
+/// and group by event. 3 open reports from different users alert the
+/// managers; reports never change the target by themselves.
 model Report {
   id             String           @id @default(uuid(7)) @db.Uuid
   reporterId     String           @map("reporter_id") @db.Uuid
-  shopId         String           @map("shop_id") @db.Uuid
+  shopId         String?          @map("shop_id") @db.Uuid
   targetType     ReportTargetType @map("target_type")
   targetId       String           @map("target_id") @db.Uuid
   reason         ReportReason
@@ -186,11 +212,12 @@ model Report {
   createdAt      DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
 
   reporter  User  @relation("Reporter", fields: [reporterId], references: [id])
-  shop      Shop  @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  shop      Shop? @relation(fields: [shopId], references: [id], onDelete: Cascade)
   handledBy User? @relation("ReportHandler", fields: [handledById], references: [id], onDelete: SetNull)
 
   @@index([shopId, status])
   @@index([reporterId, shopId, createdAt])
   @@index([status, createdAt])
+  @@index([targetType, targetId, status])
   @@map("reports")
 }

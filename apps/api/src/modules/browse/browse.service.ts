@@ -15,26 +15,32 @@ import {
   shopTimingsSchema,
 } from '@adsapp/shared';
 import type Redis from 'ioredis';
+import { SettingsService } from '../../common/settings/settings.service';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { REDIS } from '../../infra/redis/redis.module';
 import { StorageService } from '../../infra/storage/storage.module';
 import {
+  type BannerRow,
   bannersQuery,
   feedQuery,
+  MAX_BANNERS_SHOWN,
   type OfferRow,
   type ShopColumns,
   type ShopRow,
   shopsQuery,
 } from './browse-queries';
-import { paginate, rank, roundPoint } from './browse-ranking';
+import { type FeedRankSettings, paginate, rank, rankByScore, roundPoint } from './browse-ranking';
 
 /** Rule 1: results are cached by rounded location + radius + filters for 60 s. */
 export const BROWSE_CACHE_SECONDS = 60;
 
 /**
  * Guest browsing (U-04 – U-07, U-10): the offers and coupons feed, the shops
- * list / map and the area banners, nearest first, 20 per page. The location
- * is used for this query only and never stored.
+ * list / map and the area banners, 20 per page. The feed defaults to the
+ * popular order (U-34: likes, nearness, freshness, Premium boost); the shops
+ * list is nearest first. The location is used for this query only and never
+ * stored. The whole ranked list is cached for 60 s and pages are cut from it;
+ * per-user fields (`liked`) are added after the cache.
  */
 @Injectable()
 export class BrowseService {
@@ -42,9 +48,10 @@ export class BrowseService {
     private readonly prisma: PrismaService,
     @Inject(REDIS) private readonly redis: Redis,
     private readonly storage: StorageService,
+    private readonly settings: SettingsService,
   ) {}
 
-  async feed(q: FeedQuery): Promise<FeedPage> {
+  async feed(q: FeedQuery, userId?: string): Promise<FeedPage> {
     const p = roundPoint(q.lat, q.lng);
     const filters = { category: q.category, q: q.q?.toLowerCase(), type: q.type };
     const all = await this.cached(
@@ -56,10 +63,46 @@ export class BrowseService {
         );
         const now = new Date();
         const open = rows.filter((r) => !q.openNow || isOpenAt(timingsOf(r), now));
-        return rank(open, q.sort, (r) => r.published_at).map((r) => this.feedItem(r, now));
+        const ranked =
+          q.sort === 'popular'
+            ? rankByScore(open, offerSignals, await this.rankSettings(), now)
+            : rank(open, q.sort, (r) => r.published_at);
+        return ranked.map((r) => this.feedItem(r, now));
       },
     );
-    return paginate(all, q.page);
+    const page = paginate(all, q.page);
+    const liked = await this.likedOffers(
+      userId,
+      page.items.map((i) => i.offer.id),
+    );
+    return {
+      ...page,
+      items: page.items.map((i) => ({ ...i, liked: liked ? liked.has(i.offer.id) : null })),
+    };
+  }
+
+  /** The popular order's admin settings (A-09). */
+  async rankSettings(): Promise<FeedRankSettings> {
+    const s = await this.settings.get();
+    return {
+      distanceKm: s.feedDistanceKm,
+      freshnessDays: s.feedFreshnessDays,
+      premiumBoost: s.feedPremiumBoost,
+    };
+  }
+
+  /** Which of these offers the user liked; null for guests. */
+  private async likedOffers(
+    userId: string | undefined,
+    offerIds: string[],
+  ): Promise<Set<string> | null> {
+    if (!userId) return null;
+    if (offerIds.length === 0) return new Set();
+    const rows = await this.prisma.offerLike.findMany({
+      where: { userId, offerId: { in: offerIds } },
+      select: { offerId: true },
+    });
+    return new Set(rows.map((r) => r.offerId));
   }
 
   async shops(q: BrowseQuery): Promise<ShopPage> {
@@ -80,13 +123,38 @@ export class BrowseService {
     return paginate(all, q.page);
   }
 
+  /**
+   * Area banners (U-04): Premium shops' banners first, then by the score of
+   * the offer each one opens (a banner that opens the shop scores as a new
+   * post with no likes); the admin's sort order decides the rest.
+   */
   async banners(q: Pick<BrowseQuery, 'lat' | 'lng' | 'radiusKm'>): Promise<BannerList> {
     const p = roundPoint(q.lat, q.lng);
     const banners = await this.cached('banners', { p, r: q.radiusKm }, async () => {
-      const rows = await this.prisma.$queryRaw<
-        { id: string; image: string; offer_id: string | null; shop_slug: string }[]
-      >(bannersQuery(p, q.radiusKm * 1000));
-      return rows.map((b) => ({
+      const rows = await this.prisma.$queryRaw<BannerRow[]>(bannersQuery(p, q.radiusKm * 1000));
+      const now = new Date();
+      const settings = await this.rankSettings();
+      const signals = (b: BannerRow) => ({
+        likes: Number(b.like_count),
+        distanceM: Number(b.distance_m),
+        liveAt: b.live_at,
+        boosted: false,
+      });
+      const ranked = [
+        ...rankByScore(
+          rows.filter((b) => b.priority),
+          signals,
+          settings,
+          now,
+        ),
+        ...rankByScore(
+          rows.filter((b) => !b.priority),
+          signals,
+          settings,
+          now,
+        ),
+      ].slice(0, MAX_BANNERS_SHOWN);
+      return ranked.map((b) => ({
         id: b.id,
         image: this.media(b.image)!,
         shopSlug: b.shop_slug,
@@ -97,7 +165,7 @@ export class BrowseService {
   }
 
   /** Whole filtered + ranked list from Valkey, or computed and stored for 60 s. */
-  private async cached<T>(kind: string, params: object, load: () => Promise<T>): Promise<T> {
+  async cached<T>(kind: string, params: object, load: () => Promise<T>): Promise<T> {
     const key = `browse:${kind}:${createHash('sha1').update(JSON.stringify(params)).digest('hex')}`;
     const hit = await this.redis.get(key);
     if (hit) return JSON.parse(hit) as T;
@@ -111,7 +179,9 @@ export class BrowseService {
       offer: {
         id: r.offer_id,
         title: r.title,
-        poster: this.media(r.poster),
+        poster: this.media(r.images?.[0] ?? null),
+        images: (r.images ?? []).map((k) => this.media(k)!),
+        likeCount: Number(r.like_count),
         discountType: r.discount_type,
         discountLabel: discountLabel({
           discountType: r.discount_type,
@@ -131,6 +201,7 @@ export class BrowseService {
             }
           : null,
       shop: this.shopSummary(r, now),
+      liked: null,
     };
   }
 
@@ -161,6 +232,16 @@ export class BrowseService {
   private media(key: string | null): Media | null {
     return key ? { key, url: this.storage.publicUrl(key) } : null;
   }
+}
+
+/** What the popular order (U-34) scores for an offer. */
+export function offerSignals(r: OfferRow) {
+  return {
+    likes: Number(r.like_count),
+    distanceM: Number(r.distance_m),
+    liveAt: r.live_at,
+    boosted: Boolean(r.priority),
+  };
 }
 
 function timingsOf(r: { timings: unknown }) {

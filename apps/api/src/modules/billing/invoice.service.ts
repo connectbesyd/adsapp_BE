@@ -22,16 +22,21 @@ const invoiceInclude = {
       owner: { select: { name: true, email: true, phone: true } },
     },
   },
+  user: { select: { name: true, email: true } },
+  event: { select: { title: true } },
 } satisfies Prisma.PaymentInclude;
 
 type InvoiceRow = Prisma.PaymentGetPayload<{ include: typeof invoiceInclude }>;
 
 /**
- * GST invoices for paid subscription payments (S-04): consecutive numbers per
+ * GST invoices for paid payments (S-04, U-31): consecutive numbers per
  * financial year ("ADS/26-27/000123", gap-free: assigned in the payment's
- * transaction), an HTML invoice the owner can open or print, and an email
- * copy when the payment is made. Amounts include 18% GST: CGST 9% + SGST 9%
- * when the shop is in the seller's state, else IGST 18%.
+ * transaction), an HTML invoice that can be opened or printed, and an email
+ * copy when the payment is made. Shop payments are billed to the shop and
+ * emailed to the owner; event payments are billed to the poster and emailed to
+ * them, with the place of supply stored on the payment when it was paid.
+ * Amounts include 18% GST: CGST 9% + SGST 9% when the place of supply is the
+ * seller's state, else IGST 18%.
  */
 @Injectable()
 export class InvoiceService {
@@ -70,14 +75,26 @@ export class InvoiceService {
     return this.render(payment);
   }
 
-  /** Emails the invoice to the owner. Never throws (the payment is already recorded). */
+  /** The invoice page of a paid event payment of this poster (U-32). */
+  async htmlForPoster(userId: string, paymentId: string): Promise<string> {
+    const payment = await this.prisma.payment.findFirst({
+      where: { id: paymentId, userId, purpose: 'event' },
+      include: invoiceInclude,
+    });
+    if (!payment?.invoiceNumber) {
+      throw new AppError(ErrorCode.NOT_FOUND, 'No invoice for this payment.', HttpStatus.NOT_FOUND);
+    }
+    return this.render(payment);
+  }
+
+  /** Emails the invoice to the owner (or the poster). Never throws (the payment is already recorded). */
   async email(paymentId: string): Promise<void> {
     try {
       const payment = await this.prisma.payment.findUnique({
         where: { id: paymentId },
         include: invoiceInclude,
       });
-      const to = payment?.shop.owner.email;
+      const to = payment?.purpose === 'event' ? payment.user?.email : payment?.shop?.owner.email;
       if (!payment?.invoiceNumber || !to) return;
       await this.mail.send({
         to,
@@ -92,7 +109,8 @@ export class InvoiceService {
 
   private render(p: InvoiceRow): string {
     const taxable = p.amount - p.gstAmount;
-    const shopState = p.shop.area?.city.state;
+    const buyer = billedTo(p);
+    const shopState = buyer.state;
     const intraState = !!shopState && shopState.toLowerCase() === this.seller.state.toLowerCase();
     const half = Math.floor(p.gstAmount / 2);
     const taxRows = intraState
@@ -104,14 +122,7 @@ export class InvoiceService {
     const rupees = (paise: number) => `₹${formatRupees(paise)}`;
     const date = (d: Date | null) =>
       d ? d.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium' }) : '';
-    const shopAddress = [
-      p.shop.addressLine,
-      p.shop.area?.name,
-      p.shop.area?.city.name,
-      p.shop.pincode,
-    ]
-      .filter(Boolean)
-      .join(', ');
+    const shopAddress = buyer.address;
     return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Invoice ${esc(p.invoiceNumber)}</title>
 <style>body{font-family:system-ui,sans-serif;max-width:720px;margin:24px auto;color:#111;padding:0 16px}
@@ -123,7 +134,7 @@ td.n,th.n{text-align:right}h1{font-size:20px}small{color:#555}</style></head><bo
     }<br>State: ${esc(this.seller.state)}</p>
 <p>Invoice no. <strong>${esc(p.invoiceNumber)}</strong><br>Date: ${date(p.paidAt)}<br>
 Payment: ${esc(p.method ?? 'online')}${p.razorpayPaymentId ? ` · ${esc(p.razorpayPaymentId)}` : ''}</p>
-<p>Billed to: <strong>${esc(p.shop.name)}</strong><br>${esc(p.shop.owner.name ?? '')}<br>${esc(
+<p>Billed to: <strong>${esc(buyer.name)}</strong><br>${esc(buyer.contact)}<br>${esc(
       shopAddress,
     )}${shopState ? `<br>Place of supply: ${esc(shopState)}` : ''}</p>
 <table><tr><th>Description</th><th>SAC</th><th class="n">Amount</th></tr>
@@ -139,7 +150,39 @@ ${p.refundedAmount > 0 ? `<p>Refunded: ${rupees(p.refundedAmount)}</p>` : ''}
   }
 }
 
-function describe(p: { purpose: string; subscription: InvoiceRow['subscription'] }): string {
+/** Who the invoice is billed to: the shop, or the person who paid for an event post. */
+function billedTo(p: InvoiceRow): {
+  name: string;
+  contact: string;
+  address: string;
+  state: string | null;
+} {
+  if (p.purpose === 'event' || !p.shop) {
+    return {
+      name: p.user?.name ?? 'Adsapp customer',
+      contact: '',
+      address: '',
+      state: p.placeOfSupply,
+    };
+  }
+  return {
+    name: p.shop.name,
+    contact: p.shop.owner.name ?? '',
+    address: [p.shop.addressLine, p.shop.area?.name, p.shop.area?.city.name, p.shop.pincode]
+      .filter(Boolean)
+      .join(', '),
+    state: p.shop.area?.city.state ?? null,
+  };
+}
+
+function describe(p: {
+  purpose: string;
+  subscription: InvoiceRow['subscription'];
+  event: InvoiceRow['event'];
+}): string {
+  if (p.purpose === 'event') {
+    return p.event ? `Adsapp event post: ${p.event.title}` : 'Adsapp event post';
+  }
   if (p.purpose === 'delivery_addon') return 'Adsapp Delivery add-on (1 month)';
   if (p.purpose === 'banner') return 'Adsapp banner slot';
   return `Adsapp ${p.subscription?.plan?.name ?? ''} plan (1 month)`.replace('  ', ' ');

@@ -22,7 +22,8 @@ How we build the creator programme in [PRD.md](PRD.md) section 9a (CR-01 – CR-
 | Audit fix: correct client IP behind Cloudflare + Caddy (audit plan, "Client IP") | Stage 2 (the network alert reads `req.ip`) | Backend |
 | Audit fix P1: feed cache can fill Valkey. The Videos feed must use the fixed cache pattern | Stage 1 (Videos feed) | Backend |
 | Half-day test: does YouTube oEmbed return the channel as `@handle` in `author_url` for Shorts? If not, plan the YouTube Data API fallback (needs an API key, a new outside service: ask first) | Stage 1 | Backend |
-| Creator terms (paid partnership, Adsapp not part of deals) and privacy policy text (screenshots, contact hash kept after deletion) | Stage 1 go-live; contact hash before Stage 2 go-live | Company / legal |
+| Creator terms (paid partnership, Adsapp not part of deals) and privacy policy text (screenshots, phone hash kept after deletion) | Stage 1 go-live; phone hash before Stage 2 go-live | Company / legal |
+| SMS OTP live (DLT approved, `SMS_ENABLED=true`): the coins need a phone verified by SMS | Stage 2 go-live | Company (DLT) + backend |
 | Settings values confirmed: minimum subscribers (1,000), 10 coins, 10 coins = ₹1, 7-day window, 30-day points window | Stage 1 (minimum) and Stage 2 (the rest) | Company |
 | Legal note on coins with a rupee value (RBI prepaid instrument rules, tax) | Stage 2 go-live | Company / legal |
 
@@ -32,8 +33,8 @@ These follow the rules in `CLAUDE.md` and keep changes to auth, payments and exi
 
 1. **A creator is a `CreatorProfile` row, not a role.** `User.role` stays `user`, so every customer route keeps working. A new `@CreatorAccess()` guard loads the active profile (like `@ShopAccess`) and `@CurrentCreator()` hands it to the controller; no profile, or a revoked one → `CREATOR_REQUIRED`.
 2. **The sign-up code is applied after login, not inside it.** The login sheet and the `/c/<code>` page keep the code in the browser. After `POST /auth/otp/verify` or `/auth/google` succeeds, the web app calls `POST /me/creator-code`. The server decides whether the account may still use one (end user, at most 7 days old, none used yet). OTP and Google login code does not change, and the rule holds even if someone calls the API directly.
-3. **The contact hash is an HMAC, not a plain hash.** An Indian mobile number has only 10 digits, so a plain SHA-256 can be reversed by trying every number. We use HMAC-SHA256 with a server secret (`CONTACT_HASH_SECRET`, new env var). One `CodeBonusContact` row per contact (phone and/or normalised email) with a unique key, so "one bonus per phone or email" is a database constraint, not a check that two requests can race past.
-4. **Email comparison** (for the bonus only, never for login): lower-case; drop everything from `+` in the local part; for `gmail.com` and `googlemail.com` also drop dots and treat both domains as `gmail.com`. Throwaway domains come from a setting (a seeded list).
+3. **The coins wait for a verified phone.** Any account can save a code (phone, email or Google sign-up), but the coins and the creator's point are added only when the account has a phone verified by SMS OTP. Until then the `CodeSignup` is `waiting_for_phone`, and `GET /me` returns `creatorBonusPending: { creatorName, coins }` so the web app can show "Add your phone number to get your 10 coins". Crediting happens in one place, `CodeSignupService.creditIfReady(tx, userId)`, called by `POST /me/creator-code` and by the profile's phone verification (contact change, U-18), so a later phone gives the coins without another step.
+4. **The phone hash is an HMAC, not a plain hash.** An Indian mobile number has only 10 digits, so a plain SHA-256 can be reversed by trying every number. We use HMAC-SHA256 with a server secret (`PHONE_HASH_SECRET`, new env var). `CodeSignup.phoneHash` is unique, so "one bonus per phone number" is a database constraint, not a check that two requests can race past. If the phone already had a bonus, the sign-up becomes `refused`: no coins, no point, and the user is told.
 5. **Coins have one writer.** `CoinLedgerService.credit/debit(tx, …)` adds a `CoinTransaction` row and changes `User.coinBalance` in the same transaction; a DB check keeps the balance ≥ 0. Nothing else touches the balance.
 6. **Private files.** `StorageService` gets `presignPutPrivate` (no `public-read` ACL), `presignGet` (signed download, 5 minutes), `head` and `delete`. Screenshot keys are `private/creator-applications/<userId>/<uuid>.<ext>`; submit checks each key has the user's prefix and exists. The image resize pipeline must skip `private/` keys.
 7. **Points are precomputed.** A worker job every 15 minutes writes `CreatorProfile.points`. The Videos feed reuses `feedScore` / `rankByScore` from `browse-ranking.ts`, with points in place of likes and boost 1. The "2 reels per creator per page" cap is applied while building the ranked list, before it is cached, so pages stay stable.
@@ -54,8 +55,7 @@ New Prisma file `apps/api/prisma/schema/creators.prisma`, plus small changes els
 | `CreatorApplication` | 1 | userId, channelHandle, channelUrl, claimedSubscribers, screenshots (text[] of 1–3 private keys), verificationCode, areaId, categoryIds, bio, status (`pending`, `approved`, `rejected`, `withdrawn`), rejectReason, reviewedById, reviewedAt, screenshotsDeletedAt, createdAt. Partial unique index: one `pending` per user |
 | `CreatorProfile` | 1 | userId (PK), channelHandle (unique while not null), channelUrl, bio, areaId, homeLocation (geography point), categoryIds, status (`active`, `revoked`, `blocked`, `deleted`), approvedById, approvedAt, points (int, default 0), pointsCountedAt |
 | `CreatorCode` | 1 | id, creatorId, code, codeKey (unique), namePart, number, dayLetter, status (`active`, `off`, `replaced`), signupCount, createdAt. Partial unique index: one `active` or `off` code per creator |
-| `CodeSignup` | 2 | id, codeId, creatorId, userId (unique, nullable after deletion), coins, signupIp, status (`credited`, `voided`), voidedById, voidReason, createdAt. Index (codeId, createdAt), (creatorId, createdAt) |
-| `CodeBonusContact` | 2 | contactHash (PK), signupId, createdAt. Kept after account deletion |
+| `CodeSignup` | 2 | id, codeId, creatorId, userId (unique, nullable after deletion), coins, phoneHash (unique, set when credited; kept after account deletion), signupIp, status (`waiting_for_phone`, `credited`, `refused`, `voided`), creditedAt, voidedById, voidReason, createdAt. Index (codeId, creditedAt), (creatorId, creditedAt) |
 | `CoinTransaction` | 2 | id, userId, amount (+/−), reason (`signup_bonus`, `voided`, `admin_adjustment`), refId, balanceAfter, createdAt. Insert only |
 | `ReelRequest` | 3 | id, shopId, title, details, creatorOffer, images (0–3 keys), categoryIds, endsAt, status (`open`, `closed`, `removed`), viewCount, contactTapCount, createdAt. `ended` is derived from `endsAt` (like events), no job flips it |
 | `User` (changed) | 2 | + `coinBalance` int default 0, check ≥ 0 |
@@ -66,7 +66,7 @@ New Prisma file `apps/api/prisma/schema/creators.prisma`, plus small changes els
 
 Shared zod schemas in `packages/shared/src/creators.ts`, `coins.ts` and `reel-requests.ts`; error codes in `errors.ts`; then `pnpm api:generate`.
 
-New error codes: `CREATOR_REQUIRED`, `CREATOR_MIN_SUBSCRIBERS`, `CREATOR_REAPPLY_WAIT`, `CREATOR_BLOCKED`, `CHANNEL_ALREADY_CREATOR`, `VIDEO_NOT_FROM_CHANNEL`, `CODE_INVALID`, `CODE_ALREADY_USED`, `CODE_WINDOW_CLOSED`, `CODE_ENTRY_LOCKED`, `CODE_EMAIL_NOT_ALLOWED`, `REEL_REQUEST_LIMIT`.
+New error codes: `CREATOR_REQUIRED`, `CREATOR_MIN_SUBSCRIBERS`, `CREATOR_REAPPLY_WAIT`, `CREATOR_BLOCKED`, `CHANNEL_ALREADY_CREATOR`, `VIDEO_NOT_FROM_CHANNEL`, `CODE_INVALID`, `CODE_ALREADY_USED`, `CODE_WINDOW_CLOSED`, `CODE_ENTRY_LOCKED`, `REEL_REQUEST_LIMIT`.
 
 | Area | Endpoint | Who | IDs | Stage |
 | --- | --- | --- | --- | --- |
@@ -79,8 +79,8 @@ New error codes: `CREATOR_REQUIRED`, `CREATOR_MIN_SUBSCRIBERS`, `CREATOR_REAPPLY
 | Public | `GET /creators/:id` — creator page | public | CR-04 | 1 |
 | Public | `GET /browse/videos?sort=popular\|distance\|newest` | public | CR-11 | 2 (popular) |
 | Public | `GET /c/:code` — `{ valid, creatorName, coins }` for the landing page; rate-limited per IP | public | CR-07 | 2 |
-| Coins | `POST /me/creator-code { code }` — applies the code; `GET /me` gets `canEnterCreatorCode` | `user` | CR-07, CR-08 | 2 |
-| Coins | `GET /me/coins` — balance, value in paise, history (paged) | `user` | CR-09 | 2 |
+| Coins | `POST /me/creator-code { code }` — saves the code and credits it if the phone is verified; answers `{ status: credited \| waiting_for_phone, coins, creatorName }`. `GET /me` gets `canEnterCreatorCode` and `creatorBonusPending` | `user` | CR-07, CR-08 | 2 |
+| Coins | `GET /me/coins` — balance, value in paise, history (paged), and the waiting bonus if any | `user` | CR-09 | 2 |
 | Shop | `GET`/`POST /shop/reel-requests`, `PUT`/`DELETE /shop/reel-requests/:id`, `POST …/:id/close`, `POST /shop/reel-requests/uploads` — new `ShopPermission.REEL_REQUESTS`, not given to staff | owner | CR-12 | 3 |
 | Creator | `GET /creator/reel-requests?lat&lng&radius&category&page`, `GET /creator/reel-requests/:id` (counts a view), `POST …/:id/contact { via: call \| whatsapp }` | creator | CR-13 | 3 |
 | Reports | `POST /reports { targetType: 'reel_request' }` (existing endpoint; creators only for this type) | creator | CR-14 | 3 |
@@ -100,17 +100,18 @@ Every admin change writes `logActivity(tx, …)` in the same transaction and not
 2. Wrong-code lock: Valkey counter per user, 10 wrong codes an hour → `CODE_ENTRY_LOCKED { retryAfter }`.
 3. Account at most `codeSignupWindowDays` old → else `CODE_WINDOW_CLOSED`.
 4. Normalise and look up the code: missing, `off`, `replaced`, or creator not `active` → `CODE_INVALID` (counts as a wrong code). The creator's own code → `FORBIDDEN`.
-5. Email domain on the throwaway list → `CODE_EMAIL_NOT_ALLOWED`.
-6. In one transaction: insert `CodeSignup` (unique `userId` → `CODE_ALREADY_USED`); insert a `CodeBonusContact` for each verified contact (any conflict → roll back, `CODE_ALREADY_USED`); `CoinLedgerService.credit`; `signupCount + 1`.
-7. After commit: `coins_update` notification.
+5. If the account already has a verified phone that has had a bonus (phone hash found) → `CODE_ALREADY_USED`, nothing saved.
+6. In one transaction: insert `CodeSignup` as `waiting_for_phone` (unique `userId` → `CODE_ALREADY_USED`), then `creditIfReady`.
+7. `creditIfReady(tx, userId)`: if the account has a verified phone, lock the `CodeSignup` row, set `phoneHash` (unique; conflict → `refused`), `CoinLedgerService.credit`, `signupCount + 1`, status `credited`. With no verified phone it does nothing, and the answer is `waiting_for_phone`.
+8. After commit: `coins_update` notification ("You got 10 coins from ADHI" or "Add your phone number to get your 10 coins").
 
-When an account that has a `CodeSignup` later verifies a new phone or email (profile contact change), add its hash too, so the new contact can't get a second bonus after the account is deleted.
+The profile's phone verification calls `creditIfReady` in the same transaction that saves the phone, so an email or Google account gets its coins the moment it verifies a phone. There is no deadline for that step; only entering the code has the 7-day window.
 
 ## 6. Worker jobs
 
 | Job | When | What |
 | --- | --- | --- |
-| `creators.points` | Every 15 min | One SQL update: points = credited `CodeSignup` rows per creator in the last N days. Then spike checks: a code over 50 sign-ups today, over 5× its 30-day daily average, or over 5 sign-ups from one IP today → manager bell (`system`, like `ReportsService.alert`) and Discord (`AlertService`), at most once per code per day |
+| `creators.points` | Every 15 min | One SQL update: points = `credited` `CodeSignup` rows per creator, counted by `creditedAt`, in the last N days. Then spike checks: a code over 50 sign-ups today, over 5× its 30-day daily average, or over 5 sign-ups from one IP today → manager bell (`system`, like `ReportsService.alert`) and Discord (`AlertService`), at most once per code per day |
 | Maintenance nightly (existing, 03:00 IST) | Daily | Delete screenshots 30 days after a decision (`StorageService.delete`, then set `screenshotsDeletedAt`) |
 | Videos re-check (from the MVP) | Daily | Unchanged |
 
@@ -118,7 +119,7 @@ When an account that has a `CodeSignup` later verifies a new phone or email (pro
 - delete applications and queue their screenshots for deletion;
 - set the profile to `deleted`, clear the channel and switch the code `off`;
 - delete coin transactions and set the balance to 0;
-- clear `CodeSignup.userId`, keeping the row and the contact hashes.
+- clear `CodeSignup.userId`, keeping the row and its phone hash.
 
 ## 7. Frontend screens
 
@@ -131,8 +132,8 @@ Same rules as the frontend PRD: forms use the shared zod schemas; server errors 
 | Web | `/creators/[id]` | Creator page: bio, categories, live reels | 1 |
 | Web | Videos tab and cards | Creator badge, Paid partnership label, "Post a video" only when the server says the user may post; Popular sort default | 1–2 |
 | Web | `/c/[code]` | Landing: creator's name and "Sign up to get 10 coins"; keeps the code and opens the login sheet | 2 |
-| Web | Login sheet (`features/auth/login-flow.tsx`) | Optional "Creator code" field; after login, if a code is waiting, calls `POST /me/creator-code` and shows the result. `CODE_WINDOW_CLOSED` → "Creator codes are only for new accounts" | 2 |
-| Web | `/profile/coins` and a profile entry "Enter a creator code" (only while `canEnterCreatorCode`) | Balance, rupee value, history, "ways to use coins are coming soon" | 2 |
+| Web | Login sheet (`features/auth/login-flow.tsx`) | Optional "Creator code" field; after login, if a code is waiting, calls `POST /me/creator-code` and shows the result: "You got 10 coins from ADHI", or for email and Google accounts "Add your phone number to get your 10 coins" with an Add phone button. `CODE_WINDOW_CLOSED` → "Creator codes are only for new accounts" | 2 |
+| Web | `/profile/coins`, the profile, and a profile entry "Enter a creator code" (only while `canEnterCreatorCode`) | Balance, rupee value, history, "ways to use coins are coming soon". While `creatorBonusPending` is set: a banner "Add your phone number to get your 10 coins" on the Coins page and the profile, opening the phone verification (U-18) | 2 |
 | Web | `/shop/reel-requests` | Owner only: list, create / edit form with photos, close, views and contact taps | 3 |
 | Admin | `/creators/applications` and detail | Queue (oldest first), screenshot viewer, checklist (subscriber count, verification code in the description), code preview with editable name part, approve / reject | 1 |
 | Admin | `/creators` and detail | Directory, revoke / block / restore; code off / on / replace; sign-ups list with void | 1–2 |
@@ -166,18 +167,18 @@ Estimates are working days for one developer, tests included. "FE web" and "FE a
 
 | Task | BE | FE web | FE admin |
 | --- | --- | --- | --- |
-| Schema: `CodeSignup`, `CodeBonusContact`, `CoinTransaction`, `User.coinBalance` with check | 0.5 | | |
-| Email normalisation, HMAC contact hash, throwaway list, and their tests | 0.5 | | |
-| `POST /me/creator-code` with every rule, `CoinLedgerService`, contact-change hook | 1.5 | | |
+| Schema: `CodeSignup`, `CoinTransaction`, `User.coinBalance` with check | 0.5 | | |
+| HMAC phone hash, `creditIfReady`, hook in the profile's phone verification, and their tests | 0.5 | | |
+| `POST /me/creator-code` with every rule, `CoinLedgerService` | 1.5 | | |
 | `GET /c/:code`, `canEnterCreatorCode`, `GET /me/coins` | 0.5 | | |
 | Points job and spike / network alerts | 1 | | |
 | Popular order for reels with the per-creator cap, cached | 0.75 | | |
 | Admin: sign-ups, void (coins back, recount), code off / on / replace, overview coins, settings | 1 | | |
 | Login sheet code field, waiting code, `/c/[code]` landing | | 1 | |
-| Coins page, profile entry | | 0.75 | |
+| Coins page, profile entry, "Add your phone number" banner | | 0.75 | |
 | My code tab, Points chart, Popular sort | | 1 | |
 | Sign-ups list and void, code actions, settings section, overview tile | | | 1.5 |
-| Playwright: link → sign-up → 10 coins; same email with `+tag` refused; old account refused; void takes coins back | | 0.5 | |
+| Playwright: link → phone sign-up → 10 coins; email sign-up → banner → add phone → 10 coins; same phone on a second account refused; old account refused; void takes coins back | | 0.5 | |
 | **Total** | **5.75** | **3.25** | **1.5** |
 
 ### Stage 3 — Reel requests (CR-12 – CR-14)
@@ -215,7 +216,7 @@ Pilot support (10 – 24 Dec) and the mobile app (Phase 2a, from mid-December) c
 - application rules: minimum subscribers, one pending, re-apply wait, blocked, channel used by another creator;
 - code generation: name part rules, number range and fallback to 3 digits, day letter in IST, uniqueness, normalised input;
 - creators-only posting and channel match; revoked creators can't post and their reels leave the feed;
-- `POST /me/creator-code`: window, role, own code, invalid, lock after 10 wrong codes, one per account, one per contact (phone, email, `+tag`, Gmail dots), throwaway domain, two parallel requests give coins once;
+- `POST /me/creator-code`: window, role, own code, invalid, lock after 10 wrong codes, one per account, email or Google account waits for a phone, crediting on phone verification, a phone that already had a bonus → `refused`, two parallel requests give coins once;
 - coin ledger: balance never below 0, void reverses and recounts;
 - ranking: score, ties, cap of 2 per creator per page, shop videos with 0 points;
 - reel requests: only creators can read them, staff can't post, 3-open and 30-day limits, ended requests hidden.
@@ -232,7 +233,7 @@ Pilot support (10 – 24 Dec) and the mobile app (Phase 2a, from mid-December) c
 
 1. Deploy each stage with its switch off. Turn it on in staging, run the flows, then turn it on in production.
 2. **Stage 1 on:** posting becomes creators-only (U-25). Tell users who posted videos before that their videos stay up and they can apply. Approve a first group of local creators before announcing.
-3. **Stage 2 on:** only after the legal notes on coins and the contact hash. Creators approved in Stage 1 already have codes, so they can share them on day one. Managers check spike alerts daily for the first two weeks.
+3. **Stage 2 on:** only after the legal notes on coins and the phone hash, and once SMS OTP is live. Creators approved in Stage 1 already have codes, so they can share them on day one. Managers check spike alerts daily for the first two weeks.
 4. **Stage 3 on:** announce to shops in the dashboard.
 5. Each stage can be switched off again without a deploy if something goes wrong. Data stays; codes stop working while the switch is off.
 

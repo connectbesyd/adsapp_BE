@@ -39,6 +39,8 @@ model User {
   status          UserStatus @default(active)
   /// Lost the report option after repeated dismissed reports (U-20a, A-11).
   canReport       Boolean    @default(true) @map("can_report")
+  /// A manager stopped this account from posting events (A-11b).
+  canPostEvents   Boolean    @default(true) @map("can_post_events")
   /// DPDP consent given at first login (U-20).
   consentAt       DateTime?  @map("consent_at") @db.Timestamptz(3)
   /// Notification setting (U-18): new offers and coupons from followed shops.
@@ -58,6 +60,10 @@ model User {
   staffOf           ShopStaff?         @relation("StaffMember")
   staffAdded        ShopStaff[]        @relation("StaffAddedBy")
   follows           Follow[]
+  offerLikes        OfferLike[]
+  localEvents       LocalEvent[]
+  eventPayments     Payment[]
+  eventLikes        EventLike[]
   couponClaims      CouponClaim[]      @relation("ClaimUser")
   redeemedClaims    CouponClaim[]      @relation("ClaimRedeemer")
   notifications     Notification[]

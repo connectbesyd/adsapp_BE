@@ -2,7 +2,7 @@
 
 What the Adsapp API can do today, what was decided along the way, and what is still open. The spec is [PRD.md](PRD.md); the rules for working in the code are in [CLAUDE.md](../CLAUDE.md).
 
-_Last updated: 24 November 2026._
+_Last updated: 27 November 2026._
 
 ## Summary
 
@@ -27,8 +27,12 @@ _Last updated: 24 November 2026._
 | Admin views: overview, shops, users, look-up, cities/areas/categories, approvals | A-03, A-05, A-10, A-12, A-13, A-15 | Done, not committed |
 | Support tickets | S-16, A-14 | Done, not committed |
 | Videos: YouTube Shorts links by users and shops, radius feed, reports | U-24 – U-27, S-20, A-11a | Not started (added to the PRD 23 Nov; Instagram Reels are Phase 2, U-28) |
+| Offer photos (1–3, required), likes and shares | S-08, U-05, U-19, U-29 | Done, not committed (PRD v1.2) |
+| Popular feed order (likes × nearness × freshness × Premium boost) | U-34, U-04, U-07 | Done, not committed |
+| Paid local events: post, Events feed, likes, checkout, invoices | U-30 – U-32 | Done, not committed (paying needs Razorpay keys and an event price) |
+| Event reports and event moderation | U-33, A-11b | Done, not committed |
 
-All checks pass: typecheck, lint, build and 303 unit tests. Every flow below was also run end to end against a local database, Valkey, file storage and Mailpit; billing was run against a local Razorpay mock (95 end-to-end checks).
+All checks pass: typecheck, lint, build and 390 unit tests. Every flow below was also run end to end against a local database, Valkey, file storage and Mailpit; billing was run against a local Razorpay mock (95 end-to-end checks).
 
 ## Decisions made
 
@@ -242,11 +246,43 @@ Claims, redemptions, follows and orders are recorded by the server. Events go in
 
 | Endpoint | Who | What it does |
 | --- | --- | --- |
-| `POST /reports { targetType, targetId, reason, note?, photo? }` | Customer | Shop, offer, coupon or item. One per user per shop every 30 days (`ALREADY_REPORTED`); 3 users with open reports pause the shop and alert managers |
+| `POST /reports { targetType, targetId, reason, note?, photo? }` | Customer | Shop, offer, coupon, item or **event**. One per user per shop every 30 days, one per user per event (`ALREADY_REPORTED`); reasons must fit the target (`REPORT_REASONS`). The 3rd user with an open report alerts the managers; nothing is paused or hidden automatically |
 | `POST /reports/uploads` | Customer | Pre-signed upload for the photo |
 | `GET /admin/moderation?view=open\|handled` | All admin roles | Reports grouped by shop, most reporters first |
 | `POST /admin/moderation/shops/:shopId/resolve { action, note, reportIds?, content? }` | Manager and above; support: `remove_content` as a request | `dismiss`, `warn`, `remove_content`, `pause`, `suspend`, `restore` |
 | `POST /admin/shops/:id/pause`, `/suspend`, `/restore` | Manager and above | With a reason; the owner is told in the app and by email |
+| `GET /admin/moderation/events?view=open\|handled` | All admin roles | Reported events, most reports first (A-11b) |
+| `POST /admin/moderation/events/:eventId/resolve { action, note, reportIds?, blockPoster? }` | Manager and above; support: `pause` / `remove` as a request | `dismiss`, `pause`, `restore`, `remove` (no refund); `blockPoster` stops the poster posting events (`EVENT_POSTING_BLOCKED`). Works without reports too |
+
+## Offer photos, likes and shares (S-08, U-05, U-19, U-29)
+
+| Endpoint | Who | What it does |
+| --- | --- | --- |
+| `POST` / `PUT /shop/offers` | Owner, staff | **`images` (1–3 keys, cover first) replaces `poster`**; none → `OFFER_IMAGE_REQUIRED`. Publishing an old draft without a photo is refused too. Responses keep `poster` (= first photo) and add `images`, `likeCount` |
+| `PUT` / `DELETE /offers/:id/like` | Customer (`user`, `owner`) | Idempotent; answers `{ liked, likeCount }`. Only live offers; owners can't like their own shop's (`FORBIDDEN`); 60 a minute |
+| `POST /events { type: 'share', shopId, refId: offerId }` | Anyone | Counts a share for the shop's charts |
+
+Feed cards, the shop page and the offer page carry `images`, `likeCount` and `liked` (null for guests). Daily `likes` (from the like rows) and `shares` are in the insights charts and per-offer stats. Deleting an account removes its likes and lowers the counts.
+
+## Popular feed order (U-34)
+
+`GET /browse/feed?sort=popular` (the default; also `distance`, `newest`): score = (likes + 1) × 1/(1 + km/5) × 1/(1 + days/7) × 1.5 for shops whose plan has priority ranking. The three numbers are admin settings (`feedDistanceKm`, `feedFreshnessDays`, `feedPremiumBoost` in `PATCH /admin/settings`). The ranked list is cached 60 s and paged from the cache; `liked` is added after it, so a logged-in response is `Cache-Control: private, no-store`. Banners: Premium shops' first, then by their offer's score. The shops list keeps nearest first.
+
+## Paid events (U-30 – U-32)
+
+| Endpoint | Who | What it does |
+| --- | --- | --- |
+| `GET /events/pricing` | Anyone | `{ available, price, priceWithGst, maxDays }` |
+| `POST /events/uploads` | Customer | Pre-signed PUT for one photo (`events/<userId>/…`) |
+| `POST /events`, `PUT /events/:id`, `DELETE /events/:id` | Customer (not staff) | Draft with title, description, start/end, place (must be in an active area; `areaId` from the point), 1–3 photos, `tagMyShop` (owners). Must end within `eventMaxDays` (30). Once paid only title, description and photos change (`EVENT_LOCKED { fields }`). Delete never refunds |
+| `GET /events/mine`, `GET /events/mine/:id` | Customer | Own events with `state` (draft, live, paused, ended, removed) and the payment / invoice number |
+| `POST /events/:id/checkout` → Razorpay Checkout (`order_id`) → `POST /events/:id/checkout/verify` | Customer | Razorpay one-time order at the admin's `eventPrice` + GST. Verify checks the signature, reads the payment back and makes the event live; the `payment.captured` / `order.paid` webhook does the same if the browser never returns. Settling is once (row lock). If the event can't go live any more, the payment is refunded automatically (a failed refund alerts the team) |
+| `GET /events/payments/:paymentId/invoice` | Customer | GST invoice billed to the poster |
+| `PUT` / `DELETE /events/:id/like` | Customer | Like an event; posters can't like their own |
+| `GET /browse/events?sort=popular\|distance\|newest&q=` | Anyone | Live events in the radius, same score as offers but no Premium boost; poster's first name only |
+| `GET /browse/events/:id` | Anyone | A shared event |
+
+The public shop page lists live events tagged to the shop (`events`).
 
 ## Admin views (A-03, A-05, A-10, A-12 – A-15)
 
@@ -286,6 +322,10 @@ New migrations (ones already applied are never edited):
 - `delivery_only_orders` (removes pickup; adds the add-on date, delivery hours, time to deliver and free-delivery-above)
 - `staff_login_password`, `staff_no_contact`
 - `billing_orders_moderation` (subscriptions: one row per Razorpay subscription with `kind` plan / delivery_addon, `amount`, `activated_at`; drops the unused add-on columns; payment period; `coupons.notified_at`)  and `drop_shop_auto_paused_at` (removes `shops.auto_paused_at`: no automatic pause)
+- `offer_photos_likes` (`offers.poster` → `offers.images`, copied across; `like_count`; `offer_likes`; `share` event; daily `likes` / `shares`)
+- `local_events` (`local_events`, `event_likes`)
+- `event_payments` (`payments.shop_id` optional; `user_id`, `event_id`, `place_of_supply`; purpose `event`; notification type `event_update`; check `payments_payer_chk`)
+- `event_reports` (`reports.shop_id` optional for event reports, check `reports_shop_chk`; new reasons; `users.can_post_events`)
 
 `pnpm db:seed` adds 12 categories, the pilot area **Kakkanad, Kochi** and the three plans. These are placeholders until the company confirms them.
 
@@ -297,11 +337,13 @@ New migrations (ones already applied are never edited):
 - Plan prices and the Delivery add-on price: ₹0 in the seed; the super admin sets them in the admin panel (`PATCH /admin/plans/:code`, `PATCH /admin/settings`). Online subscribe answers `PLAN_UNAVAILABLE` while a price is ₹0.
 - Grace days after a failed renewal (3 for now) and follower notifications per shop per day (3 for now): both admin settings.
 - Proration when switching plans (none in the MVP).
+- **Event price** (`eventPrice`, ₹0 until set: events can be drafted but not paid for), the longest an event can run (30 days) and the refund rule (refund only when a paid event can't go live).
+- Feed ranking numbers: 5 km, 7 days, ×1.5 for Premium (admin settings).
 
 **Needed before launch**
 - **SMS provider.** Owner sign-up needs real SMS (MSG91 after DLT approval).
 - **Google client ID.** Create one in Google Cloud Console.
-- **Razorpay:** KYC, then `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, and a webhook to `<API>/webhooks/razorpay` with `RAZORPAY_WEBHOOK_SECRET` (events: subscription.*, payment.failed, refund.processed). Test once in Razorpay test mode: the flow was only run against a local mock.
+- **Razorpay:** KYC, then `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, and a webhook to `<API>/webhooks/razorpay` with `RAZORPAY_WEBHOOK_SECRET` (events: subscription.*, payment.captured, order.paid, payment.failed, refund.processed). Test once in Razorpay test mode: the flow was only run against a local mock.
 - **Invoices:** the company's legal name, GSTIN, address and state (`INVOICE_SELLER_*`); SAC 998365 is used for the line. Have the accountant check the invoice format.
 - **FCM:** a Firebase project and service account (`FCM_*`); the web app registers tokens with `POST /notifications/push-tokens`.
 - `WEB_APP_URL` (https) for push and email links.
@@ -310,6 +352,9 @@ New migrations (ones already applied are never edited):
 - `payment.failed` webhooks are recorded only when Razorpay includes the subscription id; failed renewals are always tracked through `subscription.pending` / `halted`.
 - A Razorpay subscription cancelled from the Razorpay dashboard keeps the plan until its paid month ends.
 - Invoices are HTML (email and page), not PDF.
+- Event invoices are billed to the poster with the event's state as place of supply: have the accountant confirm.
+- Event payments were tested with unit tests only (no Razorpay keys); likes, the events feed, event reports and the rollup were also run against the local database.
+- Offers saved before photos were required have none: they stay live, but must get a photo before they can be published again.
 
 **Not built yet**
 - Resizing images to WebP.
@@ -319,7 +364,9 @@ New migrations (ones already applied are never edited):
 
 ## For the frontend
 
-- The full API is described at `/docs` (Swagger) when the API is running. Request and response shapes are zod schemas in `packages/shared/src`: `auth`, `shops`, `admins`, `catalog`, `coupons`, `browse`, `profile`, `billing`, `orders`, `notifications`, `insights`, `moderation`, `admin-panel`, `support`.
+- The full API is described at `/docs` (Swagger) when the API is running. Request and response shapes are zod schemas in `packages/shared/src`: `auth`, `shops`, `admins`, `catalog`, `coupons`, `browse`, `profile`, `billing`, `orders`, `notifications`, `insights`, `moderation`, `admin-panel`, `support`, `likes`, `events`.
+- **Breaking (PRD v1.2):** the offer form sends `images` (1–3 keys from `POST /shop/catalog/uploads` with kind `poster`) instead of `poster`. Cards: swipe `images` in a 4:5 frame, heart = `PUT`/`DELETE /offers/:id/like` (asks for login), Share = phone share sheet, then `POST /events { type: 'share' }`.
+- **Events:** draft → `GET /events/pricing` → checkout → Razorpay Checkout with `order_id` → verify. When `available` is false, show "Posting events opens soon".
 - **Shared helpers:**
   - `isOpenAt(timings)`: open or closed in India time.
   - `discountLabel(offer)`: "20% off", "₹50 off", "Buy 2 get 1 free".
@@ -333,5 +380,5 @@ New migrations (ones already applied are never edited):
 - **Paying:** `POST /shop/billing/subscribe` (or `/delivery-addon`), open Razorpay Checkout with `subscription_id = razorpaySubscriptionId` and `key = keyId`, then send Checkout's three values to `POST /shop/billing/verify`. When `paymentsEnabled` is false, show "Contact support to upgrade".
 - **Cart:** keep it on the device, one shop at a time; send `expectedTotal`, and on `PRICE_CHANGED` show the new totals from `details`. On `PHONE_REQUIRED` ask for a phone and send it as `contactPhone`.
 - **Insights events:** send `POST /events` from the browser (not from server rendering) when a shop page or offer opens, and on "Get coupon" and item taps. Guests send a random `deviceId` kept in local storage.
-- **Push:** after the user allows notifications, register the FCM token; remove it on logout. Notification `link`s are paths: `/s/<slug>/offers/<id>`, `/orders/<id>`, `/shop/orders/<id>`, `/shop/billing`, `/help/tickets/<id>`.
+- **Push:** after the user allows notifications, register the FCM token; remove it on logout. Notification `link`s are paths: `/s/<slug>/offers/<id>`, `/orders/<id>`, `/shop/orders/<id>`, `/shop/billing`, `/help/tickets/<id>`, `/events/<id>`, `/events/mine`, and for admins `/moderation/events?event=<id>`.
 - **Admin panel** needs: login, the set-password page (token from the URL `#token=`), the admin accounts page (offer only the roles in `assignableRoles`), and the screens for overview, new shops, shops, users, look-up, moderation, subscriptions, payments, revenue, plans and settings, approvals, tickets, cities, areas and categories. Extend, cancel and refund answer `status: 'requested'` for admins and managers: show "Sent to the super admin for approval".

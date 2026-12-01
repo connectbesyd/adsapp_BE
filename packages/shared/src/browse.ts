@@ -34,9 +34,18 @@ export const browseQuerySchema = z.object({
 });
 export type BrowseQuery = z.output<typeof browseQuerySchema>;
 
+/**
+ * Feed order (U-07, U-34): `popular` = highest score first (likes, nearness,
+ * freshness and the Premium boost; PRD §10 "Feed ranking"), `distance` =
+ * nearest first, `newest` = most recently published first.
+ */
+export const FEED_SORTS = ['popular', 'distance', 'newest'] as const;
+export type FeedSort = (typeof FEED_SORTS)[number];
+
 export const feedQuerySchema = browseQuerySchema.extend({
   /** offers = offers without a claimable coupon; coupons = offers with one (U-07). */
   type: z.enum(['all', 'offers', 'coupons']).default('all'),
+  sort: z.enum(FEED_SORTS).default('popular'),
 });
 export type FeedQuery = z.output<typeof feedQuerySchema>;
 
@@ -63,7 +72,11 @@ export type ShopSummary = z.infer<typeof shopSummarySchema>;
 const offerCard = z.object({
   id: z.string(),
   title: z.string(),
+  /** The cover: the first of `images`. */
   poster: mediaSchema.nullable(),
+  /** 1 to 3 photos, swiped on the card (U-05). */
+  images: z.array(mediaSchema),
+  likeCount: z.number().int(),
   discountType: z.enum(DiscountType),
   discountLabel: z.string(),
   validTo: z.iso.datetime(),
@@ -81,6 +94,8 @@ export const feedItemSchema = z.object({
   offer: offerCard,
   coupon: couponCard.nullable(),
   shop: shopSummarySchema,
+  /** Whether the caller liked this offer (U-29); null for guests. */
+  liked: z.boolean().nullable(),
 });
 export type FeedItem = z.infer<typeof feedItemSchema>;
 
@@ -122,6 +137,8 @@ export const publicItemSchema = z.object({
 export type PublicItem = z.infer<typeof publicItemSchema>;
 
 export const publicOfferSchema = offerCard.extend({
+  /** Whether the caller liked this offer (U-29); null for guests. */
+  liked: z.boolean().nullable(),
   terms: z.string().nullable(),
   validFrom: z.iso.datetime(),
   items: z.array(z.object({ id: z.string(), name: z.string() })),
@@ -133,6 +150,18 @@ export const publicOfferSchema = offerCard.extend({
     .nullable(),
 });
 export type PublicOffer = z.infer<typeof publicOfferSchema>;
+
+/** A live event tagged to the shop, on the public shop page (U-30). */
+export const taggedEventSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  startsAt: z.iso.datetime(),
+  endsAt: z.iso.datetime(),
+  placeName: z.string(),
+  poster: mediaSchema.nullable(),
+  likeCount: z.number().int(),
+});
+export type TaggedEvent = z.infer<typeof taggedEventSchema>;
 
 /** The public shop page (U-08, U-09), shared by link (U-19). */
 export const publicShopSchema = z.object({
@@ -163,6 +192,8 @@ export const publicShopSchema = z.object({
   offers: z.array(publicOfferSchema),
   /** Visible items, offer items first (U-09). */
   items: z.array(publicItemSchema),
+  /** Live events the owner tagged to this shop, soonest first (U-30). */
+  events: z.array(taggedEventSchema),
 });
 export type PublicShop = z.infer<typeof publicShopSchema>;
 

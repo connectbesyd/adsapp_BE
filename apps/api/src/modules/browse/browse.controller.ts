@@ -1,11 +1,23 @@
-import { Controller, Get, Header, Param, ParseUUIDPipe, Query } from '@nestjs/common';
+import { Controller, Get, Header, Param, ParseUUIDPipe, Query, Res } from '@nestjs/common';
 import { ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
-import type { BannerList, FeedPage, OfferPage, PublicShop, ShopPage } from '@adsapp/shared';
+import type {
+  BannerList,
+  EventFeedPage,
+  EventPage,
+  FeedPage,
+  OfferPage,
+  PublicShop,
+  ShopPage,
+} from '@adsapp/shared';
+import type { Response } from 'express';
 import { CurrentUser, OptionalAuth, Public, type RequestUser } from '../auth/decorators';
 import {
   BannerListDto,
   BannerQueryDto,
   BrowseQueryDto,
+  EventFeedPageDto,
+  EventFeedQueryDto,
+  EventPageDto,
   FeedPageDto,
   FeedQueryDto,
   OfferPageDto,
@@ -13,6 +25,7 @@ import {
   ShopPageDto,
 } from './browse.dto';
 import { BrowseService } from './browse.service';
+import { EventsBrowseService } from './events-browse.service';
 import { PublicShopService } from './public-shop.service';
 
 /**
@@ -25,19 +38,54 @@ export class BrowseController {
   constructor(
     private readonly browse: BrowseService,
     private readonly shops: PublicShopService,
+    private readonly events: EventsBrowseService,
   ) {}
 
-  @Public()
+  @OptionalAuth()
   @Get('feed')
-  @Header('Cache-Control', 'public, max-age=60')
   @ApiOperation({
-    summary: 'Offers and coupons near a location (U-05, U-07)',
+    summary: 'Offers and coupons near a location (U-05, U-07, U-34)',
     description:
-      'Live offers of live shops, nearest first (Premium shops lead within each 1 km band), 20 per page. type=coupons: only claimable coupons; type=offers: offers without one.',
+      'Live offers of live shops, 20 per page. sort=popular (default): highest score first — likes, nearness and freshness, ×1.5 for Premium shops (PRD §10 Feed ranking); sort=distance: nearest first (Premium shops lead within each 1 km band); sort=newest. type=coupons: only claimable coupons; type=offers: offers without one. Logged in: `liked` per card (null for guests).',
   })
   @ApiOkResponse({ type: FeedPageDto })
-  feed(@Query() query: FeedQueryDto): Promise<FeedPage> {
-    return this.browse.feed(query);
+  feed(
+    @Query() query: FeedQueryDto,
+    @Res({ passthrough: true }) res: Response,
+    @CurrentUser() user?: RequestUser,
+  ): Promise<FeedPage> {
+    // Guests all get the same page; a logged-in page carries `liked`, so no shared caching.
+    res.setHeader('Cache-Control', user ? 'private, no-store' : 'public, max-age=60');
+    return this.browse.feed(query, user?.id);
+  }
+
+  @OptionalAuth()
+  @Get('events')
+  @ApiOperation({
+    summary: 'Local events near a location (U-30)',
+    description:
+      'Live events that have not ended, 20 per page. sort=popular (default): likes, nearness and freshness (no Premium boost); sort=distance; sort=newest. Logged in: `liked` per card.',
+  })
+  @ApiOkResponse({ type: EventFeedPageDto })
+  eventFeed(
+    @Query() query: EventFeedQueryDto,
+    @Res({ passthrough: true }) res: Response,
+    @CurrentUser() user?: RequestUser,
+  ): Promise<EventFeedPage> {
+    res.setHeader('Cache-Control', user ? 'private, no-store' : 'public, max-age=60');
+    return this.events.feed(query, user?.id);
+  }
+
+  @OptionalAuth()
+  @Get('events/:id')
+  @ApiOperation({ summary: 'A shared event (U-19, U-30)' })
+  @ApiOkResponse({ type: EventPageDto })
+  @ApiNotFoundResponse({ description: 'NOT_FOUND: the event ended or is not live' })
+  event(
+    @Param('id', new ParseUUIDPipe()) id: string,
+    @CurrentUser() user?: RequestUser,
+  ): Promise<EventPage> {
+    return this.events.page(id, user?.id);
   }
 
   @Public()

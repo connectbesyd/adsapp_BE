@@ -78,7 +78,7 @@ export class ItemsController {
 
   @Post('catalog/uploads')
   @ApiOperation({
-    summary: 'Pre-signed URL for an item photo or offer poster',
+    summary: 'Pre-signed URL for an item photo or an offer photo (kind poster, 1 to 3 per offer)',
     description: 'PUT the file there with the headers, then save the key on the item or offer.',
   })
   @ApiCreatedResponse({ type: UploadTicketDto })

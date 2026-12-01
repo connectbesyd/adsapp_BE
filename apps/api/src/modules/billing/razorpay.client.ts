@@ -30,6 +30,17 @@ export interface RazorpayPayment {
   error_description?: string | null;
   notes?: Record<string, string> | unknown[] | null;
   subscription_id?: string | null;
+  /** Set for one-time payments made against an order (event posts). */
+  order_id?: string | null;
+}
+
+export interface RazorpayOrder {
+  id: string;
+  amount: number;
+  currency: string;
+  /** created, attempted, paid */
+  status: string;
+  receipt: string | null;
 }
 
 export interface RazorpayRefund {
@@ -106,6 +117,20 @@ export class RazorpayClient {
     );
   }
 
+  /**
+   * A one-time order (event posts, U-31) for this amount incl. GST. Payments
+   * against it are captured automatically. `receipt` is our payment id.
+   */
+  createOrder(input: { amount: number; receipt: string; notes: Record<string, string> }) {
+    return this.call<RazorpayOrder>('POST', '/orders', {
+      amount: input.amount,
+      currency: 'INR',
+      receipt: input.receipt,
+      notes: input.notes,
+      payment_capture: 1,
+    });
+  }
+
   fetchPayment(id: string) {
     return this.call<RazorpayPayment>('GET', `/payments/${encodeURIComponent(id)}`);
   }
@@ -121,6 +146,12 @@ export class RazorpayClient {
   verifyCheckout(paymentId: string, subscriptionId: string, signature: string): boolean {
     if (!this.keySecret) return false;
     return safeEqual(hmac(this.keySecret, `${paymentId}|${subscriptionId}`), signature);
+  }
+
+  /** Checkout's signature for an order: HMAC-SHA256(order_id + "|" + payment_id, key secret). */
+  verifyOrderCheckout(orderId: string, paymentId: string, signature: string): boolean {
+    if (!this.keySecret) return false;
+    return safeEqual(hmac(this.keySecret, `${orderId}|${paymentId}`), signature);
   }
 
   /** Webhook signature: HMAC-SHA256(raw body, webhook secret) in X-Razorpay-Signature. */

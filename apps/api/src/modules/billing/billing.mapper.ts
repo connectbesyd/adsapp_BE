@@ -94,7 +94,9 @@ export function toShopPayment(p: PaymentRow): ShopPayment {
         ? 'Delivery add-on'
         : p.purpose === 'banner'
           ? 'Banner slot'
-          : `${p.subscription?.plan?.name ?? 'Paid'} plan`,
+          : p.purpose === 'event'
+            ? 'Event post'
+            : `${p.subscription?.plan?.name ?? 'Paid'} plan`,
     status: p.status,
     amount: p.amount,
     gstAmount: p.gstAmount,
@@ -110,11 +112,16 @@ export function toShopPayment(p: PaymentRow): ShopPayment {
 }
 
 export function toAdminPayment(
-  p: PaymentRow & { shop: { id: string; name: string; slug: string } },
+  p: PaymentRow & {
+    shop: { id: string; name: string; slug: string } | null;
+    user: { id: string; name: string | null } | null;
+  },
 ): AdminPayment {
   return {
     ...toShopPayment(p),
     shop: p.shop,
+    payer: p.purpose === 'event' && p.user ? { id: p.user.id, name: p.user.name } : null,
+    eventId: p.eventId,
     subscriptionId: p.subscriptionId,
     razorpayPaymentId: p.razorpayPaymentId,
     refundedAt: iso(p.refundedAt),

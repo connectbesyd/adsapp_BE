@@ -17,6 +17,7 @@ import {
   ApiOkResponse,
   ApiOperation,
   ApiTags,
+  ApiUnprocessableEntityResponse,
 } from '@nestjs/swagger';
 import { type OwnerOffer, ShopPermission } from '@adsapp/shared';
 import { CurrentShop, ShopAccess, type ShopAccessContext } from '../auth/decorators';
@@ -43,9 +44,13 @@ export class OffersController {
   @Post()
   @ApiOperation({
     summary: 'Create an offer (as a draft). Needs a paid plan',
-    description: "A draft doesn't count against the plan's live offers; publishing does.",
+    description:
+      "Needs 1 to 3 photos: upload each with POST /shop/catalog/uploads (kind poster) and send the keys in `images`, cover first. A draft doesn't count against the plan's live offers; publishing does.",
   })
   @ApiCreatedResponse({ type: OwnerOfferDto })
+  @ApiUnprocessableEntityResponse({
+    description: 'OFFER_IMAGE_REQUIRED: no photo; MEDIA_INVALID: a key not uploaded for this shop',
+  })
   @ApiForbiddenResponse({ description: 'PLAN_LIMIT_REACHED { resource: offer, limit: 0 } on Free' })
   create(@CurrentShop() shop: ShopAccessContext, @Body() body: OfferInputDto): Promise<OwnerOffer> {
     return this.offers.create(shop.shopId, body);
@@ -54,7 +59,8 @@ export class OffersController {
   @Put(':id')
   @ApiOperation({
     summary: 'Edit an offer',
-    description: 'Once its coupon is claimed, only the title, poster and linked items can change.',
+    description:
+      'Needs 1 to 3 photos (OFFER_IMAGE_REQUIRED). Once its coupon is claimed, only the title, photos and linked items can change.',
   })
   @ApiOkResponse({ type: OwnerOfferDto })
   @ApiConflictResponse({ description: 'OFFER_LOCKED or OFFER_STATE_INVALID' })
@@ -71,7 +77,7 @@ export class OffersController {
   @ApiOperation({
     summary: 'Publish (draft or paused → active)',
     description:
-      'Takes one of the plan\'s live-offer slots (Plan.maxOffers: Basic 20, Premium 80). Live = published and not past its end date; drafts, paused and ended offers don\'t count.',
+      "Takes one of the plan's live-offer slots (Plan.maxOffers: Basic 20, Premium 80). Live = published and not past its end date; drafts, paused and ended offers don't count.",
   })
   @ApiOkResponse({ type: OwnerOfferDto })
   @ApiForbiddenResponse({ description: 'PLAN_LIMIT_REACHED { resource: offer | coupon, limit }' })

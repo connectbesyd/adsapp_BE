@@ -2,6 +2,7 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import {
   type couponInputSchema,
   ErrorCode,
+  OFFER_PHOTOS,
   type offerInputSchema,
   type OwnerOffer,
   ShopMediaKind,
@@ -24,6 +25,13 @@ const stateInvalid = (status: string, message: string) =>
   new AppError(ErrorCode.OFFER_STATE_INVALID, message, HttpStatus.CONFLICT, { status });
 const locked = (message: string) =>
   new AppError(ErrorCode.OFFER_LOCKED, message, HttpStatus.CONFLICT, { reason: 'coupon_claimed' });
+const photoRequired = () =>
+  new AppError(
+    ErrorCode.OFFER_IMAGE_REQUIRED,
+    `Add at least ${OFFER_PHOTOS.MIN} photo to the offer (up to ${OFFER_PHOTOS.MAX}).`,
+    HttpStatus.UNPROCESSABLE_ENTITY,
+    { field: 'images' },
+  );
 const couponRemoved = () =>
   new AppError(
     ErrorCode.CONTENT_REMOVED,
@@ -39,6 +47,9 @@ const couponRemoved = () =>
  * is live.
  * Once someone claims the coupon, the discount, terms, dates and coupon
  * expiry are locked; the coupon limit can only go up.
+ * Every offer has 1 to 3 photos (S-08): create, every edit and publishing
+ * refuse an offer without one (OFFER_IMAGE_REQUIRED). Photos can always
+ * change, even once the coupon is locked.
  */
 @Injectable()
 export class OffersService {
@@ -63,7 +74,7 @@ export class OffersService {
    * none of the plan's live-offer slots: the limit is checked on publish.
    */
   async create(shopId: string, input: OfferInput): Promise<OwnerOffer> {
-    if (input.poster) this.media.assertKey(shopId, ShopMediaKind.POSTER, input.poster, 'poster');
+    this.assertPhotos(shopId, input.images);
     const row = await this.prisma.$transaction(async (tx) => {
       await this.limits.assertOffersAllowed(tx, shopId);
       // Linking items is optional, and only for shops that take orders.
@@ -82,7 +93,7 @@ export class OffersService {
   }
 
   async replace(shopId: string, id: string, input: OfferInput): Promise<OwnerOffer> {
-    if (input.poster) this.media.assertKey(shopId, ShopMediaKind.POSTER, input.poster, 'poster');
+    this.assertPhotos(shopId, input.images);
     const row = await this.prisma.$transaction(async (tx) => {
       await lockCoupon(tx, shopId, id);
       const current = await this.load(tx, shopId, id);
@@ -130,6 +141,8 @@ export class OffersService {
       if (offer.validTo <= new Date()) {
         throw stateInvalid(offer.status, 'This offer has already ended. Change its dates first.');
       }
+      // Drafts saved before photos were required may have none.
+      if ((offer.images ?? []).length === 0) throw photoRequired();
       await this.limits.assertCanAdd(tx, shopId, 'offer');
       const coupon = offer.coupon;
       if (coupon?.isActive && coupon.expiresAt > new Date()) {
@@ -248,6 +261,12 @@ export class OffersService {
     );
   }
 
+  /** 1 to 3 photos, each uploaded for this shop's offers (kind `poster`). */
+  private assertPhotos(shopId: string, images: string[]): void {
+    if (images.length < OFFER_PHOTOS.MIN) throw photoRequired();
+    for (const key of images) this.media.assertKey(shopId, ShopMediaKind.POSTER, key, 'images');
+  }
+
   private async load(db: Tx | PrismaService, shopId: string, id: string): Promise<OwnerOfferRow> {
     const offer = await db.offer.findFirst({ where: { id, shopId }, include: ownerOfferInclude });
     if (!offer) throw notFound();
@@ -264,7 +283,7 @@ function offerFields(i: OfferInput) {
   const usesQty = i.discountType === 'buy_x_get_y';
   return {
     title: i.title,
-    poster: i.poster ?? null,
+    images: i.images,
     discountType: i.discountType,
     discountValue: usesValue ? (i.discountValue ?? null) : null,
     buyQty: usesQty ? (i.buyQty ?? null) : null,

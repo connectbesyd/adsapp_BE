@@ -3,6 +3,7 @@ import type { AppError } from '../../common/errors/app-error';
 import type { PrismaService } from '../../infra/prisma/prisma.service';
 import type { RequestUser } from '../auth/decorators';
 import type { BillingAdminService } from '../billing/billing-admin.service';
+import type { EventModerationService } from '../moderation/event-moderation.service';
 import type { ModerationService } from '../moderation/moderation.service';
 import type { NotifierService } from '../notifications/notifier.service';
 import { ApprovalsService } from './approvals.service';
@@ -42,6 +43,7 @@ describe('ApprovalsService (A-15)', () => {
     billing as unknown as BillingAdminService,
     {} as ModerationService,
     notifier as unknown as NotifierService,
+    {} as EventModerationService,
   );
 
   beforeEach(() => {

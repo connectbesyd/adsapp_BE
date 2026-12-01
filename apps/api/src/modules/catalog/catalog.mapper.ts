@@ -60,7 +60,9 @@ export function toOwnerOffer(row: OwnerOfferRow, url: Url, now = new Date()): Ow
   return {
     id: row.id,
     title: row.title,
-    poster: media(row.poster, url),
+    poster: media(row.images?.[0] ?? null, url),
+    images: (row.images ?? []).map((k) => ({ key: k, url: url(k) })),
+    likeCount: row.likeCount,
     discountType: row.discountType,
     discountValue: row.discountValue,
     buyQty: row.buyQty,

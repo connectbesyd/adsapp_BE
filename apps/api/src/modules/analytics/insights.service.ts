@@ -57,6 +57,8 @@ export class InsightsService {
       metrics: {
         followers: m('newFollowers'),
         visitors: m('visitors'),
+        likes: all ? m('likes') : null,
+        shares: all ? m('shares') : null,
         couponClicks: all ? m('couponClicks') : null,
         itemClicks: all ? m('itemClicks') : null,
         buyers: all ? m('buyers') : null,
@@ -82,7 +84,15 @@ export class InsightsService {
         offerId: { in: offers.map((o) => o.id) },
         date: { gte: day(w.from), lte: day(w.to) },
       },
-      _sum: { views: true, couponClicks: true, claims: true, redemptions: true, orders: true },
+      _sum: {
+        views: true,
+        likes: true,
+        shares: true,
+        couponClicks: true,
+        claims: true,
+        redemptions: true,
+        orders: true,
+      },
     });
     const byOffer = new Map(sums.map((s) => [s.offerId, s._sum]));
     return {
@@ -95,6 +105,8 @@ export class InsightsService {
           offerId: o.id,
           title: o.title,
           views: s?.views ?? 0,
+          likes: s?.likes ?? 0,
+          shares: s?.shares ?? 0,
           couponClicks: s?.couponClicks ?? 0,
           claims: s?.claims ?? 0,
           redemptions: s?.redemptions ?? 0,
@@ -128,6 +140,8 @@ export class InsightsService {
       to: w.to,
       metrics: {
         views: m('views'),
+        likes: m('likes'),
+        shares: m('shares'),
         couponClicks: m('couponClicks'),
         claims: m('claims'),
         redemptions: m('redemptions'),

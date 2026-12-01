@@ -9,8 +9,10 @@ import type { NotifierService } from '../notifications/notifier.service';
 
 const day = 86_400_000;
 const now = Date.now();
+const photo = 'shops/s1/poster/0195a1b2-0000-7000-8000-0000000000aa.jpg';
 const input = {
   title: 'Diwali sale',
+  images: [photo],
   discountType: 'percent' as const,
   discountValue: 20,
   terms: 'One per bill',
@@ -51,7 +53,7 @@ describe('OffersService (S-08, S-09)', () => {
     discountValue: 20,
     buyQty: null,
     getQty: null,
-    poster: null,
+    likeCount: 0,
     status: 'draft',
     statusReason: null,
     publishedAt: null,
@@ -75,6 +77,54 @@ describe('OffersService (S-08, S-09)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     offer = row();
+  });
+
+  it('needs 1 to 3 photos on create and edit (S-08)', async () => {
+    await expect(errorCode(service.create('s1', { ...input, images: [] }))).resolves.toBe(
+      ErrorCode.OFFER_IMAGE_REQUIRED,
+    );
+    await expect(errorCode(service.replace('s1', 'o1', { ...input, images: [] }))).resolves.toBe(
+      ErrorCode.OFFER_IMAGE_REQUIRED,
+    );
+    expect(db.offer.create).not.toHaveBeenCalled();
+    expect(db.offer.update).not.toHaveBeenCalled();
+
+    db.offer.create.mockResolvedValue(row());
+    await service.create('s1', input);
+    const [created] = db.offer.create.mock.calls[0] as unknown as [{ data: { images: string[] } }];
+    expect(created.data.images).toEqual([photo]);
+  });
+
+  it('checks every photo was uploaded for this shop', async () => {
+    const assertKey = jest.fn((_s: string, _k: string, key: string) => {
+      if (key.includes('other-shop')) throw new Error('MEDIA_INVALID');
+    });
+    const strict = new OffersService(
+      prisma as unknown as PrismaService,
+      limits as unknown as PlanLimitService,
+      { url: (k: string) => k, assertKey } as unknown as ShopMediaService,
+      notifier as unknown as NotifierService,
+    );
+    await expect(
+      strict.create('s1', { ...input, images: [photo, 'shops/other-shop/poster/x.jpg'] }),
+    ).rejects.toThrow('MEDIA_INVALID');
+    expect(assertKey).toHaveBeenCalledWith('s1', 'poster', photo, 'images');
+  });
+
+  it("won't publish an old draft that has no photo", async () => {
+    offer = row({ images: [] });
+    await expect(errorCode(service.publish('s1', 'o1'))).resolves.toBe(
+      ErrorCode.OFFER_IMAGE_REQUIRED,
+    );
+    expect(limits.assertCanAdd).not.toHaveBeenCalled();
+  });
+
+  it('shows the first photo as the cover, and the like count', async () => {
+    db.offer.create.mockResolvedValue(row({ images: [photo, 'b.jpg'], likeCount: 4 }));
+    const view = await service.create('s1', { ...input, images: [photo, 'b.jpg'] });
+    expect(view.poster).toEqual({ key: photo, url: photo });
+    expect(view.images.map((i) => i.key)).toEqual([photo, 'b.jpg']);
+    expect(view.likeCount).toBe(4);
   });
 
   it('needs a paid plan to create an offer', async () => {
@@ -119,9 +169,9 @@ describe('OffersService (S-08, S-09)', () => {
     await expect(
       errorCode(service.replace('s1', 'o1', { ...input, discountValue: 30 })),
     ).resolves.toBe(ErrorCode.OFFER_LOCKED);
-    // Title changes are still fine.
+    // Title and photo changes are still fine.
     await expect(
-      service.replace('s1', 'o1', { ...input, title: 'New title' }),
+      service.replace('s1', 'o1', { ...input, title: 'New title', images: ['x.jpg', photo] }),
     ).resolves.toBeDefined();
   });
 
