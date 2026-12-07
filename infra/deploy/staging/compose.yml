@@ -1,0 +1,171 @@
+# Staging Droplet (PRD §13.1): a full test copy on one server, with its own
+# PostgreSQL + PostGIS and Valkey in Docker. It mirrors production where it
+# matters:
+#   - the API reaches the database through PgBouncer in transaction mode,
+#     like DigitalOcean's managed pool, so pool problems show up here first;
+#   - two Valkey instances: main (noeviction: OTP, limits, queues) and cache
+#     (maxmemory + allkeys-lru: browse feed), like REDIS_URL / REDIS_CACHE_URL;
+#   - the same image, Caddyfile and TRUST_PROXY=1 behind Cloudflare.
+# Files: Spaces (a staging bucket). How to deploy: infra/deploy/README.md.
+#
+# Files next to this one on the Droplet (not in git):
+#   .env       API_IMAGE, the three domains, POSTGRES_PASSWORD (see .env.example)
+#   api.env    the API's environment (see api.env.example)
+#   certs/     origin.pem + origin.key (Cloudflare origin certificate)
+name: adsapp-staging
+
+services:
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    ports:
+      - '80:80'
+      - '443:443'
+    environment:
+      WEB_DOMAIN: ${WEB_DOMAIN:?set WEB_DOMAIN in .env}
+      API_DOMAIN: ${API_DOMAIN:?set API_DOMAIN in .env}
+      ADMIN_DOMAIN: ${ADMIN_DOMAIN:?set ADMIN_DOMAIN in .env}
+    volumes:
+      - ../Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./certs:/certs:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - api
+
+  api:
+    image: ${API_IMAGE:?set API_IMAGE in .env}
+    restart: unless-stopped
+    env_file: api.env
+    expose:
+      - '4000'
+    healthcheck:
+      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:4000/health']
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    stop_grace_period: 20s
+    depends_on:
+      pgbouncer:
+        condition: service_started
+      valkey:
+        condition: service_healthy
+      valkey-cache:
+        condition: service_healthy
+    logging: &logging
+      driver: json-file
+      options: { max-size: '20m', max-file: '5' }
+
+  worker:
+    image: ${API_IMAGE:?set API_IMAGE in .env}
+    restart: unless-stopped
+    env_file: api.env
+    environment:
+      DB_POOL_MAX: 5
+    command: ['node', 'dist/worker.js']
+    stop_grace_period: 60s
+    depends_on:
+      pgbouncer:
+        condition: service_started
+      valkey:
+        condition: service_healthy
+    logging: *logging
+
+  postgres:
+    image: postgis/postgis:17-3.5
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: adsapp
+      POSTGRES_USER: adsapp
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U adsapp -d adsapp']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    logging: *logging
+
+  # Transaction-mode pool, like DigitalOcean's managed pool in production.
+  pgbouncer:
+    image: edoburu/pgbouncer:latest
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://adsapp:${POSTGRES_PASSWORD}@postgres:5432/adsapp
+      POOL_MODE: transaction
+      AUTH_TYPE: scram-sha-256
+      DEFAULT_POOL_SIZE: 15
+      MAX_CLIENT_CONN: 200
+    depends_on:
+      postgres:
+        condition: service_healthy
+    logging: *logging
+
+  valkey:
+    image: valkey/valkey:8-alpine
+    restart: unless-stopped
+    # noeviction: BullMQ queues, OTP codes and limits must never be evicted.
+    command: ['valkey-server', '--appendonly', 'yes', '--maxmemory-policy', 'noeviction']
+    volumes:
+      - valkey-data:/data
+    healthcheck:
+      test: ['CMD', 'valkey-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    logging: *logging
+
+  valkey-cache:
+    image: valkey/valkey:8-alpine
+    restart: unless-stopped
+    # Recomputable data only: old keys make room for new ones.
+    command: ['valkey-server', '--save', '', '--appendonly', 'no', '--maxmemory', '128mb', '--maxmemory-policy', 'allkeys-lru']
+    healthcheck:
+      test: ['CMD', 'valkey-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    logging: *logging
+
+  # One-off steps, run by deploy.sh.
+  migrate:
+    image: ${API_IMAGE:?set API_IMAGE in .env}
+    profiles: ['tools']
+    env_file: api.env
+    environment:
+      # Direct to PostgreSQL: migrations can't run through a transaction pool.
+      DATABASE_URL: postgresql://adsapp:${POSTGRES_PASSWORD}@postgres:5432/adsapp
+    command: ['node_modules/.bin/prisma', 'migrate', 'deploy']
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  seed:
+    image: ${API_IMAGE:?set API_IMAGE in .env}
+    profiles: ['tools']
+    env_file: api.env
+    command: ['node', 'dist/cli/seed.js']
+
+  web:
+    image: ${WEB_IMAGE:-adsapp-web:missing}
+    profiles: ['frontend']
+    restart: unless-stopped
+    expose:
+      - '3000'
+    logging: *logging
+
+  admin:
+    image: ${ADMIN_IMAGE:-adsapp-admin:missing}
+    profiles: ['frontend']
+    restart: unless-stopped
+    expose:
+      - '3000'
+    logging: *logging
+
+volumes:
+  postgres-data:
+  valkey-data:
+  caddy-data:
+  caddy-config:

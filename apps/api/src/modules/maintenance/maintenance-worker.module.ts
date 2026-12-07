@@ -3,8 +3,11 @@ import { Injectable, Logger, Module, type OnApplicationBootstrap } from '@nestjs
 import { QueueName } from '@adsapp/shared';
 import type { Job, Queue } from 'bullmq';
 import { PrismaService } from '../../infra/prisma/prisma.service';
+import { PlacesRebuildService } from '../places/places-rebuild.service';
 
 const CLEANUP = 'maintenance.cleanup';
+/** Places (pincodes with live shops) and the shops' pincode flags, every hour. */
+const PLACES_REBUILD = 'places.rebuild';
 const DAY = 86_400_000;
 /** Activity log is kept 1 year (A-16, PRD §11 Audit). */
 const ACTIVITY_LOG_DAYS = 366;
@@ -60,12 +63,16 @@ export class MaintenanceService {
 
 @Processor(QueueName.MAINTENANCE)
 export class MaintenanceProcessor extends WorkerHost {
-  constructor(private readonly maintenance: MaintenanceService) {
+  constructor(
+    private readonly maintenance: MaintenanceService,
+    private readonly places: PlacesRebuildService,
+  ) {
     super();
   }
 
   async process(job: Job): Promise<unknown> {
     if (job.name === CLEANUP) return this.maintenance.cleanup();
+    if (job.name === PLACES_REBUILD) return this.places.rebuild();
     throw new Error(`Unknown job ${job.name} on queue ${QueueName.MAINTENANCE}`);
   }
 }
@@ -80,12 +87,26 @@ export class MaintenanceSchedules implements OnApplicationBootstrap {
       { pattern: '0 3 * * *', tz: 'Asia/Kolkata' },
       { name: CLEANUP, opts: { removeOnComplete: { count: 30 }, removeOnFail: { count: 30 } } },
     );
+    await this.queue.upsertJobScheduler(
+      'places-rebuild',
+      { pattern: '20 * * * *', tz: 'Asia/Kolkata' },
+      {
+        name: PLACES_REBUILD,
+        opts: { removeOnComplete: { count: 24 }, removeOnFail: { count: 24 } },
+      },
+    );
+    // Once at start too, so a fresh deploy (or a new pincode import) has places at once.
+    await this.queue.add(
+      PLACES_REBUILD,
+      {},
+      { removeOnComplete: true, removeOnFail: { count: 24 } },
+    );
   }
 }
 
 /** Housekeeping jobs; worker only. */
 @Module({
   imports: [BullModule.registerQueue({ name: QueueName.MAINTENANCE })],
-  providers: [MaintenanceService, MaintenanceProcessor, MaintenanceSchedules],
+  providers: [MaintenanceService, MaintenanceProcessor, MaintenanceSchedules, PlacesRebuildService],
 })
 export class MaintenanceWorkerModule {}

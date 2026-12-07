@@ -12,7 +12,7 @@ export interface ShopStatusFields {
   wizardStep: number;
   name: string;
   categoryId: string | null;
-  areaId: string | null;
+  pincode: string | null;
   addressLine: string | null;
   timings: unknown;
   whatsapp: string | null;
@@ -25,8 +25,8 @@ export function missingForPublish(shop: ShopStatusFields): ShopRequiredField[] {
   const missing: ShopRequiredField[] = [];
   if (!shop.name.trim()) missing.push(ShopRequiredField.NAME);
   if (!shop.categoryId) missing.push(ShopRequiredField.CATEGORY);
-  // areaId is set only together with the pin (and the address line).
-  if (!shop.areaId || !shop.addressLine) missing.push(ShopRequiredField.LOCATION);
+  // The pincode is saved only together with the pin and the address line.
+  if (!shop.pincode || !shop.addressLine) missing.push(ShopRequiredField.LOCATION);
   if (!shopTimingsSchema.safeParse(shop.timings).success) missing.push(ShopRequiredField.TIMINGS);
   if (!shop.whatsapp) missing.push(ShopRequiredField.WHATSAPP);
   return missing;

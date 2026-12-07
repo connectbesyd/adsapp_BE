@@ -42,7 +42,10 @@ describe('OffersService (S-08, S-09)', () => {
   const service = new OffersService(
     prisma as unknown as PrismaService,
     limits as unknown as PlanLimitService,
-    { url: (k: string) => k, assertKey: jest.fn() } as unknown as ShopMediaService,
+    {
+      url: (k: string) => ({ key: k, url: k, sizes: { sm: k, md: k, lg: k } }),
+      assertKeys: jest.fn(),
+    } as unknown as ShopMediaService,
     notifier as unknown as NotifierService,
   );
   const errorCode = (p: Promise<unknown>) => p.catch((e: AppError) => e.code);
@@ -96,19 +99,26 @@ describe('OffersService (S-08, S-09)', () => {
   });
 
   it('checks every photo was uploaded for this shop', async () => {
-    const assertKey = jest.fn((_s: string, _k: string, key: string) => {
-      if (key.includes('other-shop')) throw new Error('MEDIA_INVALID');
-    });
+    const assertKeys = jest.fn((_s: string, _k: string, keys: string[]) =>
+      keys.some((key) => key.includes('other-shop'))
+        ? Promise.reject(new Error('MEDIA_INVALID'))
+        : Promise.resolve(),
+    );
     const strict = new OffersService(
       prisma as unknown as PrismaService,
       limits as unknown as PlanLimitService,
-      { url: (k: string) => k, assertKey } as unknown as ShopMediaService,
+      { url: (k: string) => k, assertKeys } as unknown as ShopMediaService,
       notifier as unknown as NotifierService,
     );
     await expect(
       strict.create('s1', { ...input, images: [photo, 'shops/other-shop/poster/x.jpg'] }),
     ).rejects.toThrow('MEDIA_INVALID');
-    expect(assertKey).toHaveBeenCalledWith('s1', 'poster', photo, 'images');
+    expect(assertKeys).toHaveBeenCalledWith(
+      's1',
+      'poster',
+      [photo, 'shops/other-shop/poster/x.jpg'],
+      'images',
+    );
   });
 
   it("won't publish an old draft that has no photo", async () => {
@@ -122,7 +132,7 @@ describe('OffersService (S-08, S-09)', () => {
   it('shows the first photo as the cover, and the like count', async () => {
     db.offer.create.mockResolvedValue(row({ images: [photo, 'b.jpg'], likeCount: 4 }));
     const view = await service.create('s1', { ...input, images: [photo, 'b.jpg'] });
-    expect(view.poster).toEqual({ key: photo, url: photo });
+    expect(view.poster).toMatchObject({ key: photo, url: photo });
     expect(view.images.map((i) => i.key)).toEqual([photo, 'b.jpg']);
     expect(view.likeCount).toBe(4);
   });

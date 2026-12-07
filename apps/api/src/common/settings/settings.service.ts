@@ -15,6 +15,8 @@ type Db = Pick<PrismaService, 'setting' | '$queryRaw'> | Prisma.TransactionClien
 
 const PREFIX = 'platform.';
 const KEYS = Object.keys(PLATFORM_SETTING_DEFAULTS) as (keyof PlatformSettings)[];
+/** How long `get()` reuses one read (audit N4); a save clears it at once on this instance. */
+export const SETTINGS_CACHE_MS = 30_000;
 
 /**
  * Admin-editable platform settings (A-09): Delivery add-on and banner slot
@@ -24,9 +26,32 @@ const KEYS = Object.keys(PLATFORM_SETTING_DEFAULTS) as (keyof PlatformSettings)[
  */
 @Injectable()
 export class SettingsService {
+  private cached: { at: number; value: Promise<PlatformSettings> } | null = null;
+
   constructor(private readonly prisma: PrismaService) {}
 
-  async get(db: Db = this.prisma): Promise<PlatformSettings> {
+  /**
+   * The platform settings. Outside a transaction one read is shared for
+   * SETTINGS_CACHE_MS (parallel callers wait on the same read), so a request
+   * that asks several times hits the DB at most once; other API instances see
+   * a change within that time. Pass `tx` to read the current rows inside a
+   * transaction that depends on them (e.g. creditIfReady).
+   */
+  async get(db: Db = this.prisma, now = Date.now()): Promise<PlatformSettings> {
+    if (db !== this.prisma) return this.load(db);
+    if (!this.cached || now - this.cached.at >= SETTINGS_CACHE_MS) {
+      const value = this.load(this.prisma);
+      const entry = { at: now, value };
+      this.cached = entry;
+      // A failed read is not kept: the next call tries the DB again.
+      value.catch(() => {
+        if (this.cached === entry) this.cached = null;
+      });
+    }
+    return { ...(await this.cached.value) };
+  }
+
+  private async load(db: Db): Promise<PlatformSettings> {
     const rows = await db.setting.findMany({ where: { key: { in: KEYS.map((k) => PREFIX + k) } } });
     const stored = Object.fromEntries(rows.map((r) => [r.key.slice(PREFIX.length), r.value]));
     const merged: Record<string, unknown> = { ...PLATFORM_SETTING_DEFAULTS };
@@ -39,8 +64,8 @@ export class SettingsService {
 
   /** Super admin only (checked by the controller); logged with old and new values. */
   async update(actorId: string, input: Update, ip: string | null): Promise<PlatformSettings> {
-    return this.prisma.$transaction(async (tx) => {
-      const before = await this.get(tx);
+    const saved = await this.prisma.$transaction(async (tx) => {
+      const before = await this.load(tx);
       for (const [key, value] of Object.entries(input)) {
         if (value === undefined) continue;
         await tx.setting.upsert({
@@ -49,7 +74,7 @@ export class SettingsService {
           create: { key: PREFIX + key, value, updatedById: actorId },
         });
       }
-      const after = await this.get(tx);
+      const after = await this.load(tx);
       await logActivity(tx, {
         actorId,
         action: 'settings.update',
@@ -61,6 +86,8 @@ export class SettingsService {
       });
       return after;
     });
+    this.cached = null; // this instance shows the change at once
+    return saved;
   }
 
   /** A JSON value under a key (internal state, e.g. the add-on's Razorpay plan). */

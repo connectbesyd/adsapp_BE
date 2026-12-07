@@ -7,6 +7,9 @@ import type { RequestUser } from '../auth/decorators';
 import { BillingAdminService } from './billing-admin.service';
 import type { BillingSyncService } from './billing-sync.service';
 import type { RazorpayClient } from './razorpay.client';
+import { applyPackageStaffLimit } from '../shops/staff.service';
+
+jest.mock('../shops/staff.service', () => ({ applyPackageStaffLimit: jest.fn() }));
 
 const superAdmin: RequestUser = { id: 'sa', role: 'super_admin', sessionId: 'x' };
 const manager: RequestUser = { id: 'm1', role: 'manager', sessionId: 'x' };
@@ -22,6 +25,8 @@ describe('BillingAdminService (A-06, A-07, A-09, A-15)', () => {
       update: jest.fn(),
     },
     plan: { findUnique: jest.fn(), update: jest.fn() },
+    package: { findUnique: jest.fn(), update: jest.fn() },
+    shop: { findMany: jest.fn() },
     activityLog: { create: jest.fn() },
     $queryRaw: jest.fn(),
   };
@@ -125,24 +130,109 @@ describe('BillingAdminService (A-06, A-07, A-09, A-15)', () => {
     expect(approvals.request).not.toHaveBeenCalled();
   });
 
+  const packageRow = (over: Record<string, unknown> = {}) => ({
+    id: 'pk1',
+    code: 'basic',
+    name: 'Basic',
+    plan: { code: 'basic' },
+    includesAppointments: false,
+    includesDelivery: false,
+    priceMonthly: 49900,
+    razorpayPlanId: 'plan_old',
+    isActive: true,
+    sortOrder: 10,
+    maxOffers: 10,
+    maxCoupons: 3,
+    maxBanners: 0,
+    maxStaff: 1,
+    maxShopVideos: 3,
+    priorityRanking: false,
+    notifyFollowers: true,
+    allInsights: true,
+    updatedAt: new Date(),
+    ...over,
+  });
+
   it('Free stays at ₹0 with no offers, coupons or banners, and stays on', async () => {
+    db.package.findUnique.mockResolvedValue(packageRow({ code: 'free', plan: { code: 'free' } }));
+    for (const input of [
+      { priceMonthly: 9900 },
+      { maxOffers: 1 },
+      { maxCoupons: 1 },
+      { maxBanners: 1 },
+      { isActive: false },
+    ]) {
+      await expect(errorCode(service.updatePackage('sa', 'free', input, null))).resolves.toBe(
+        ErrorCode.VALIDATION_FAILED,
+      );
+    }
+    expect(db.package.update).not.toHaveBeenCalled();
+  });
+
+  it('only Premium packages can have banners', async () => {
+    db.package.findUnique.mockResolvedValue(packageRow());
     await expect(
-      errorCode(service.updatePlan('sa', 'free', { priceMonthly: 9900 }, null)),
+      errorCode(service.updatePackage('sa', 'basic', { maxBanners: 1 }, null)),
     ).resolves.toBe(ErrorCode.VALIDATION_FAILED);
-    await expect(
-      errorCode(service.updatePlan('sa', 'free', { isActive: false }, null)),
-    ).resolves.toBe(ErrorCode.VALIDATION_FAILED);
-    expect(db.plan.update).not.toHaveBeenCalled();
+    expect(db.package.update).not.toHaveBeenCalled();
+
+    db.package.findUnique.mockResolvedValue(
+      packageRow({ code: 'premium', plan: { code: 'premium' } }),
+    );
+    db.package.update.mockResolvedValue(
+      packageRow({ code: 'premium', plan: { code: 'premium' }, maxBanners: 5 }),
+    );
+    await service.updatePackage('sa', 'premium', { maxBanners: 5 }, null);
+    expect(db.package.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { maxBanners: 5 } }),
+    );
+  });
+
+  it('each package has its own limits, set by the super admin, and it is logged', async () => {
+    db.package.findUnique.mockResolvedValue(packageRow());
+    db.package.update.mockResolvedValue(packageRow({ maxOffers: 15, maxCoupons: 5 }));
+    const out = await service.updatePackage('sa', 'basic', { maxOffers: 15, maxCoupons: 5 }, null);
+    expect(db.package.update).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { code: 'basic' }, data: { maxOffers: 15, maxCoupons: 5 } }),
+    );
+    expect(out).toMatchObject({ maxOffers: 15, maxCoupons: 5 });
+    expect(db.activityLog.create).toHaveBeenCalled();
+    // Staff limit unchanged: no shop is touched.
+    expect(applyPackageStaffLimit).not.toHaveBeenCalled();
+  });
+
+  it('a new staff limit pauses or brings back staff of every shop on the package', async () => {
+    db.package.findUnique.mockResolvedValue(packageRow());
+    db.package.update.mockResolvedValue(packageRow({ maxStaff: 0 }));
+    await service.updatePackage('sa', 'basic', { maxStaff: 0 }, null);
+    // One statement for all its shops, in the same transaction: never a query per shop.
+    expect(applyPackageStaffLimit).toHaveBeenCalledTimes(1);
+    expect(applyPackageStaffLimit).toHaveBeenCalledWith(db, 'pk1');
+    expect(db.shop.findMany).not.toHaveBeenCalled();
   });
 
   it('a new price clears the Razorpay plan, so new subscriptions get the new price', async () => {
-    const plan = { code: 'basic', priceMonthly: 49900, razorpayPlanId: 'plan_old' };
-    db.plan.findUnique.mockResolvedValue(plan);
-    db.plan.update.mockResolvedValue({ ...plan, priceMonthly: 59900, updatedAt: new Date() });
-    await service.updatePlan('sa', 'basic', { priceMonthly: 59900 }, null);
+    db.package.findUnique.mockResolvedValue(packageRow());
+    db.package.update.mockResolvedValue(packageRow({ priceMonthly: 59900, razorpayPlanId: null }));
+    await service.updatePackage('sa', 'basic', { priceMonthly: 59900 }, null);
+    expect(db.package.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { priceMonthly: 59900, razorpayPlanId: null } }),
+    );
+  });
+
+  it('a plan level only takes a new name', async () => {
+    db.plan.findUnique.mockResolvedValue({ code: 'starter', name: '5 posts' });
+    db.plan.update.mockResolvedValue({
+      id: 'pl1',
+      code: 'starter',
+      name: 'Starter',
+      sortOrder: 1,
+      updatedAt: new Date(),
+    });
+    await service.updatePlan('sa', 'starter', { name: 'Starter' }, null);
     expect(db.plan.update).toHaveBeenCalledWith({
-      where: { code: 'basic' },
-      data: { priceMonthly: 59900, razorpayPlanId: null },
+      where: { code: 'starter' },
+      data: { name: 'Starter' },
     });
   });
 });

@@ -1,5 +1,4 @@
-import { createHash } from 'node:crypto';
-import { Inject, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import {
   type BannerList,
   discountLabel,
@@ -14,10 +13,8 @@ import {
   type ShopSummary,
   shopTimingsSchema,
 } from '@adsapp/shared';
-import type Redis from 'ioredis';
 import { SettingsService } from '../../common/settings/settings.service';
 import { PrismaService } from '../../infra/prisma/prisma.service';
-import { REDIS } from '../../infra/redis/redis.module';
 import { StorageService } from '../../infra/storage/storage.module';
 import {
   type BannerRow,
@@ -29,24 +26,23 @@ import {
   type ShopRow,
   shopsQuery,
 } from './browse-queries';
-import { type FeedRankSettings, paginate, rank, rankByScore, roundPoint } from './browse-ranking';
-
-/** Rule 1: results are cached by rounded location + radius + filters for 60 s. */
-export const BROWSE_CACHE_SECONDS = 60;
+import { BrowseCache } from './browse-cache';
+import { type FeedRankSettings, rank, rankByScore, roundPoint } from './browse-ranking';
 
 /**
  * Guest browsing (U-04 – U-07, U-10): the offers and coupons feed, the shops
  * list / map and the area banners, 20 per page. The feed defaults to the
  * popular order (U-34: likes, nearness, freshness, Premium boost); the shops
  * list is nearest first. The location is used for this query only and never
- * stored. The whole ranked list is cached for 60 s and pages are cut from it;
- * per-user fields (`liked`) are added after the cache.
+ * stored. The whole ranked list is cached for 60 s (`BrowseCache`) and each
+ * request reads only its page; per-user fields (`liked`) are added after the
+ * cache.
  */
 @Injectable()
 export class BrowseService {
   constructor(
     private readonly prisma: PrismaService,
-    @Inject(REDIS) private readonly redis: Redis,
+    private readonly cache: BrowseCache,
     private readonly storage: StorageService,
     private readonly settings: SettingsService,
   ) {}
@@ -54,23 +50,31 @@ export class BrowseService {
   async feed(q: FeedQuery, userId?: string): Promise<FeedPage> {
     const p = roundPoint(q.lat, q.lng);
     const filters = { category: q.category, q: q.q?.toLowerCase(), type: q.type };
-    const all = await this.cached(
+    const page = await this.cache.nearbyPage(
       'feed',
-      { p, r: q.radiusKm, ...filters, open: q.openNow, sort: q.sort },
+      p,
+      q.radiusKm,
+      { ...filters, open: q.openNow, sort: q.sort },
+      q.page,
       async () => {
+        const settings = await this.rankSettings();
         const rows = await this.prisma.$queryRaw<OfferRow[]>(
-          feedQuery(p, q.radiusKm * 1000, filters),
+          feedQuery(
+            p,
+            q.radiusKm * 1000,
+            filters,
+            q.sort === 'popular' ? { sort: 'popular', settings } : { sort: q.sort },
+          ),
         );
         const now = new Date();
         const open = rows.filter((r) => !q.openNow || isOpenAt(timingsOf(r), now));
         const ranked =
           q.sort === 'popular'
-            ? rankByScore(open, offerSignals, await this.rankSettings(), now)
+            ? rankByScore(open, offerSignals, settings, now)
             : rank(open, q.sort, (r) => r.published_at);
         return ranked.map((r) => this.feedItem(r, now));
       },
     );
-    const page = paginate(all, q.page);
     const liked = await this.likedOffers(
       userId,
       page.items.map((i) => i.offer.id),
@@ -108,19 +112,21 @@ export class BrowseService {
   async shops(q: BrowseQuery): Promise<ShopPage> {
     const p = roundPoint(q.lat, q.lng);
     const filters = { category: q.category, q: q.q?.toLowerCase() };
-    const all = await this.cached(
+    return this.cache.nearbyPage(
       'shops',
-      { p, r: q.radiusKm, ...filters, open: q.openNow, sort: q.sort },
+      p,
+      q.radiusKm,
+      { ...filters, open: q.openNow, sort: q.sort },
+      q.page,
       async () => {
         const rows = await this.prisma.$queryRaw<ShopRow[]>(
-          shopsQuery(p, q.radiusKm * 1000, filters),
+          shopsQuery(p, q.radiusKm * 1000, filters, q.sort),
         );
         const now = new Date();
         const open = rows.filter((r) => !q.openNow || isOpenAt(timingsOf(r), now));
         return rank(open, q.sort, (r) => r.went_live_at).map((r) => this.shopCard(r, now));
       },
     );
-    return paginate(all, q.page);
   }
 
   /**
@@ -130,8 +136,11 @@ export class BrowseService {
    */
   async banners(q: Pick<BrowseQuery, 'lat' | 'lng' | 'radiusKm'>): Promise<BannerList> {
     const p = roundPoint(q.lat, q.lng);
-    const banners = await this.cached('banners', { p, r: q.radiusKm }, async () => {
-      const rows = await this.prisma.$queryRaw<BannerRow[]>(bannersQuery(p, q.radiusKm * 1000));
+    const banners = await this.cache.nearby('banners', p, q.radiusKm, {}, async () => {
+      const { bannerReachKm } = await this.settings.get();
+      const rows = await this.prisma.$queryRaw<BannerRow[]>(
+        bannersQuery(p, q.radiusKm * 1000, bannerReachKm * 1000),
+      );
       const now = new Date();
       const settings = await this.rankSettings();
       const signals = (b: BannerRow) => ({
@@ -162,16 +171,6 @@ export class BrowseService {
       }));
     });
     return { banners };
-  }
-
-  /** Whole filtered + ranked list from Valkey, or computed and stored for 60 s. */
-  async cached<T>(kind: string, params: object, load: () => Promise<T>): Promise<T> {
-    const key = `browse:${kind}:${createHash('sha1').update(JSON.stringify(params)).digest('hex')}`;
-    const hit = await this.redis.get(key);
-    if (hit) return JSON.parse(hit) as T;
-    const value = await load();
-    await this.redis.set(key, JSON.stringify(value), 'EX', BROWSE_CACHE_SECONDS);
-    return value;
   }
 
   private feedItem(r: OfferRow, now: Date): FeedItem {
@@ -230,7 +229,7 @@ export class BrowseService {
   }
 
   private media(key: string | null): Media | null {
-    return key ? { key, url: this.storage.publicUrl(key) } : null;
+    return key ? this.storage.media(key) : null;
   }
 }
 

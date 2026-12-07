@@ -1,7 +1,6 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import {
   type addStaffSchema,
-  DEFAULT_MAX_STAFF,
   ErrorCode,
   STAFF_USERNAME_MAX_LENGTH,
   type StaffCredentials,
@@ -11,9 +10,10 @@ import {
 import type { z } from 'zod';
 import { AppError } from '../../common/errors/app-error';
 import { isUniqueViolation } from '../../common/errors/prisma-errors';
-import type { PlanCode, Prisma } from '../../generated/prisma/client';
+import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { hashPassword, temporaryPassword } from '../auth/staff-password';
+import { type ShopPackage, shopPackage } from '../billing/shop-package';
 import { TokenService } from '../auth/tokens/token.service';
 
 type AddStaff = z.output<typeof addStaffSchema>;
@@ -47,7 +47,7 @@ const staffNotFound = () =>
  * linked to anyone's own customer account, so adding, resetting or removing
  * staff can't touch a customer account.
  *
- * At most `Plan.maxStaff` active logins per shop. When the plan no longer
+ * At most `Package.maxStaff` active logins per shop. When the package no longer
  * allows them (downgrade to Free) the newest are disabled, not deleted, and
  * the billing module's call to `applyPlanLimit` re-enables them after an
  * upgrade or renewal.
@@ -79,9 +79,9 @@ export class StaffService {
       const row = await this.prisma.$transaction(async (tx) => {
         // Lock the shop so two parallel adds can't both pass the limit check.
         await tx.$queryRaw`SELECT 1 FROM shops WHERE id = ${shopId}::uuid FOR UPDATE`;
-        const max = await this.maxStaff(tx, shopId);
+        const pkg = await shopPackage(tx, shopId);
         const active = await tx.shopStaff.count({ where: { shopId, disabledAt: null } });
-        if (active >= max) throw planLimitReached(max, await this.planCode(tx, shopId));
+        if (active >= pkg.maxStaff) throw planLimitReached(pkg);
 
         const { slug } = await tx.shop.findUniqueOrThrow({
           where: { id: shopId },
@@ -156,9 +156,9 @@ export class StaffService {
   }
 
   /**
-   * Makes the shop's staff logins match its plan: the oldest `maxStaff` are
-   * active, the rest disabled. The billing module calls this whenever
-   * `Shop.planCode` changes (downgrade, upgrade, renewal after a lapse).
+   * Makes the shop's staff logins match its package: the oldest `maxStaff`
+   * are active, the rest disabled. The billing module calls this whenever
+   * the shop's package changes (downgrade, upgrade, renewal after a lapse).
    */
   async applyPlanLimit(
     shopId: string,
@@ -193,19 +193,16 @@ export class StaffService {
     throw usernameTaken();
   }
 
-  private planCode(db: Tx | PrismaService, shopId: string): Promise<PlanCode> {
-    return shopPlanCode(db, shopId);
-  }
-
   private maxStaff(db: Tx | PrismaService, shopId: string): Promise<number> {
     return maxStaffFor(db, shopId);
   }
 }
 
 /**
- * Makes a shop's staff logins match its plan (S-18): the oldest `maxStaff`
+ * Makes a shop's staff logins match its package (S-18): the oldest `maxStaff`
  * are active, the rest disabled. Billing calls this (inside its transaction)
- * whenever `Shop.planCode` changes. A plain function so the worker can use it.
+ * whenever the shop's package changes, and the admin when a package's staff
+ * limit is edited. A plain function so the worker can use it.
  */
 export async function applyStaffPlanLimit(
   db: Tx | PrismaService,
@@ -214,7 +211,7 @@ export async function applyStaffPlanLimit(
   const max = await maxStaffFor(db, shopId);
   const rows = await db.shopStaff.findMany({
     where: { shopId },
-    orderBy: { createdAt: 'asc' },
+    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     select: { id: true, disabledAt: true },
   });
   const toEnable = rows
@@ -238,19 +235,41 @@ export async function applyStaffPlanLimit(
   return { enabled: toEnable.length, disabled: toDisable.length };
 }
 
-async function shopPlanCode(db: Tx | PrismaService, shopId: string): Promise<PlanCode> {
-  const shop = await db.shop.findUniqueOrThrow({
-    where: { id: shopId },
-    select: { planCode: true },
-  });
-  return shop.planCode;
+/**
+ * `applyStaffPlanLimit` for every shop on one package at once, used when the
+ * super admin changes the package's `maxStaff`. One statement whatever the
+ * number of shops (never a query per shop, so the admin's save can't outgrow
+ * its transaction): each shop's staff are ranked by age, the oldest
+ * `max_staff` switched on, the rest off, and only rows that change are written.
+ * Run it in the transaction that updated the package, so it sees the new limit.
+ */
+export async function applyPackageStaffLimit(
+  db: Tx | PrismaService,
+  packageId: string,
+  now = new Date(),
+): Promise<{ enabled: number; disabled: number }> {
+  const changed = await db.$queryRaw<{ enabled: boolean }[]>`
+    WITH ranked AS (
+      SELECT st.id,
+             row_number() OVER (PARTITION BY st.shop_id ORDER BY st.created_at, st.id)
+               <= p.max_staff AS keep
+      FROM shop_staff st
+      JOIN shops s ON s.id = st.shop_id
+      JOIN packages p ON p.id = s.package_id
+      WHERE s.package_id = ${packageId}::uuid
+    )
+    UPDATE shop_staff t
+    SET disabled_at = CASE WHEN r.keep THEN NULL ELSE ${now} END
+    FROM ranked r
+    WHERE t.id = r.id AND (t.disabled_at IS NULL) <> r.keep
+    RETURNING r.keep AS enabled`;
+  const enabled = changed.filter((r) => r.enabled).length;
+  return { enabled, disabled: changed.length - enabled };
 }
 
-/** Plan.maxStaff for the shop's current plan (admin-editable); defaults if the plan row is missing. */
+/** Package.maxStaff of the shop's package (admin-editable); 0 on Free. */
 async function maxStaffFor(db: Tx | PrismaService, shopId: string): Promise<number> {
-  const code = await shopPlanCode(db, shopId);
-  const plan = await db.plan.findUnique({ where: { code }, select: { maxStaff: true } });
-  return plan?.maxStaff ?? DEFAULT_MAX_STAFF[code];
+  return (await shopPackage(db, shopId)).maxStaff;
 }
 
 /** "Ravi Kumar" → "ravi", "K. Suresh" → "suresh"; names with no Latin letters → "staff". */
@@ -264,14 +283,15 @@ export function usernameFromName(name: string): string {
   return word ? word.slice(0, STAFF_USERNAME_MAX_LENGTH) : 'staff';
 }
 
-function planLimitReached(limit: number, plan: PlanCode): AppError {
+function planLimitReached(pkg: ShopPackage): AppError {
+  const limit = pkg.maxStaff;
   return new AppError(
     ErrorCode.PLAN_LIMIT_REACHED,
     limit === 0
-      ? 'Staff logins need the Basic or Premium plan.'
-      : `Your plan allows ${limit} staff login${limit === 1 ? '' : 's'}. Upgrade or remove one first.`,
+      ? "Your package doesn't include staff logins. Choose a package with a staff login."
+      : `Your package allows ${limit} staff login${limit === 1 ? '' : 's'}. Upgrade or remove one first.`,
     HttpStatus.FORBIDDEN,
-    { resource: 'staff', limit, plan },
+    { resource: 'staff', limit, plan: pkg.planCode, package: pkg.code },
   );
 }
 

@@ -1,13 +1,24 @@
 import { ErrorCode } from '@adsapp/shared';
+import { Prisma } from '../../generated/prisma/client';
 import type { AppError } from '../../common/errors/app-error';
 import type { RateLimitService } from '../../common/rate-limit/rate-limit.service';
 import type { PrismaService } from '../../infra/prisma/prisma.service';
 import { argOf } from '../../testing/mock-args';
 import type { OtpService } from '../auth/otp/otp.service';
 import type { TokenService } from '../auth/tokens/token.service';
+import type { CodeSignupsService } from '../coins/code-signups.service';
 import { ProfileService } from './profile.service';
 
 const PHONE = '+919000000002';
+/** A unique violation as the pg driver adapter reports it. */
+const uniqueViolation = (index: string) =>
+  new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+    code: 'P2002',
+    clientVersion: 'test',
+    meta: {
+      driverAdapterError: { cause: { kind: 'UniqueConstraintViolation', constraint: { index } } },
+    },
+  });
 
 describe('ProfileService (U-18, U-20)', () => {
   let byContact: { id: string; role?: string } | null;
@@ -41,6 +52,13 @@ describe('ProfileService (U-18, U-20)', () => {
     shopStaff: { deleteMany: jest.fn() },
     couponClaim: { updateMany: jest.fn() },
     order: { updateMany: jest.fn() },
+    appointment: { updateMany: jest.fn() },
+    creatorVideo: { deleteMany: jest.fn() },
+    creatorApplication: { updateMany: jest.fn() },
+    creatorCode: { updateMany: jest.fn() },
+    creatorProfile: { updateMany: jest.fn() },
+    coinTransaction: { deleteMany: jest.fn() },
+    codeSignup: { updateMany: jest.fn() },
     $executeRaw: jest.fn(),
   };
   const prisma = { ...db, $transaction: jest.fn((fn: (tx: typeof db) => unknown) => fn(db)) };
@@ -51,11 +69,16 @@ describe('ProfileService (U-18, U-20)', () => {
     verify: jest.fn(),
   };
   const tokens = { revokeAllForUser: jest.fn() };
+  const codeSignups = {
+    creditIfReady: jest.fn().mockResolvedValue(null),
+    afterPhoneVerified: jest.fn(),
+  };
   const service = new ProfileService(
     prisma as unknown as PrismaService,
     otp as unknown as OtpService,
     tokens as unknown as TokenService,
     { consumePerIp: jest.fn() } as unknown as RateLimitService,
+    codeSignups as unknown as CodeSignupsService,
   );
   const errorCode = (p: Promise<unknown>) => p.catch((e: AppError) => e.code);
 
@@ -69,7 +92,7 @@ describe('ProfileService (U-18, U-20)', () => {
   it("won't send a code for a phone or email of another account", async () => {
     byContact = { id: 'someone-else' };
     await expect(
-      errorCode(service.sendContactCode('u1', { channel: 'sms', phone: PHONE }, null)),
+      errorCode(service.sendContactCode('u1', { channel: 'whatsapp', phone: PHONE }, null)),
     ).resolves.toBe(ErrorCode.PHONE_IN_USE);
     await expect(
       errorCode(service.sendContactCode('u1', { channel: 'email', email: 'b@example.com' }, null)),
@@ -95,9 +118,9 @@ describe('ProfileService (U-18, U-20)', () => {
   });
 
   it('changes the phone only after the code sent to the new phone', async () => {
-    await service.verifyContact('u1', { channel: 'sms', phone: PHONE }, '123456');
+    await service.verifyContact('u1', { channel: 'whatsapp', phone: PHONE }, '123456');
     expect(otp.verify).toHaveBeenCalledWith(
-      { purpose: 'contact_change', channel: 'sms', to: PHONE },
+      { purpose: 'contact_change', channel: 'whatsapp', to: PHONE },
       '123456',
     );
     expect(argOf(db.user.update)).toMatchObject({
@@ -106,9 +129,28 @@ describe('ProfileService (U-18, U-20)', () => {
     });
   });
 
+  it('phone-hash race (N6): retries once, the phone is verified and the bonus refused', async () => {
+    codeSignups.creditIfReady
+      .mockRejectedValueOnce(uniqueViolation('code_signups_phone_hash_key'))
+      .mockResolvedValueOnce('refused');
+    await expect(
+      service.verifyContact('u1', { channel: 'whatsapp', phone: PHONE }, '123456'),
+    ).resolves.toMatchObject({ phone: PHONE });
+    expect(prisma.$transaction).toHaveBeenCalledTimes(2);
+    expect(codeSignups.afterPhoneVerified).toHaveBeenCalledWith('u1', 'refused');
+  });
+
+  it("another account's phone (users index) is still PHONE_IN_USE, without a retry", async () => {
+    db.user.update.mockRejectedValueOnce(uniqueViolation('users_phone_key'));
+    await expect(
+      errorCode(service.verifyContact('u1', { channel: 'whatsapp', phone: PHONE }, '123456')),
+    ).resolves.toBe(ErrorCode.PHONE_IN_USE);
+    expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+  });
+
   it('blocks deleting the account of a shop owner', async () => {
     me = { ...me, shop: { id: 's1' } };
-    await expect(errorCode(service.sendDeleteCode('u1', 'sms', null))).resolves.toBe(
+    await expect(errorCode(service.sendDeleteCode('u1', 'whatsapp', null))).resolves.toBe(
       ErrorCode.ACCOUNT_DELETE_BLOCKED,
     );
     expect(otp.send).not.toHaveBeenCalled();
@@ -122,9 +164,9 @@ describe('ProfileService (U-18, U-20)', () => {
   });
 
   it('deletes personal data, keeps an anonymous row and logs out everywhere', async () => {
-    await service.deleteAccount('u1', 'sms', '123456');
+    await service.deleteAccount('u1', 'whatsapp', '123456');
     expect(otp.verify).toHaveBeenCalledWith(
-      { purpose: 'account_delete', channel: 'sms', to: PHONE },
+      { purpose: 'account_delete', channel: 'whatsapp', to: PHONE },
       '123456',
     );
     for (const table of [
@@ -146,6 +188,16 @@ describe('ProfileService (U-18, U-20)', () => {
       where: { userId: 'u1' },
       data: { note: null },
     });
+    // Upcoming tokens are cancelled; every booking loses the name and phone.
+    expect(db.appointment.updateMany).toHaveBeenCalledWith({
+      where: { userId: 'u1' },
+      data: { customerName: 'Deleted user', customerPhone: null },
+    });
+    expect(db.appointment.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ status: 'cancelled' }) as unknown,
+      }),
+    );
     expect(argOf(db.user.update)).toMatchObject({
       data: { name: null, phone: null, email: null, googleSub: null, status: 'deleted' },
     });

@@ -13,7 +13,9 @@ import {
   staffCredentialsSchema,
   staffListSchema,
   staffMemberSchema,
+  uploadConfirmSchema,
   uploadTicketSchema,
+  mediaSchema,
 } from '@adsapp/shared';
 import { createZodDto } from 'nestjs-zod';
 
@@ -25,12 +27,14 @@ export class ShopContactDto extends createZodDto(shopContactSchema) {}
 export class ShopDeliveryDto extends createZodDto(shopDeliverySchema) {}
 export class PublishShopDto extends createZodDto(publishShopSchema) {}
 export class ShopUploadDto extends createZodDto(shopUploadSchema) {}
+export class UploadConfirmDto extends createZodDto(uploadConfirmSchema) {}
 export class AddStaffDto extends createZodDto(addStaffSchema) {}
 
 // Responses (OpenAPI only)
 export class OwnerShopDto extends createZodDto(ownerShopSchema) {}
 export class ShopStatusCardDto extends createZodDto(shopStatusCardSchema) {}
 export class UploadTicketDto extends createZodDto(uploadTicketSchema) {}
+export class MediaDto extends createZodDto(mediaSchema) {}
 export class StaffListDto extends createZodDto(staffListSchema) {}
 export class StaffMemberDto extends createZodDto(staffMemberSchema) {}
 export class StaffCredentialsDto extends createZodDto(staffCredentialsSchema) {}

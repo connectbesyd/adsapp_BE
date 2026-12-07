@@ -14,6 +14,8 @@ import { AppError } from '../../common/errors/app-error';
 import { SettingsService } from '../../common/settings/settings.service';
 import { AlertService } from '../../infra/alerts/alerts.module';
 import { PrismaService } from '../../infra/prisma/prisma.service';
+import type { Prisma } from '../../generated/prisma/client';
+import { eventState } from '../places/places.service';
 import { LocalEventsService } from '../local-events/local-events.service';
 import { NotifierService } from '../notifications/notifier.service';
 import { InvoiceService } from './invoice.service';
@@ -217,7 +219,6 @@ export class EventPaymentsService {
               status: true,
               endsAt: true,
               user: { select: { status: true, canPostEvents: true } },
-              area: { select: { city: { select: { state: true } } } },
             },
           })
         : null;
@@ -230,7 +231,8 @@ export class EventPaymentsService {
           method: remote.method,
           paidAt,
           failureReason: null,
-          placeOfSupply: event?.area?.city.state ?? null,
+          placeOfSupply: event ? await eventState(tx, event.id) : null,
+          buyerName: await posterName(tx, row.user_id),
           invoiceNumber: await this.invoices.nextNumber(tx, paidAt),
         },
       });
@@ -323,4 +325,12 @@ export class EventPaymentsService {
       description,
     };
   }
+}
+
+/** The poster's name as the invoice's buyer, frozen when the payment is paid. */
+async function posterName(tx: Prisma.TransactionClient, userId: string | null): Promise<string> {
+  const user = userId
+    ? await tx.user.findUnique({ where: { id: userId }, select: { name: true } })
+    : null;
+  return user?.name || 'Adsapp customer';
 }

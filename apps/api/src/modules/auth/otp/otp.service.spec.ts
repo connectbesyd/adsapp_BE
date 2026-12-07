@@ -10,9 +10,9 @@ import type { OtpSender } from './otp-sender.service';
 import { OtpService, type OtpTarget, waitText } from './otp.service';
 import { argOf } from '../../../testing/mock-args';
 
-const target: OtpTarget = { purpose: 'login', channel: 'sms', to: '+919000000001' };
-const FAIL_KEY = 'otp:fail:sms:+919000000001';
-const RESEND_KEY = 'otp:resend:sms:+919000000001';
+const target: OtpTarget = { purpose: 'login', channel: 'whatsapp', to: '+919000000001' };
+const FAIL_KEY = 'otp:fail:whatsapp:+919000000001';
+const RESEND_KEY = 'otp:resend:whatsapp:+919000000001';
 
 describe('OtpService', () => {
   const multi = { del: jest.fn(), hset: jest.fn(), expire: jest.fn(), exec: jest.fn() };
@@ -44,7 +44,7 @@ describe('OtpService', () => {
     OTP_SECRET: 'test-otp-secret-123',
     OTP_TEST_PHONES: ['+919000000009'],
     OTP_TEST_CODE: '424242',
-    SMS_DAILY_LIMIT: 10,
+    WHATSAPP_CODE_DAILY_LIMIT: 10,
   };
   const config = { get: (key: string) => settings[key] } as unknown as ConfigService<Env, true>;
   let service: OtpService;
@@ -82,19 +82,22 @@ describe('OtpService', () => {
       expect(stored.attempts).toBe(0);
       expect(stored.hash).toMatch(/^[0-9a-f]{64}$/);
       expect(stored.hash).not.toContain(code);
-      expect(multi.expire).toHaveBeenCalledWith('otp:login:sms:+919000000001', OTP.TTL_SECONDS);
+      expect(multi.expire).toHaveBeenCalledWith(
+        'otp:login:whatsapp:+919000000001',
+        OTP.TTL_SECONDS,
+      );
     });
 
     it('allows 3 sends per 10 minutes and 10 per day for each phone/email', async () => {
       await service.send(target);
-      expect(rateLimit.hit).toHaveBeenCalledWith('otp:send:sms:+919000000001', 3, 600);
-      expect(rateLimit.hit).toHaveBeenCalledWith('otp:send:day:sms:+919000000001', 10, 86400);
+      expect(rateLimit.hit).toHaveBeenCalledWith('otp:send:whatsapp:+919000000001', 3, 600);
+      expect(rateLimit.hit).toHaveBeenCalledWith('otp:send:day:whatsapp:+919000000001', 10, 86400);
     });
 
     it('makes the user wait before each resend: 30 s, 1, 2, then 5 minutes', async () => {
       const waits: number[] = [];
       for (let i = 0; i < 5; i++) {
-        counts['otp:send:sms:+919000000001'] = 0; // only the daily count matters here
+        counts['otp:send:whatsapp:+919000000001'] = 0; // only the daily count matters here
         await service.send(target);
         waits.push(argOf<number>(redis.expire, i, 1));
       }
@@ -113,12 +116,12 @@ describe('OtpService', () => {
     });
 
     it('reports the longer wait when the 10-minute limit is used up', async () => {
-      counts['otp:send:sms:+919000000001'] = 2;
+      counts['otp:send:whatsapp:+919000000001'] = 2;
       await expect(service.send(target)).resolves.toEqual({ expiresIn: 300, resendIn: 600 });
     });
 
     it('does not store or deliver a code over the 10-minute limit', async () => {
-      counts['otp:send:sms:+919000000001'] = 3;
+      counts['otp:send:whatsapp:+919000000001'] = 3;
       await expect(failure(service.send(target))).resolves.toHaveProperty(
         'code',
         ErrorCode.RATE_LIMITED,
@@ -127,17 +130,17 @@ describe('OtpService', () => {
       expect(sender.deliver).not.toHaveBeenCalled();
     });
 
-    it('alerts the team once at 80% of the daily SMS ceiling', async () => {
+    it('alerts the team once at 80% of the daily WhatsApp code ceiling', async () => {
       redis.incr.mockResolvedValue(8);
       await service.send(target);
       expect(alerts.send).toHaveBeenCalledTimes(1);
       expect(sender.deliver).toHaveBeenCalled();
     });
 
-    it('stops SMS past the daily ceiling, alerts once, and keeps email working', async () => {
+    it('stops WhatsApp codes past the daily ceiling, alerts once, and keeps email working', async () => {
       redis.incr.mockResolvedValue(11);
       const error = await failure(service.send(target));
-      expect(error?.code).toBe(ErrorCode.SMS_UNAVAILABLE);
+      expect(error?.code).toBe(ErrorCode.WHATSAPP_UNAVAILABLE);
       expect(alerts.send).toHaveBeenCalledTimes(1);
       expect(sender.deliver).not.toHaveBeenCalled();
       expect(multi.hset).not.toHaveBeenCalled();
@@ -155,7 +158,7 @@ describe('OtpService', () => {
     });
 
     it('stops at 10 codes a day', async () => {
-      counts['otp:send:day:sms:+919000000001'] = 10;
+      counts['otp:send:day:whatsapp:+919000000001'] = 10;
       const error = await failure(service.send(target));
       expect(error?.code).toBe(ErrorCode.RATE_LIMITED);
       expect(error?.details).toEqual({ retryAfter: 86400 });
@@ -177,16 +180,16 @@ describe('OtpService', () => {
 
     it('checks the channel is available before counting a send', async () => {
       sender.assertAvailable.mockImplementationOnce(() => {
-        throw new Error('SMS_UNAVAILABLE');
+        throw new Error('WHATSAPP_UNAVAILABLE');
       });
-      await expect(service.send(target)).rejects.toThrow('SMS_UNAVAILABLE');
+      await expect(service.send(target)).rejects.toThrow('WHATSAPP_UNAVAILABLE');
       expect(rateLimit.hit).not.toHaveBeenCalled();
     });
 
     it('discards the stored code and the resend wait when delivery fails', async () => {
       sender.deliver.mockRejectedValueOnce(new Error('smtp down'));
       await expect(service.send(target)).rejects.toThrow('smtp down');
-      expect(redis.del).toHaveBeenCalledWith('otp:login:sms:+919000000001', RESEND_KEY);
+      expect(redis.del).toHaveBeenCalledWith('otp:login:whatsapp:+919000000001', RESEND_KEY);
     });
   });
 
@@ -214,7 +217,7 @@ describe('OtpService', () => {
     });
 
     it('never stores the known test code', async () => {
-      const testTarget: OtpTarget = { purpose: 'login', channel: 'sms', to: '+919000000009' };
+      const testTarget: OtpTarget = { purpose: 'login', channel: 'whatsapp', to: '+919000000009' };
       await service.send(testTarget);
       await service.sendDecoy(testTarget);
       const [testHash, decoyHash] = [0, 1].map(
@@ -225,9 +228,9 @@ describe('OtpService', () => {
   });
 
   describe('test phones (OTP_TEST_PHONES)', () => {
-    const testTarget: OtpTarget = { purpose: 'login', channel: 'sms', to: '+919000000009' };
+    const testTarget: OtpTarget = { purpose: 'login', channel: 'whatsapp', to: '+919000000009' };
 
-    it('stores the fixed test code without an SMS, limits or the lock', async () => {
+    it('stores the fixed test code without a WhatsApp message, limits or the lock', async () => {
       redis.get.mockResolvedValue('99');
       await service.send(testTarget);
       await service.send(testTarget);
@@ -257,7 +260,7 @@ describe('OtpService', () => {
       const args = (redis.eval.mock.calls[0] as unknown[]).slice(1);
       expect(args).toEqual([
         2,
-        'otp:login:sms:+919000000001',
+        'otp:login:whatsapp:+919000000001',
         FAIL_KEY,
         expect.any(String),
         OTP.MAX_VERIFY_ATTEMPTS,
@@ -312,5 +315,42 @@ describe('OtpService', () => {
     [86400, '24 hours'],
   ])('waitText(%i) → %s', (seconds, text) => {
     expect(waitText(seconds)).toBe(text);
+  });
+  describe('login groups (audit S1)', () => {
+    const contact = 'admin@adsapp.in';
+    const adminLogin: OtpTarget = { purpose: 'admin_login', channel: 'email', to: contact };
+    const publicLogin: OtpTarget = { purpose: 'login', channel: 'email', to: contact };
+
+    it('counts admin login codes apart from public ones', async () => {
+      await service.send(adminLogin);
+      expect(redis.set).toHaveBeenCalledWith(
+        `otp:resend:admin:email:${contact}`,
+        '1',
+        'EX',
+        30,
+        'NX',
+      );
+      expect(rateLimit.hit).toHaveBeenCalledWith(`otp:send:admin:email:${contact}`, 3, 600);
+      expect(rateLimit.hit).toHaveBeenCalledWith(`otp:send:day:admin:email:${contact}`, 10, 86400);
+      expect(redis.get).toHaveBeenCalledWith(`otp:fail:admin:email:${contact}`);
+    });
+
+    it('public sends that used up the day never block the admin login code', async () => {
+      counts[`otp:send:day:email:${contact}`] = OTP.SENDS_PER_DAY;
+      await expect(failure(service.send(publicLogin))).resolves.toHaveProperty(
+        'code',
+        ErrorCode.RATE_LIMITED,
+      );
+      await expect(service.send(adminLogin)).resolves.toEqual({ expiresIn: 300, resendIn: 30 });
+      expect(sender.deliver).toHaveBeenCalledTimes(1);
+    });
+
+    it('wrong public codes never lock the admin login', async () => {
+      redis.eval.mockResolvedValue([1, 4]);
+      await failure(service.verify(publicLogin, '000000'));
+      await failure(service.verify(adminLogin, '000000'));
+      expect(argOf<string>(redis.eval, 0, 3)).toBe(`otp:fail:email:${contact}`);
+      expect(argOf<string>(redis.eval, 1, 3)).toBe(`otp:fail:admin:email:${contact}`);
+    });
   });
 });

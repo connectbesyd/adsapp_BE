@@ -1,6 +1,5 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import {
-  DEFAULT_PLAN_LIMITS,
   deliveryAddonActive,
   deliveryHoursSchema,
   type DeliverySettings,
@@ -46,16 +45,16 @@ export class ShopDeliveryService {
       where: { id: shopId },
       select: deliverySelect,
     });
-    const availableOnPlan = await this.availableOnPlan(shop.planCode);
     const hours = deliveryHoursSchema.safeParse(shop.deliveryHours);
     return {
       addon: {
         active: deliveryAddonActive(shop),
         activeUntil: shop.deliveryAddonUntil?.toISOString() ?? null,
-        availableOnPlan,
+        // Every level has a package with Delivery, so it can always be chosen.
+        availableOnPlan: true,
       },
       enabled: shop.deliveryEnabled,
-      live: shopTakesOrders({ deliveryAddonAllowed: availableOnPlan }, shop),
+      live: shopTakesOrders(shop),
       radiusM: shop.deliveryRadiusM,
       fee: shop.deliveryFee,
       minOrderValue: shop.minOrderValue,
@@ -72,15 +71,12 @@ export class ShopDeliveryService {
       select: deliverySelect,
     });
     if (shop.status === 'suspended') throw shopSuspended();
-    const availableOnPlan = await this.availableOnPlan(shop.planCode);
-    if (!availableOnPlan || !deliveryAddonActive(shop)) {
+    if (!deliveryAddonActive(shop)) {
       throw new AppError(
         ErrorCode.DELIVERY_ADDON_REQUIRED,
-        availableOnPlan
-          ? 'Delivery settings open after you buy the Delivery add-on.'
-          : "The Delivery add-on isn't available on your plan.",
+        'Delivery settings open once your package includes Delivery.',
         HttpStatus.FORBIDDEN,
-        { availableOnPlan },
+        { availableOnPlan: true },
       );
     }
     await this.prisma.shop.update({
@@ -98,13 +94,5 @@ export class ShopDeliveryService {
       },
     });
     return this.get(shopId);
-  }
-
-  private async availableOnPlan(code: 'free' | 'basic' | 'premium'): Promise<boolean> {
-    const plan = await this.prisma.plan.findUnique({
-      where: { code },
-      select: { deliveryAddonAllowed: true },
-    });
-    return (plan ?? DEFAULT_PLAN_LIMITS[code]).deliveryAddonAllowed;
   }
 }

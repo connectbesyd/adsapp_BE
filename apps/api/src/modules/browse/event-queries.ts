@@ -1,5 +1,5 @@
 import { Prisma } from '../../generated/prisma/client';
-import { escapeLike, MAX_CANDIDATES, point, type Point } from './browse-queries';
+import { type CandidateOrder, candidateIds, escapeLike, point, type Point } from './browse-queries';
 
 /** One live event in the circle (U-30), before ranking. */
 export interface EventRow {
@@ -28,18 +28,37 @@ export interface EventRow {
  * Live events that haven't ended, of active accounts, in the circle (rule 1).
  * Search matches the title and the place name. Ranking happens in the service.
  */
-export function eventsQuery(p: Point, radiusM: number, q?: string): Prisma.Sql {
+export function eventsQuery(
+  p: Point,
+  radiusM: number,
+  order: CandidateOrder,
+  q?: string,
+): Prisma.Sql {
   const pattern = q ? `%${escapeLike(q)}%` : null;
+  // Events never get the priority boost.
+  const ranked = candidateIds(
+    Prisma.sql`e.id`,
+    Prisma.sql`
+      FROM local_events e
+      JOIN users u ON u.id = e.user_id
+      WHERE ${LIVE_EVENT}
+        AND ST_DWithin(e.location, ${point(p)}, ${radiusM})
+        ${pattern ? Prisma.sql`AND (e.title ILIKE ${pattern} OR e.place_name ILIKE ${pattern})` : Prisma.empty}`,
+    order,
+    {
+      distance: Prisma.sql`ST_Distance(e.location, ${point(p)})`,
+      likes: Prisma.sql`e.like_count`,
+      liveAt: Prisma.sql`COALESCE(e.went_live_at, e.created_at)`,
+      newest: Prisma.sql`COALESCE(e.went_live_at, e.created_at)`,
+    },
+  );
   return Prisma.sql`
+    WITH ranked AS (${ranked})
     SELECT ${eventColumns(p)}
-    FROM local_events e
+    FROM ranked r
+    JOIN local_events e ON e.id = r.id
     JOIN users u ON u.id = e.user_id
-    LEFT JOIN shops s ON s.id = e.shop_id AND s.status = 'live'
-    WHERE ${LIVE_EVENT}
-      AND ST_DWithin(e.location, ${point(p)}, ${radiusM})
-      ${pattern ? Prisma.sql`AND (e.title ILIKE ${pattern} OR e.place_name ILIKE ${pattern})` : Prisma.empty}
-    ORDER BY distance_m, e.went_live_at DESC
-    LIMIT ${MAX_CANDIDATES}`;
+    LEFT JOIN shops s ON s.id = e.shop_id AND s.status = 'live'`;
 }
 
 /** One live event for its shared page (U-19); distance 0 (no location sent). */

@@ -4,6 +4,7 @@ import { logActivity } from '../../common/activity-log/activity-log';
 import { AppError } from '../../common/errors/app-error';
 import { MailService } from '../../infra/mail/mail.module';
 import { PrismaService } from '../../infra/prisma/prisma.service';
+import { customerMessage } from '../appointments/shop-appointments.service';
 import { NotifierService } from '../notifications/notifier.service';
 
 export type ShopStatusAction = 'pause' | 'suspend' | 'restore';
@@ -16,11 +17,13 @@ export interface StatusActor {
 
 /**
  * Pause, suspend and restore a shop (A-04, A-11). The owner is told in the
- * app and by email (SMS once DLT is approved) with the reason (PRD §7
+ * app and by email with the reason (PRD §7
  * "Messages to the owner"). Restoring makes a published shop live again
  * (the go-live wait is skipped: a manager has just checked it) and announces
  * offers published while it was paused. Paused or suspended shops vanish
- * from browsing at once (only `live` shops are shown).
+ * from browsing at once (only `live` shops are shown). Suspending also
+ * cancels the shop's upcoming appointment tokens and tells the customers, so
+ * nobody turns up at a suspended shop; restoring doesn't bring them back.
  */
 @Injectable()
 export class ShopStatusService {
@@ -78,7 +81,28 @@ export class ShopStatusService {
         after: { status: to, statusReason: action === 'restore' ? null : reason },
         ip: actor.ip ?? null,
       });
-      return { from: shop.status, to };
+      const cancelled =
+        to === 'suspended'
+          ? await tx.appointment.findMany({
+              where: { shopId, status: { in: ['pending', 'confirmed'] }, expectedAt: { gt: now } },
+              include: {
+                session: { select: { startsAt: true, endsAt: true } },
+                shop: { select: { name: true } },
+              },
+            })
+          : [];
+      if (cancelled.length > 0) {
+        await tx.appointment.updateMany({
+          where: { id: { in: cancelled.map((a) => a.id) } },
+          data: {
+            status: 'cancelled',
+            cancelledBy: 'system',
+            statusReason: 'The shop is closed for bookings.',
+            decidedAt: now,
+          },
+        });
+      }
+      return { from: shop.status, to, cancelled };
     });
     if (!result) {
       const current = await this.prisma.shop.findUniqueOrThrow({
@@ -88,6 +112,11 @@ export class ShopStatusService {
       return current.status;
     }
     await this.tellOwner(shopId, action, reason);
+    await this.notifier.notify(
+      result.cancelled
+        .filter((a) => a.userId)
+        .map((a) => customerMessage(a, 'cancelled', 'The shop is closed for bookings.')),
+    );
     if (result.to === 'live') await this.announcePending(shopId, now);
     return result.to;
   }

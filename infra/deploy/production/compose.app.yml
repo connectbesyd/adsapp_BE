@@ -1,0 +1,99 @@
+# Production app Droplet (PRD §13.1): Caddy + API, and the two Next.js apps
+# once their images exist. The database and Valkey are DigitalOcean managed
+# services in the same VPC; the worker runs on its own Droplet
+# (compose.worker.yml). How to deploy: infra/deploy/README.md.
+#
+# Files next to this one on the Droplet (none of them in git):
+#   .env           API_IMAGE, WEB_IMAGE, ADMIN_IMAGE, the three domains,
+#                  MIGRATE_DATABASE_URL (see .env.example)
+#   api.env        the API's environment (see api.env.example)
+#   certs/         origin.pem + origin.key (Cloudflare origin certificate) and
+#                  db-ca.crt (the managed database's CA certificate)
+name: adsapp
+
+services:
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    ports:
+      - '80:80'
+      - '443:443'
+    environment:
+      WEB_DOMAIN: ${WEB_DOMAIN:?set WEB_DOMAIN in .env}
+      API_DOMAIN: ${API_DOMAIN:?set API_DOMAIN in .env}
+      ADMIN_DOMAIN: ${ADMIN_DOMAIN:?set ADMIN_DOMAIN in .env}
+    volumes:
+      - ../Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./certs:/certs:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - api
+
+  api:
+    image: ${API_IMAGE:?set API_IMAGE in .env}
+    restart: unless-stopped
+    # One Node.js process uses one CPU core: run about one per vCPU of the
+    # Droplet. Caddy spreads requests over all of them. API_REPLICAS ×
+    # DB_POOL_MAX + worker pool + 2 must fit the managed pool (README §1).
+    deploy:
+      replicas: ${API_REPLICAS:-2}
+    env_file: api.env
+    volumes:
+      - ./certs/db-ca.crt:/certs/db-ca.crt:ro
+    # Only Caddy talks to the API; no port on the host.
+    expose:
+      - '4000'
+    healthcheck:
+      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1:4000/health']
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    stop_grace_period: 20s
+    logging: &logging
+      driver: json-file
+      options: { max-size: '20m', max-file: '5' }
+
+  # One-off steps, run by deploy.sh (never by `docker compose up`).
+  migrate:
+    image: ${API_IMAGE:?set API_IMAGE in .env}
+    profiles: ['tools']
+    env_file: api.env
+    environment:
+      # A direct connection: Prisma migrations can't run through the
+      # transaction-mode pool the API uses.
+      DATABASE_URL: ${MIGRATE_DATABASE_URL:?set MIGRATE_DATABASE_URL in .env}
+    command: ['node_modules/.bin/prisma', 'migrate', 'deploy']
+    logging: *logging
+
+  seed:
+    image: ${API_IMAGE:?set API_IMAGE in .env}
+    profiles: ['tools']
+    env_file: api.env
+    volumes:
+      - ./certs/db-ca.crt:/certs/db-ca.crt:ro
+    command: ['node', 'dist/cli/seed.js']
+    logging: *logging
+
+  # The Next.js apps come from the frontend repo; started with
+  # `--profile frontend` once WEB_IMAGE and ADMIN_IMAGE are built.
+  web:
+    image: ${WEB_IMAGE:-adsapp-web:missing}
+    profiles: ['frontend']
+    restart: unless-stopped
+    expose:
+      - '3000'
+    logging: *logging
+
+  admin:
+    image: ${ADMIN_IMAGE:-adsapp-admin:missing}
+    profiles: ['frontend']
+    restart: unless-stopped
+    expose:
+      - '3000'
+    logging: *logging
+
+volumes:
+  caddy-data:
+  caddy-config:

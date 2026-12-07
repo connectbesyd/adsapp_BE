@@ -10,6 +10,7 @@ import {
 } from '@adsapp/shared';
 import { AppError } from '../../common/errors/app-error';
 import { PrismaService } from '../../infra/prisma/prisma.service';
+import { shopPackage } from '../billing/shop-package';
 
 interface Window {
   range: number;
@@ -42,11 +43,7 @@ export class InsightsService {
         where: { shopId, date: { gte: day(w.prevFrom), lte: day(w.to) } },
       }),
     ]);
-    const plan = await this.prisma.plan.findUnique({
-      where: { code: shop.planCode },
-      select: { allInsights: true },
-    });
-    const all = plan?.allInsights ?? shop.planCode !== 'free';
+    const all = (await shopPackage(this.prisma, shopId)).allInsights;
     const m = (field: string) => metric(rows, field, w);
     return {
       range,
@@ -58,7 +55,6 @@ export class InsightsService {
         followers: m('newFollowers'),
         visitors: m('visitors'),
         likes: all ? m('likes') : null,
-        shares: all ? m('shares') : null,
         couponClicks: all ? m('couponClicks') : null,
         itemClicks: all ? m('itemClicks') : null,
         buyers: all ? m('buyers') : null,
@@ -87,7 +83,6 @@ export class InsightsService {
       _sum: {
         views: true,
         likes: true,
-        shares: true,
         couponClicks: true,
         claims: true,
         redemptions: true,
@@ -106,7 +101,6 @@ export class InsightsService {
           title: o.title,
           views: s?.views ?? 0,
           likes: s?.likes ?? 0,
-          shares: s?.shares ?? 0,
           couponClicks: s?.couponClicks ?? 0,
           claims: s?.claims ?? 0,
           redemptions: s?.redemptions ?? 0,
@@ -141,7 +135,6 @@ export class InsightsService {
       metrics: {
         views: m('views'),
         likes: m('likes'),
-        shares: m('shares'),
         couponClicks: m('couponClicks'),
         claims: m('claims'),
         redemptions: m('redemptions'),

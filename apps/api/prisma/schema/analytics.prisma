@@ -6,8 +6,6 @@ enum ShopEventType {
   offer_view
   coupon_click
   item_click
-  /// An offer was shared (U-19), sent by the browser.
-  share
   follow
   claim
   redeem
@@ -50,7 +48,6 @@ model ShopDailyStats {
   visitors       Int      @default(0)
   /// New likes on the shop's offers that day (from offer_likes, still standing).
   likes          Int      @default(0)
-  shares         Int      @default(0)
   couponClicks   Int      @default(0) @map("coupon_clicks")
   itemClicks     Int      @default(0) @map("item_clicks")
   claims         Int      @default(0)
@@ -70,7 +67,6 @@ model OfferDailyStats {
   date         DateTime @db.Date
   views        Int      @default(0)
   likes        Int      @default(0)
-  shares       Int      @default(0)
   couponClicks Int      @default(0) @map("coupon_clicks")
   claims       Int      @default(0)
   redemptions  Int      @default(0)

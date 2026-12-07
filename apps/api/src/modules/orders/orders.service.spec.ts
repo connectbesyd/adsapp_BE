@@ -7,6 +7,7 @@ import { argOf } from '../../testing/mock-args';
 import type { EventsService } from '../analytics/events.service';
 import type { NotifierService } from '../notifications/notifier.service';
 import { OrdersService } from './orders.service';
+import type { WhatsappAlertsService } from '../whatsapp/whatsapp-alerts.service';
 
 const DAY = 86_400_000;
 const ITEM_A = '0196f2a0-0000-7000-8000-00000000000a';
@@ -26,7 +27,6 @@ describe('OrdersService (U-16, U-17, rule 6)', () => {
   let created: Record<string, unknown>;
   const db = {
     shop: { findUnique: jest.fn(() => Promise.resolve(shop)), findUniqueOrThrow: jest.fn() },
-    plan: { findUnique: jest.fn().mockResolvedValue({ deliveryAddonAllowed: true }) },
     user: { findUniqueOrThrow: jest.fn(() => Promise.resolve(customer)) },
     item: { findMany: jest.fn(() => Promise.resolve(items)) },
     order: {
@@ -41,12 +41,14 @@ describe('OrdersService (U-16, U-17, rule 6)', () => {
   const prisma = { ...db, $transaction: jest.fn((fn: (tx: typeof db) => unknown) => fn(db)) };
   const notifier = { notify: jest.fn() };
   const events = { record: jest.fn() };
+  const whatsapp = { orderPlaced: jest.fn() };
   const service = new OrdersService(
     prisma as unknown as PrismaService,
     { consume: jest.fn() } as unknown as RateLimitService,
     { publicUrl: (k: string) => k } as unknown as StorageService,
     notifier as unknown as NotifierService,
     events as unknown as EventsService,
+    whatsapp as unknown as WhatsappAlertsService,
   );
   const place = (extra: Record<string, unknown> = {}) =>
     service.place('u1', {
@@ -162,6 +164,8 @@ describe('OrdersService (U-16, U-17, rule 6)', () => {
       'owner1',
       'staff1',
     ]);
+    // And the WhatsApp order alert is queued after the order is saved (S-25).
+    expect(whatsapp.orderPlaced).toHaveBeenCalledWith('o1', expect.any(Date));
     expect(events.record).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'order', refId: 'o1' }),
     );

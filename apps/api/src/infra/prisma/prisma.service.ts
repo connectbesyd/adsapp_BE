@@ -8,7 +8,14 @@ import { type Env } from '../../config/env.schema';
 export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
   constructor(config: ConfigService<Env, true>) {
     super({
-      adapter: new PrismaPg({ connectionString: config.get('DATABASE_URL', { infer: true }) }),
+      // pg's defaults wait forever for a free connection and never stop a slow
+      // query, so one busy page could hang every request (audit P3 / N1).
+      adapter: new PrismaPg({
+        connectionString: config.get('DATABASE_URL', { infer: true }),
+        max: config.get('DB_POOL_MAX', { infer: true }),
+        connectionTimeoutMillis: config.get('DB_CONNECT_TIMEOUT_MS', { infer: true }),
+        statement_timeout: config.get('DB_STATEMENT_TIMEOUT_MS', { infer: true }),
+      }),
     });
   }
 

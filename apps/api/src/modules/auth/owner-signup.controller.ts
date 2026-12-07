@@ -33,7 +33,7 @@ export class OwnerSignupController {
 
   @Post('phone')
   @HttpCode(200)
-  @ApiOperation({ summary: 'Step 1: check the phone and send an SMS OTP' })
+  @ApiOperation({ summary: 'Step 1: check the phone and send a WhatsApp OTP' })
   @ApiOkResponse({ type: OtpSentDto })
   @ApiConflictResponse({ description: 'ALREADY_REGISTERED' })
   async phone(@Body() body: OwnerSignupPhoneDto, @Req() req: Request): Promise<OtpSent> {

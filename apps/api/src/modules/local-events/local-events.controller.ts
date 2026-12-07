@@ -16,12 +16,14 @@ import {
   ApiNoContentResponse,
   ApiOkResponse,
   ApiOperation,
+  ApiServiceUnavailableResponse,
   ApiTags,
   ApiUnprocessableEntityResponse,
 } from '@nestjs/swagger';
 import {
   eventInputSchema,
   eventUploadSchema,
+  type Media,
   type MyEvent,
   type MyEventList,
   myEventListSchema,
@@ -31,6 +33,7 @@ import {
 } from '@adsapp/shared';
 import { createZodDto } from 'nestjs-zod';
 import { CurrentUser, type RequestUser, Roles } from '../auth/decorators';
+import { MediaDto, UploadConfirmDto } from '../shops/shops.dto';
 import { LocalEventsService } from './local-events.service';
 
 class EventInputDto extends createZodDto(eventInputSchema) {}
@@ -56,18 +59,31 @@ export class LocalEventsController {
   @Post('uploads')
   @ApiOperation({
     summary: 'Pre-signed URL for one event photo',
-    description: 'PUT the file there, then send the key in `images` (1 to 3, cover first).',
+    description: 'PUT the file there, then send the key to POST /events/uploads/confirm.',
   })
   @ApiCreatedResponse({ type: UploadTicketDto })
   upload(@CurrentUser() user: RequestUser, @Body() body: EventUploadDto): Promise<UploadTicket> {
     return this.events.upload(user.id, body);
   }
 
+  @Post('uploads/confirm')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Check and prepare an uploaded event photo',
+    description: 'After the PUT. Send the returned key in `images` (1 to 3, cover first).',
+  })
+  @ApiOkResponse({ type: MediaDto })
+  @ApiUnprocessableEntityResponse({ description: 'MEDIA_INVALID { field, reason }' })
+  @ApiServiceUnavailableResponse({ description: 'MEDIA_NOT_READY: try again' })
+  confirmUpload(@CurrentUser() user: RequestUser, @Body() body: UploadConfirmDto): Promise<Media> {
+    return this.events.confirmUpload(user.id, body.key);
+  }
+
   @Post()
   @ApiOperation({
     summary: 'Start an event (saved as a draft until paid)',
     description:
-      'The place must be inside an active area; the event must end within the admin limit (default 30 days). Only you see a draft.',
+      'The place can be anywhere in India (OUTSIDE_SERVICE_AREA otherwise); the event must end within the admin limit (default 30 days). Only you see a draft.',
   })
   @ApiCreatedResponse({ type: MyEventDto })
   @ApiUnprocessableEntityResponse({

@@ -5,6 +5,7 @@ import type { EventPaymentsService } from './event-payments.service';
 import type { RazorpayClient } from './razorpay.client';
 import { RazorpayWebhookService } from './razorpay-webhook.service';
 import type { SubscriptionEventsService } from './subscription-events.service';
+import type { WhatsappRechargeService } from '../whatsapp/whatsapp-recharge.service';
 
 const body = (event: string, payload: Record<string, unknown>) =>
   Buffer.from(JSON.stringify({ event, payload }));
@@ -25,6 +26,7 @@ describe('RazorpayWebhookService (rule 11)', () => {
     markPastDue: jest.fn(),
     markCancelled: jest.fn(),
     markExpired: jest.fn(),
+    markScheduled: jest.fn(),
     recordFailed: jest.fn(),
     recordRefund: jest.fn(),
   };
@@ -33,11 +35,16 @@ describe('RazorpayWebhookService (rule 11)', () => {
     onCaptured: jest.fn().mockResolvedValue(false),
     onFailed: jest.fn().mockResolvedValue(false),
   };
+  const whatsappRecharges = {
+    onCaptured: jest.fn().mockResolvedValue(false),
+    onFailed: jest.fn().mockResolvedValue(false),
+  };
   const service = new RazorpayWebhookService(
     prisma as unknown as PrismaService,
     razorpay as unknown as RazorpayClient,
     events as unknown as SubscriptionEventsService,
     eventPayments as unknown as EventPaymentsService,
+    whatsappRecharges as unknown as WhatsappRechargeService,
   );
   const subscription = {
     entity: { id: 'sub_1', current_start: 1_764_000_000, current_end: 1_766_592_000 },
@@ -102,6 +109,17 @@ describe('RazorpayWebhookService (rule 11)', () => {
     expect(events.markCancelled).toHaveBeenCalledWith('our-sub');
     await service.handle(body('subscription.completed', { subscription }), 'sig', 'evt_4');
     expect(events.markExpired).toHaveBeenCalledWith('our-sub');
+  });
+
+  it('an authorised checkout for a later start is scheduled (B3)', async () => {
+    const later = { entity: { ...subscription.entity, start_at: 1_766_592_000 } };
+    await service.handle(
+      body('subscription.authenticated', { subscription: later }),
+      'sig',
+      'evt_5',
+    );
+    expect(events.markScheduled).toHaveBeenCalledWith('our-sub', new Date(1_766_592_000_000));
+    expect(events.activate).not.toHaveBeenCalled();
   });
 
   it('stores the error and fails, so Razorpay sends it again', async () => {

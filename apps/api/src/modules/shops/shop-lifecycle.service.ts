@@ -16,7 +16,7 @@ const statusSelect = {
   wizardStep: true,
   name: true,
   categoryId: true,
-  areaId: true,
+  pincode: true,
   addressLine: true,
   timings: true,
   whatsapp: true,

@@ -13,6 +13,7 @@ model Follow {
 
   @@id([userId, shopId])
   @@index([shopId, createdAt])
+  @@index([createdAt])
   @@map("follows")
 }
 
@@ -42,6 +43,12 @@ enum NotificationType {
   ticket_reply
   /// Your event went live, was refunded, paused, restored or removed (U-31, A-11b).
   event_update
+  new_appointment
+  appointment_update
+  video_update
+  banner_update
+  creator_update
+  coins_update
   system
 
   @@map("notification_type")
@@ -49,23 +56,25 @@ enum NotificationType {
 
 /// In-app bell (U-13). Push is sent separately to PushSubscription tokens.
 model Notification {
-  id        String           @id @default(uuid(7)) @db.Uuid
-  userId    String           @map("user_id") @db.Uuid
-  type      NotificationType
-  shopId    String?          @map("shop_id") @db.Uuid
-  offerId   String?          @map("offer_id") @db.Uuid
-  orderId   String?          @map("order_id") @db.Uuid
-  title     String
-  body      String
+  id            String           @id @default(uuid(7)) @db.Uuid
+  userId        String           @map("user_id") @db.Uuid
+  type          NotificationType
+  shopId        String?          @map("shop_id") @db.Uuid
+  offerId       String?          @map("offer_id") @db.Uuid
+  orderId       String?          @map("order_id") @db.Uuid
+  appointmentId String?          @map("appointment_id") @db.Uuid
+  title         String
+  body          String
   /// Deep link target, e.g. /s/<slug>/offers/<id>.
-  link      String?
-  readAt    DateTime?        @map("read_at") @db.Timestamptz(3)
-  createdAt DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  link          String?
+  readAt        DateTime?        @map("read_at") @db.Timestamptz(3)
+  createdAt     DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  user  User   @relation(fields: [userId], references: [id], onDelete: Cascade)
-  shop  Shop?  @relation(fields: [shopId], references: [id], onDelete: Cascade)
-  offer Offer? @relation(fields: [offerId], references: [id], onDelete: Cascade)
-  order Order? @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  shop        Shop?        @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  offer       Offer?       @relation(fields: [offerId], references: [id], onDelete: Cascade)
+  order       Order?       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  appointment Appointment? @relation(fields: [appointmentId], references: [id], onDelete: Cascade)
 
   @@index([userId, createdAt(sort: Desc)])
   @@index([userId, readAt])
@@ -112,15 +121,17 @@ model Order {
   createdAt       DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  shop          Shop               @relation(fields: [shopId], references: [id])
-  user          User               @relation(fields: [userId], references: [id])
-  address       Address?           @relation(fields: [addressId], references: [id], onDelete: SetNull)
-  items         OrderItem[]
-  events        OrderStatusEvent[]
-  notifications Notification[]
+  shop             Shop               @relation(fields: [shopId], references: [id])
+  user             User               @relation(fields: [userId], references: [id])
+  address          Address?           @relation(fields: [addressId], references: [id], onDelete: SetNull)
+  items            OrderItem[]
+  events           OrderStatusEvent[]
+  notifications    Notification[]
+  whatsappMessages WhatsappMessage[]
 
   @@index([shopId, status, createdAt])
   @@index([userId, createdAt])
+  @@index([createdAt])
   @@map("orders")
 }
 
@@ -154,6 +165,8 @@ model OrderStatusEvent {
   actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
 
   @@index([orderId, createdAt])
+  /// Plus a partial index on created_at for delivered events (rollup, P5):
+  /// SQL-only, migration 20261206150000.
   @@map("order_status_events")
 }
 
@@ -164,6 +177,10 @@ enum ReportTargetType {
   item
   /// A local event (U-33); event reports have no shop.
   event
+  /// A video (U-27); no shop.
+  video
+  /// A shop's reel request (CR-14); carries the shop.
+  reel_request
 
   @@map("report_target_type")
 }
@@ -179,6 +196,11 @@ enum ReportReason {
   spam
   misleading
   wrong_place_or_date
+  /// Video reasons (U-27)
+  not_my_video
+  copyright
+  /// Reel request reasons (CR-14)
+  unsafe_work
   other
 
   @@map("report_reason")

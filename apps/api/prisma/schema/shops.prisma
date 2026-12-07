@@ -14,7 +14,6 @@ enum ShopStatus {
 model Shop {
   id                 String                                @id @default(uuid(7)) @db.Uuid
   ownerId            String                                @unique @map("owner_id") @db.Uuid
-  areaId             String?                               @map("area_id") @db.Uuid
   categoryId         String?                               @map("category_id") @db.Uuid
   name               String
   /// Public URL segment for share links (U-19).
@@ -27,7 +26,10 @@ model Shop {
   location           Unsupported("geography(Point,4326)")?
   addressLine        String?                               @map("address_line")
   landmark           String?
+  /// Required with the location; one of India Post's pincodes (`pincodes`). Makes the shop part of that place.
   pincode            String?
+  /// The pin is far from the other live shops of this pincode (hourly places job): a typo or a wrong pin.
+  pincodeSuspect     Boolean                               @default(false) @map("pincode_suspect")
   /// { mon: [{ open: "09:00", close: "21:00" }], …, holidays: ["sun"] } — validated by zod.
   timings            Json?
   whatsapp           String?
@@ -39,12 +41,18 @@ model Shop {
   termsAcceptedAt    DateTime?                             @map("terms_accepted_at") @db.Timestamptz(3)
   publishedAt        DateTime?                             @map("published_at") @db.Timestamptz(3)
   wentLiveAt         DateTime?                             @map("went_live_at") @db.Timestamptz(3)
-  /// Current effective plan; kept in sync with Subscription by the billing module.
+  /// Current plan level; kept in sync with Subscription by the billing module.
   planCode           PlanCode                              @default(free) @map("plan_code")
+  /// The package being paid for, whose limits apply (A-09); null = Free.
+  /// Set only by billing (BillingSyncService).
+  packageId          String?                               @map("package_id") @db.Uuid
   /// Orders are home delivery only, and only with the Delivery add-on: it is
   /// active while this is in the future (set by billing). Without it the
   /// settings below are kept but paused, and items are hidden.
   deliveryAddonUntil DateTime?                             @map("delivery_addon_until") @db.Timestamptz(3)
+  /// The package includes Appointments (the token system) until then; set
+  /// only by billing. Tokens already given out stay valid after it ends.
+  appointmentsUntil  DateTime?                             @map("appointments_until") @db.Timestamptz(3)
   /// The owner's switch; delivery is live only while the add-on is active too.
   deliveryEnabled    Boolean                               @default(false) @map("delivery_enabled")
   deliveryRadiusM    Int?                                  @map("delivery_radius_m")
@@ -63,7 +71,7 @@ model Shop {
 
   owner         User             @relation(fields: [ownerId], references: [id])
   staff         ShopStaff[]
-  area          Area?            @relation(fields: [areaId], references: [id])
+  package       Package?         @relation(fields: [packageId], references: [id], onDelete: SetNull)
   category      Category?        @relation(fields: [categoryId], references: [id])
   items         Item[]
   offers        Offer[]
@@ -82,9 +90,18 @@ model Shop {
   /// Local events the owner tagged to this shop (U-30).
   localEvents   LocalEvent[]
 
+  appointmentSettings AppointmentSettings?
+  appointmentSessions AppointmentSession[]
+  appointments        Appointment[]
+  videos              CreatorVideo[]
+  reelRequests        ReelRequest[]
+  whatsappAlerts      ShopWhatsapp?
+  whatsappCredits     WhatsappCreditEntry[]
+  whatsappMessages    WhatsappMessage[]
+
   @@index([location], type: Gist)
   @@index([status, categoryId])
-  @@index([areaId, status])
+  @@index([pincode, status])
   @@index([createdAt])
   @@map("shops")
 }
@@ -288,5 +305,8 @@ model CouponClaim {
   @@unique([couponId, userId])
   @@index([userId, status])
   @@index([shopId, redeemedAt])
+  /// The 15-minute rollup reads claims by time (P5). The partial index on
+  /// redeemed_at (redeemed rows only) is SQL-only: migration 20261206150000.
+  @@index([createdAt])
   @@map("coupon_claims")
 }

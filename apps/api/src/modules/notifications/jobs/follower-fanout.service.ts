@@ -9,6 +9,7 @@ import {
   type FanoutMessage,
   type NotifyFollowersJobData,
 } from '../notification-jobs';
+import { shopPackage } from '../../billing/shop-package';
 import { NotifierService } from '../notifier.service';
 
 /** What the job needs from BullMQ: its data, and a way to save progress. */
@@ -121,13 +122,9 @@ export class FollowerFanoutService {
     }
     if (offer.shop.status !== 'live') return { skipped: 'shop not live' };
 
-    const plan = await this.prisma.plan.findUnique({
-      where: { code: offer.shop.planCode },
-      select: { notifyFollowers: true },
-    });
-    // Paid plans notify followers unless the plan row says otherwise (A-09).
-    if (!(plan?.notifyFollowers ?? offer.shop.planCode !== 'free')) {
-      return { skipped: 'plan does not notify followers' };
+    // The shop's package says whether followers are told (A-09).
+    if (!(await shopPackage(this.prisma, offer.shop.id)).notifyFollowers) {
+      return { skipped: 'package does not notify followers' };
     }
 
     const couponLive = !!offer.coupon?.isActive && offer.coupon.expiresAt > now;

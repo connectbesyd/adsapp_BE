@@ -30,7 +30,7 @@ export class AdminAuthController {
   @ApiOperation({ summary: 'Step 1: email + password; emails an OTP' })
   @ApiOkResponse({ type: AdminChallengeDto })
   login(@Body() body: AdminLoginDto, @Req() req: Request): Promise<AdminChallenge> {
-    return this.adminAuth.login(body.email, body.password, clientInfo(req));
+    return this.adminAuth.login(body.email, body.password, clientInfo(req), body.captchaToken);
   }
 
   @Post('login/verify')

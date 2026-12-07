@@ -16,6 +16,14 @@ export const QueueName = {
   BILLING: 'billing',
   /** Housekeeping: activity log kept 1 year, expired sessions. */
   MAINTENANCE: 'maintenance',
+  /** Appointments: expire unanswered bookings, the 7 AM day alert. */
+  APPOINTMENTS: 'appointments',
+  /** Creator points and spike alerts, screenshot clean-up, the daily video re-check. */
+  CREATORS: 'creators',
+  /** WhatsApp order alerts to shops (S-25): send with retries. */
+  WHATSAPP: 'whatsapp',
+  /** Uploaded images: check, strip, WebP sizes (on confirm); the daily sweep of unused files. */
+  MEDIA: 'media',
 } as const;
 
 export type QueueName = (typeof QueueName)[keyof typeof QueueName];
@@ -87,6 +95,8 @@ export const ShopPermission = {
   /** Offer items, offers and coupons. */
   MANAGE_CATALOG: 'shop.catalog',
   HANDLE_ORDERS: 'shop.orders',
+  /** The token board: sessions, approvals, walk-ins, closing a day. */
+  HANDLE_APPOINTMENTS: 'shop.appointments',
   REDEEM_COUPONS: 'shop.redeem',
   VIEW_INSIGHTS: 'shop.insights',
   /** Plan, subscription, Delivery add-on, payments and invoices. */
@@ -104,6 +114,7 @@ export const STAFF_PERMISSIONS: readonly ShopPermission[] = [
   ShopPermission.MANAGE_CATALOG,
   ShopPermission.HANDLE_ORDERS,
   ShopPermission.REDEEM_COUPONS,
+  ShopPermission.HANDLE_APPOINTMENTS,
 ];
 
 /**

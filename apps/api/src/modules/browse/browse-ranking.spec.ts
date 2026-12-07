@@ -7,7 +7,8 @@ describe('browse ranking (rule 1, PRD §4 priority ranking)', () => {
   const row = (id: string, distance_m: number, plan_code = 'basic', at = 0) => ({
     id,
     distance_m,
-    plan_code,
+    // Priority ranking is a package flag; on by default only for Premium packages.
+    priority: plan_code === 'premium',
     at: new Date(at),
   });
 

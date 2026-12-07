@@ -1,4 +1,13 @@
-import { Controller, Get, Header, Param, ParseUUIDPipe, Query, Res } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Header,
+  Param,
+  ParseUUIDPipe,
+  Query,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type {
   BannerList,
@@ -27,6 +36,7 @@ import {
 import { BrowseService } from './browse.service';
 import { EventsBrowseService } from './events-browse.service';
 import { PublicShopService } from './public-shop.service';
+import { BrowseRateLimitGuard } from '../../common/rate-limit/browse-rate-limit.guard';
 
 /**
  * Guest browsing (U-04 – U-10, U-19). No login; the location in the query is
@@ -34,6 +44,7 @@ import { PublicShopService } from './public-shop.service';
  */
 @ApiTags('browse')
 @Controller('browse')
+@UseGuards(BrowseRateLimitGuard)
 export class BrowseController {
   constructor(
     private readonly browse: BrowseService,

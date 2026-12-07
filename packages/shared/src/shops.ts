@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { phoneSchema } from './auth';
 import { ShopStatus } from './enums';
+import { pincodeSchema, placeRefSchema } from './places';
+import { PLAN_CODES } from './plans';
 
 /**
  * Shop registration wizard, status card, uploads and staff (S-02, S-03, S-18).
@@ -82,6 +84,8 @@ export const ShopMediaKind = {
   ITEM: 'item',
   /** Offer poster (S-08). */
   POSTER: 'poster',
+  /** Area banner for the home feed (U-04), Premium only; 1600 × 600. */
+  AREA_BANNER: 'area_banner',
 } as const;
 export type ShopMediaKind = (typeof ShopMediaKind)[keyof typeof ShopMediaKind];
 
@@ -106,7 +110,10 @@ export const catalogUploadSchema = shopUploadSchema.extend({
 export type CatalogUploadInput = z.input<typeof catalogUploadSchema>;
 
 export const uploadTicketSchema = z.object({
-  /** Save this key in the shop field once the PUT succeeds. */
+  /**
+   * Where the file goes (private, `private/incoming/…`). Once the PUT succeeds,
+   * send this key to the matching `…/uploads/confirm`; save the key it returns.
+   */
   key: z.string(),
   /** PUT the file here with the headers below. */
   uploadUrl: z.string(),
@@ -128,17 +135,17 @@ export const shopBasicsSchema = z.object({
 });
 export type ShopBasicsInput = z.input<typeof shopBasicsSchema>;
 
-/** Step 2 — the area is assigned on the server from the pin. */
+/**
+ * Step 2 — the pin (anywhere in India) and the address. The pincode is
+ * required and must be a real one (India Post directory); it makes the shop
+ * part of that place.
+ */
 export const shopLocationSchema = z.object({
   lat: z.number().min(-90).max(90),
   lng: z.number().min(-180).max(180),
   addressLine: z.string().trim().min(5).max(200),
   landmark: z.string().trim().max(100).nullish(),
-  pincode: z
-    .string()
-    .trim()
-    .regex(/^[1-9]\d{5}$/, 'Enter a 6-digit PIN code')
-    .nullish(),
+  pincode: pincodeSchema,
 });
 export type ShopLocationInput = z.input<typeof shopLocationSchema>;
 
@@ -173,7 +180,12 @@ export const publishShopSchema = z.object({
 
 // ─── Responses ──────────────────────────────────────────────────────
 
-export const mediaSchema = z.object({ key: z.string(), url: z.string() });
+/** The WebP sizes of an image (see IMAGE_PROFILES); older images have the same URL in each. */
+export const imageSizesSchema = z.object({ sm: z.string(), md: z.string(), lg: z.string() });
+export type ImageSizes = z.infer<typeof imageSizesSchema>;
+
+/** A stored image: `url` is the medium size; pick from `sizes` for thumbnails or full screen. */
+export const mediaSchema = z.object({ key: z.string(), url: z.string(), sizes: imageSizesSchema });
 export type Media = z.infer<typeof mediaSchema>;
 
 export const categorySchema = z.object({
@@ -216,7 +228,8 @@ export const ownerShopSchema = z.object({
   name: z.string(),
   description: z.string().nullable(),
   category: categorySchema.nullable(),
-  area: z.object({ id: z.string(), name: z.string() }).nullable(),
+  /** The shop's pincode with its names; null until the location is saved. */
+  place: placeRefSchema.nullable(),
   logo: mediaSchema.nullable(),
   signboardPhoto: mediaSchema.nullable(),
   bannerImage: mediaSchema.nullable(),
@@ -228,7 +241,7 @@ export const ownerShopSchema = z.object({
   timings: shopTimingsSchema.nullable(),
   whatsapp: z.string().nullable(),
   landline: z.string().nullable(),
-  planCode: z.enum(['free', 'basic', 'premium']),
+  planCode: z.enum(PLAN_CODES),
   /** The Delivery add-on is bought and not expired. Details: GET /shop/delivery. */
   deliveryAddonActive: z.boolean(),
   /** Customers can order: add-on active and delivery switched on. */

@@ -1,0 +1,144 @@
+// WhatsApp order alerts (S-25, decided 6 Dec 2026): when a customer orders,
+// the shop gets a WhatsApp message from Adsapp's business number, paid with
+// credits (1 message = 1 credit). Packages with Delivery give a monthly
+// allowance (Package.whatsappCreditsMonthly, India calendar month, unused
+// ones lapse); the owner buys more in packs (Razorpay one-time payment), and
+// those never expire. Plan credits are used first.
+
+enum WhatsappCreditKind {
+  /// A pack bought by the owner.
+  recharge
+  /// One alert sent (or queued).
+  message
+  /// WhatsApp couldn't deliver it: the credit comes back.
+  refund
+  /// The super admin added or took credits (A-09), with a reason.
+  adjustment
+
+  @@map("whatsapp_credit_kind")
+}
+
+enum WhatsappCreditSource {
+  /// This month's package allowance.
+  plan
+  /// Bought credits (packs, adjustments).
+  paid
+
+  @@map("whatsapp_credit_source")
+}
+
+enum WhatsappMessageKind {
+  order_alert
+
+  @@map("whatsapp_message_kind")
+}
+
+enum WhatsappMessageStatus {
+  queued
+  sent
+  delivered
+  read
+  failed
+  /// Not sent: no credits left.
+  skipped
+
+  @@map("whatsapp_message_status")
+}
+
+/// A shop's WhatsApp alert settings and credit balance (one row per shop, made on first use).
+model ShopWhatsapp {
+  shopId      String    @id @map("shop_id") @db.Uuid
+  /// The owner's switch; alerts go out only with a verified number.
+  enabled     Boolean   @default(false)
+  /// E.164 number that gets the alerts, set only after its WhatsApp code was entered.
+  alertNumber String?   @map("alert_number")
+  verifiedAt  DateTime? @map("verified_at") @db.Timestamptz(3)
+  /// Bought credits; never expire. Never below 0 (DB check).
+  paidCredits Int       @default(0) @map("paid_credits")
+  /// India month ("2026-12") that planUsed counts for; another month starts again at 0.
+  planMonth   String?   @map("plan_month")
+  /// Package credits used in planMonth.
+  planUsed    Int       @default(0) @map("plan_used")
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  @@map("shop_whatsapp")
+}
+
+/// Every change to a shop's credits (the history the owner sees).
+model WhatsappCreditEntry {
+  id               String               @id @default(uuid(7)) @db.Uuid
+  shopId           String               @map("shop_id") @db.Uuid
+  kind             WhatsappCreditKind
+  source           WhatsappCreditSource
+  /// +n added, -1 a message.
+  credits          Int
+  /// Bought credits left after this entry.
+  paidBalanceAfter Int                  @map("paid_balance_after")
+  orderId          String?              @map("order_id") @db.Uuid
+  paymentId        String?              @map("payment_id") @db.Uuid
+  messageId        String?              @map("message_id") @db.Uuid
+  /// The admin who adjusted.
+  actorId          String?              @map("actor_id") @db.Uuid
+  note             String?
+  createdAt        DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  @@index([shopId, createdAt])
+  @@map("whatsapp_credit_entries")
+}
+
+/// One WhatsApp message to a shop. The text is built from the order when it
+/// is sent, so customer details are never stored here.
+model WhatsappMessage {
+  id                String                @id @default(uuid(7)) @db.Uuid
+  shopId            String                @map("shop_id") @db.Uuid
+  orderId           String?               @map("order_id") @db.Uuid
+  kind              WhatsappMessageKind
+  /// The shop's alert number when it was queued.
+  toNumber          String                @map("to_number")
+  status            WhatsappMessageStatus @default(queued)
+  /// Where its credit came from (null when skipped), for the refund.
+  creditSource      WhatsappCreditSource? @map("credit_source")
+  /// India month of a plan credit: a refund after the month ended gives nothing back.
+  creditMonth       String?               @map("credit_month")
+  /// WhatsApp's message id ("wamid…"), for delivery updates.
+  providerMessageId String?               @unique @map("provider_message_id")
+  error             String?
+  sentAt            DateTime?             @map("sent_at") @db.Timestamptz(3)
+  deliveredAt       DateTime?             @map("delivered_at") @db.Timestamptz(3)
+  readAt            DateTime?             @map("read_at") @db.Timestamptz(3)
+  failedAt          DateTime?             @map("failed_at") @db.Timestamptz(3)
+  createdAt         DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  shop  Shop   @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  order Order? @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  /// One alert per order: a repeat never sends or charges twice.
+  @@unique([orderId, kind])
+  @@index([shopId, createdAt])
+  @@index([status, createdAt])
+  @@map("whatsapp_messages")
+}
+
+/// Credit packs the owner can buy (super admin sets them, A-09). Price 0 = not on sale.
+model WhatsappPack {
+  id        String   @id @default(uuid(7)) @db.Uuid
+  code      String   @unique
+  name      String
+  credits   Int
+  /// Excl. GST, paise.
+  price     Int      @default(0)
+  isActive  Boolean  @default(true) @map("is_active")
+  sortOrder Int      @default(0) @map("sort_order")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  payments Payment[]
+
+  @@map("whatsapp_packs")
+}

@@ -8,6 +8,7 @@ import {
   orderAddressSchema,
   type ShopOrder,
   type ShopOrderSummary,
+  type Media as SharedMedia,
 } from '@adsapp/shared';
 import { z } from 'zod';
 import type { Prisma } from '../../generated/prisma/client';
@@ -36,7 +37,7 @@ export const orderListInclude = {
 
 export type OrderListRow = Prisma.OrderGetPayload<{ include: typeof orderListInclude }>;
 
-type Media = (key: string | null) => { key: string; url: string } | null;
+type Media = (key: string | null) => SharedMedia | null;
 
 export function parseSnapshot(value: unknown): AddressSnapshot | null {
   const parsed = addressSnapshotSchema.safeParse(value);

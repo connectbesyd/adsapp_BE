@@ -210,7 +210,7 @@ export class ClaimsService {
   ): WalletCoupon {
     const offer = row.coupon.offer;
     const timings = shopTimingsSchema.safeParse(row.shop.timings);
-    const url = (k: string | null) => (k ? { key: k, url: this.storage.publicUrl(k) } : null);
+    const url = (k: string | null) => (k ? this.storage.media(k) : null);
     return {
       claimId: row.id,
       code: row.code,

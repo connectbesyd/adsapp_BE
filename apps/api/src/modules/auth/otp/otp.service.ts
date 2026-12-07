@@ -11,9 +11,15 @@ import { REDIS } from '../../../infra/redis/redis.module';
 import { OTP } from '../auth.constants';
 import { OtpSender } from './otp-sender.service';
 
-export type OtpChannel = 'sms' | 'email';
+/** `whatsapp`: every phone code (there is no SMS); `email`: SMTP. */
+export type OtpChannel = 'email' | 'whatsapp';
 export type OtpPurpose =
-  'login' | 'owner_signup' | 'admin_login' | 'contact_change' | 'account_delete';
+  | 'login'
+  | 'owner_signup'
+  | 'admin_login'
+  | 'contact_change'
+  | 'account_delete'
+  | 'whatsapp_number';
 
 export interface OtpTarget {
   purpose: OtpPurpose;
@@ -62,14 +68,15 @@ return { 1, max - attempts }
 /**
  * One-time codes (CLAUDE.md rule 12): 6 digits, 5-minute TTL, stored only as an
  * HMAC in Valkey, max 5 wrong tries per code. Sending a new code replaces the
- * previous one. Per phone/email, across purposes:
+ * previous one. Per phone/email and login group (`otpGroup`: admin login on
+ * its own, every other purpose together):
  * - a wait before each resend (30 s, 1, 2, then 5 minutes),
  * - max 3 sends per 10 minutes and 10 per day,
  * - 10 wrong codes in 1 hour lock OTP for that phone/email until the hour
  *   ends (OTP_LOCKED: nothing is sent or checked); a correct code clears the count.
- * All SMS codes together are capped per day (SMS_DAILY_LIMIT) with a Discord alert.
- * Test phones (OTP_TEST_PHONES, not in production) always get OTP_TEST_CODE,
- * without SMS, limits or the lock.
+ * All WhatsApp codes together are capped per day (WHATSAPP_CODE_DAILY_LIMIT)
+ * with a Discord alert. Test phones (OTP_TEST_PHONES, not in production)
+ * always get OTP_TEST_CODE, without a message, limits or the lock.
  */
 @Injectable()
 export class OtpService {
@@ -77,7 +84,7 @@ export class OtpService {
   /** OTP_TEST_PHONES → OTP_TEST_CODE (never set in production; see env.schema). */
   private readonly testPhones: ReadonlySet<string>;
   private readonly testCode: string;
-  private readonly smsDailyLimit: number;
+  private readonly codeDailyLimit: number;
 
   constructor(
     @Inject(REDIS) private readonly redis: Redis,
@@ -86,7 +93,7 @@ export class OtpService {
     private readonly alerts: AlertService,
     config: ConfigService<Env, true>,
   ) {
-    this.smsDailyLimit = config.get('SMS_DAILY_LIMIT', { infer: true });
+    this.codeDailyLimit = config.get('WHATSAPP_CODE_DAILY_LIMIT', { infer: true });
     this.secret = config.get('OTP_SECRET', { infer: true });
     this.testPhones = new Set(config.get('OTP_TEST_PHONES', { infer: true }));
     this.testCode = config.get('OTP_TEST_CODE', { infer: true });
@@ -117,7 +124,7 @@ export class OtpService {
     this.sender.assertAvailable(target.channel);
     await this.assertNotLocked(target);
     const resendIn = await this.countSend(target);
-    if (target.channel === 'sms') await this.takeSmsBudget(target);
+    if (target.channel === 'whatsapp') await this.takeWhatsappBudget(target);
 
     const code = randomInt(0, 10 ** OTP.LENGTH)
       .toString()
@@ -181,32 +188,34 @@ export class OtpService {
   }
 
   /**
-   * One count for every SMS code of the day (India time), whoever asks for it.
-   * It stops SMS pumping (thousands of numbers, each within its own limits)
-   * from running up the MSG91 bill. The team is alerted once at 80% and once
-   * at the ceiling; past it SMS is refused until midnight (email still works).
-   * Counted after the per-contact checks, so one contact can't burn the budget.
+   * One count for every WhatsApp code of the day (India time), whoever asks
+   * for it. It stops code pumping (thousands of numbers, each within its own
+   * limits) from running up the Meta bill. Kept apart from the order-alert
+   * ceiling (WHATSAPP_DAILY_LIMIT) so a flood of codes never stops shops'
+   * paid alerts. The team is alerted once at 80% and once at the ceiling; past
+   * it phone codes are refused until midnight (email still works). Counted
+   * after the per-contact checks, so one contact can't burn the budget.
    */
-  private async takeSmsBudget(target: OtpTarget): Promise<void> {
-    const key = `sms:day:${indiaDate()}`;
+  private async takeWhatsappBudget(target: OtpTarget): Promise<void> {
+    const key = `whatsapp:codes:day:${indiaDate()}`;
     const count = await this.redis.incr(key);
     if (count === 1) await this.redis.expire(key, 2 * OTP.DAY_SECONDS);
-    const limit = this.smsDailyLimit;
+    const limit = this.codeDailyLimit;
 
     if (count === Math.ceil(limit * 0.8)) {
-      void this.alerts.send(`SMS codes today: ${count} of ${limit} (80%). Check for abuse.`);
+      void this.alerts.send(`WhatsApp codes today: ${count} of ${limit} (80%). Check for abuse.`);
     }
     if (count > limit) {
       if (count === limit + 1) {
         void this.alerts.send(
-          `SMS daily ceiling of ${limit} reached. SMS codes are stopped until midnight (India); email codes still work.`,
+          `WhatsApp code ceiling of ${limit} reached. Phone codes are stopped until midnight (India); email codes still work.`,
         );
       }
       // Nothing was sent: let this contact try again later without the resend wait.
       await this.redis.del(resendKey(target));
       throw new AppError(
-        ErrorCode.SMS_UNAVAILABLE,
-        'SMS codes are busy right now. Please try again later or use your email address.',
+        ErrorCode.WHATSAPP_UNAVAILABLE,
+        'WhatsApp codes are busy right now. Please try again later.',
         HttpStatus.SERVICE_UNAVAILABLE,
       );
     }
@@ -217,8 +226,8 @@ export class OtpService {
    * the next send.
    */
   private async countSend(target: OtpTarget): Promise<number> {
-    const { channel, to } = target;
     const waitKey = resendKey(target);
+    const scope = contactScope(target);
     // Claims the slot atomically so parallel requests can't both pass the wait.
     const claimed = await this.redis.set(waitKey, '1', 'EX', OTP.RESEND_WAIT_SECONDS[0], 'NX');
     if (!claimed) {
@@ -227,7 +236,7 @@ export class OtpService {
     }
 
     const burst = await this.rateLimit.hit(
-      `otp:send:${channel}:${to}`,
+      `otp:send:${scope}`,
       OTP.SENDS_PER_IDENTIFIER,
       OTP.SEND_WINDOW_SECONDS,
     );
@@ -235,7 +244,7 @@ export class OtpService {
       throw rateLimited(burst.retryAfter, 'Too many codes requested. Try again in a few minutes.');
     }
     const day = await this.rateLimit.hit(
-      `otp:send:day:${channel}:${to}`,
+      `otp:send:day:${scope}`,
       OTP.SENDS_PER_DAY,
       OTP.DAY_SECONDS,
     );
@@ -265,7 +274,7 @@ export class OtpService {
   }
 
   private isTestPhone(target: OtpTarget): boolean {
-    return target.channel === 'sms' && this.testPhones.has(target.to);
+    return target.channel === 'whatsapp' && this.testPhones.has(target.to);
   }
 
   private key({ purpose, channel, to }: OtpTarget): string {
@@ -280,13 +289,30 @@ export class OtpService {
   }
 }
 
-/** Wrong codes for this phone/email, across all codes and purposes. */
-function failKey({ channel, to }: OtpTarget): string {
-  return `otp:fail:${channel}:${to}`;
+/**
+ * Login groups with their own send limits, resend wait and wrong-code lock
+ * (audit S1). Codes sent through the public forms (login, owner sign-up,
+ * contact change, account deletion) never use up or lock an admin's login
+ * codes, even when someone types an admin's email there.
+ */
+export type OtpGroup = 'public' | 'admin';
+
+export function otpGroup(purpose: OtpPurpose): OtpGroup {
+  return purpose === 'admin_login' ? 'admin' : 'public';
 }
 
-function resendKey({ channel, to }: OtpTarget): string {
-  return `otp:resend:${channel}:${to}`;
+/** Key part shared by a contact's counters inside one login group. */
+function contactScope({ purpose, channel, to }: OtpTarget): string {
+  return otpGroup(purpose) === 'admin' ? `admin:${channel}:${to}` : `${channel}:${to}`;
+}
+
+/** Wrong codes for this phone/email in its login group, across all its codes. */
+function failKey(target: OtpTarget): string {
+  return `otp:fail:${contactScope(target)}`;
+}
+
+function resendKey(target: OtpTarget): string {
+  return `otp:resend:${contactScope(target)}`;
 }
 
 function otpLocked(ttl: number): AppError {

@@ -10,20 +10,8 @@ const addonValid = () => new Date(Date.now() + 30 * day);
 
 describe('Store items only for shops that take delivery orders (S-06)', () => {
   let shop: { planCode: string; deliveryAddonUntil: Date | null; deliveryEnabled: boolean };
-  let deliveryAddonAllowed: boolean;
   const db = {
     shop: { findUniqueOrThrow: jest.fn(() => Promise.resolve(shop)) },
-    plan: {
-      findUnique: jest.fn(() =>
-        Promise.resolve({
-          deliveryAddonAllowed,
-          maxOffers: 20,
-          maxCoupons: 3,
-          maxBanners: 0,
-          maxStaff: 1,
-        }),
-      ),
-    },
     item: {
       create: jest.fn().mockResolvedValue({
         id: 'i1',
@@ -48,8 +36,8 @@ describe('Store items only for shops that take delivery orders (S-06)', () => {
   };
   const prisma = { ...db, $transaction: jest.fn((fn: (tx: typeof db) => unknown) => fn(db)) };
   const media = {
-    url: (k: string) => k,
-    assertKey: jest.fn(),
+    url: (k: string) => ({ key: k, url: k, sizes: { sm: k, md: k, lg: k } }),
+    assertKeys: jest.fn(),
     createUpload: jest.fn().mockResolvedValue({}),
   };
   const service = new ItemsService(
@@ -64,7 +52,6 @@ describe('Store items only for shops that take delivery orders (S-06)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     shop = { planCode: 'basic', deliveryAddonUntil: addonValid(), deliveryEnabled: true };
-    deliveryAddonAllowed = true;
   });
 
   it('lets a shop with an active Delivery add-on and delivery on add items', async () => {
@@ -98,21 +85,9 @@ describe('Store items only for shops that take delivery orders (S-06)', () => {
     await expect(error(service.replace('s1', 'i1', edit))).resolves.toBe('ok');
   });
 
-  it('a Free shop with the Delivery add-on takes orders, so it can add items', async () => {
-    shop = { planCode: 'free', deliveryAddonUntil: addonValid(), deliveryEnabled: true };
-    // No plan row: the default for Free allows the add-on.
-    db.plan.findUnique.mockResolvedValueOnce(null as never);
+  it('a 5-post shop with a Delivery package takes orders, so it can add items', async () => {
+    shop = { planCode: 'starter', deliveryAddonUntil: addonValid(), deliveryEnabled: true };
     await expect(error(service.create('s1', item))).resolves.toBe('ok');
-  });
-
-  it('refuses a shop whose plan an admin closed to the add-on', async () => {
-    shop = { planCode: 'basic', deliveryAddonUntil: null, deliveryEnabled: false };
-    deliveryAddonAllowed = false;
-    await expect(error(service.create('s1', item))).resolves.toEqual({
-      code: ErrorCode.ITEMS_NEED_ORDERS,
-      details: { reason: 'plan' },
-    });
-    expect(db.item.create).not.toHaveBeenCalled();
   });
 
   it('refuses a paid shop without the add-on, or with an expired one: buy the add-on', async () => {
@@ -152,16 +127,8 @@ describe('Store items only for shops that take delivery orders (S-06)', () => {
 
   it('ordersAccess explains what is missing, in order', () => {
     const on = { deliveryAddonUntil: addonValid(), deliveryEnabled: true };
-    expect(ordersAccess({ deliveryAddonAllowed: true }, on)).toEqual({
-      takesOrders: true,
-      reason: null,
-    });
-    expect(ordersAccess({ deliveryAddonAllowed: false }, on).reason).toBe('plan');
-    expect(
-      ordersAccess({ deliveryAddonAllowed: true }, { ...on, deliveryAddonUntil: null }).reason,
-    ).toBe('addon');
-    expect(
-      ordersAccess({ deliveryAddonAllowed: true }, { ...on, deliveryEnabled: false }).reason,
-    ).toBe('delivery_off');
+    expect(ordersAccess(on)).toEqual({ takesOrders: true, reason: null });
+    expect(ordersAccess({ ...on, deliveryAddonUntil: null }).reason).toBe('addon');
+    expect(ordersAccess({ ...on, deliveryEnabled: false }).reason).toBe('delivery_off');
   });
 });

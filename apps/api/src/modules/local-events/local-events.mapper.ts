@@ -1,7 +1,7 @@
 import type { EventState, Media, MyEvent } from '@adsapp/shared';
 import type { Prisma } from '../../generated/prisma/client';
 
-type Url = (key: string) => string;
+type Url = (key: string) => Media;
 
 export const myEventInclude = {
   shop: { select: { id: true, slug: true, name: true, logo: true, status: true } },
@@ -16,12 +16,8 @@ export const myEventInclude = {
 
 export type MyEventRow = Prisma.LocalEventGetPayload<{ include: typeof myEventInclude }>;
 
-const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
-
-/** Event photo keys are `events/<userId>/<uuid>.<ext>`, so a key proves whose upload it is. */
-export function isEventPhotoKey(userId: string, key: string): boolean {
-  return new RegExp(`^events/${userId}/${UUID}\\.(?:jpg|png|webp)$`).test(key);
-}
+/** Event photo keys are `events/<userId>/<uuid>`, so a key proves whose upload it is. */
+export const eventPhotoPrefix = (userId: string) => `events/${userId}/`;
 
 /** Stored status + time → what the poster sees: a live or paused event past its end is `ended`. */
 export function eventState(e: { status: string; endsAt: Date }, now = new Date()): EventState {
@@ -31,7 +27,7 @@ export function eventState(e: { status: string; endsAt: Date }, now = new Date()
 }
 
 export function mediaList(keys: string[] | null, url: Url): Media[] {
-  return (keys ?? []).map((k) => ({ key: k, url: url(k) }));
+  return (keys ?? []).map((k) => url(k));
 }
 
 export function toMyEvent(
@@ -59,7 +55,7 @@ export function toMyEvent(
           id: row.shop.id,
           slug: row.shop.slug,
           name: row.shop.name,
-          logo: row.shop.logo ? { key: row.shop.logo, url: url(row.shop.logo) } : null,
+          logo: row.shop.logo ? url(row.shop.logo) : null,
         }
       : null,
     paid: row.status !== 'draft',

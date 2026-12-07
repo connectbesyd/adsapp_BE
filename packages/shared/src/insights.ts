@@ -1,15 +1,16 @@
 import { z } from 'zod';
 
 /**
- * Insights (S-14, S-15). The browser reports views and taps (POST /events);
+ * Insights (S-14, S-15). The browser reports views and taps (POST /track);
  * claims, redemptions, follows and orders are recorded by the server. A job
  * rolls everything into daily totals every 15 minutes, and the charts read
  * only those totals. Days are India calendar days.
  */
 
 /**
- * Events the browser sends. `refId`: offer for offer_view, coupon_click and
- * share, item for item_click.
+ * Events the browser sends. `refId`: offer for offer_view and coupon_click,
+ * item for item_click. Shares are not counted: Share only hands the link to
+ * another app (U-19).
  */
 export const ClientEventType = {
   /** The shop page was opened (counted once per person or device per shop per day). */
@@ -18,12 +19,10 @@ export const ClientEventType = {
   /** "Get coupon" tapped on an offer. */
   COUPON_CLICK: 'coupon_click',
   ITEM_CLICK: 'item_click',
-  /** An offer was shared from its Share button (U-19); no login needed. */
-  SHARE: 'share',
 } as const;
 export type ClientEventType = (typeof ClientEventType)[keyof typeof ClientEventType];
 
-/** POST /events. No login needed; logged-in users are counted by account. */
+/** POST /track. No login needed; logged-in users are counted by account. */
 export const trackEventSchema = z
   .object({
     type: z.enum(ClientEventType),
@@ -84,8 +83,6 @@ export const shopInsightsSchema = z.object({
     visitors: insightMetricSchema,
     /** New likes on the shop's offers per day (likes taken back the same day don't count). */
     likes: insightMetricSchema.nullable(),
-    /** Times the shop's offers were shared (U-19). */
-    shares: insightMetricSchema.nullable(),
     couponClicks: insightMetricSchema.nullable(),
     itemClicks: insightMetricSchema.nullable(),
     /** Unique customers with a delivered order or a redeemed coupon. */
@@ -100,7 +97,6 @@ export type ShopInsights = z.infer<typeof shopInsightsSchema>;
 const offerTotals = {
   views: z.number().int(),
   likes: z.number().int(),
-  shares: z.number().int(),
   couponClicks: z.number().int(),
   claims: z.number().int(),
   redemptions: z.number().int(),
@@ -127,7 +123,6 @@ export const offerInsightsSchema = z.object({
   metrics: z.object({
     views: insightMetricSchema,
     likes: insightMetricSchema,
-    shares: insightMetricSchema,
     couponClicks: insightMetricSchema,
     claims: insightMetricSchema,
     redemptions: insightMetricSchema,

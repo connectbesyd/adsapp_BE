@@ -39,6 +39,10 @@ model User {
   status          UserStatus @default(active)
   /// Lost the report option after repeated dismissed reports (U-20a, A-11).
   canReport       Boolean    @default(true) @map("can_report")
+  /// A manager can stop an account posting videos (A-11a).
+  canPostVideos   Boolean    @default(true) @map("can_post_videos")
+  /// Coins (CR-09); changed only by CoinLedgerService, never below 0.
+  coinBalance     Int        @default(0) @map("coin_balance")
   /// A manager stopped this account from posting events (A-11b).
   canPostEvents   Boolean    @default(true) @map("can_post_events")
   /// DPDP consent given at first login (U-20).
@@ -51,34 +55,40 @@ model User {
   createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  adminCredential   AdminCredential?   @relation("AdminCredentialOwner")
-  adminsCreated     AdminCredential[]  @relation("AdminCreatedBy")
-  sessions          Session[]
-  addresses         Address[]
-  pushSubscriptions PushSubscription[]
-  shop              Shop?
-  staffOf           ShopStaff?         @relation("StaffMember")
-  staffAdded        ShopStaff[]        @relation("StaffAddedBy")
-  follows           Follow[]
-  offerLikes        OfferLike[]
-  localEvents       LocalEvent[]
-  eventPayments     Payment[]
-  eventLikes        EventLike[]
-  couponClaims      CouponClaim[]      @relation("ClaimUser")
-  redeemedClaims    CouponClaim[]      @relation("ClaimRedeemer")
-  notifications     Notification[]
-  orders            Order[]
-  orderEvents       OrderStatusEvent[]
-  reports           Report[]           @relation("Reporter")
-  handledReports    Report[]           @relation("ReportHandler")
-  tickets           SupportTicket[]    @relation("TicketCreator")
-  assignedTickets   SupportTicket[]    @relation("TicketAssignee")
-  ticketMessages    TicketMessage[]
-  activityLogs      ActivityLog[]
-  approvalRequests  ApprovalRequest[]  @relation("ApprovalRequester")
-  approvalDecisions ApprovalRequest[]  @relation("ApprovalDecider")
-  reviewedBanners   Banner[]
-  settingsUpdated   Setting[]
+  adminCredential     AdminCredential?     @relation("AdminCredentialOwner")
+  adminsCreated       AdminCredential[]    @relation("AdminCreatedBy")
+  sessions            Session[]
+  addresses           Address[]
+  pushSubscriptions   PushSubscription[]
+  shop                Shop?
+  staffOf             ShopStaff?           @relation("StaffMember")
+  staffAdded          ShopStaff[]          @relation("StaffAddedBy")
+  follows             Follow[]
+  offerLikes          OfferLike[]
+  localEvents         LocalEvent[]
+  eventPayments       Payment[]
+  eventLikes          EventLike[]
+  couponClaims        CouponClaim[]        @relation("ClaimUser")
+  redeemedClaims      CouponClaim[]        @relation("ClaimRedeemer")
+  notifications       Notification[]
+  orders              Order[]
+  appointments        Appointment[]
+  videos              CreatorVideo[]
+  creatorApplications CreatorApplication[]
+  creatorProfile      CreatorProfile?
+  codeSignup          CodeSignup?
+  coinTransactions    CoinTransaction[]
+  orderEvents         OrderStatusEvent[]
+  reports             Report[]             @relation("Reporter")
+  handledReports      Report[]             @relation("ReportHandler")
+  tickets             SupportTicket[]      @relation("TicketCreator")
+  assignedTickets     SupportTicket[]      @relation("TicketAssignee")
+  ticketMessages      TicketMessage[]
+  activityLogs        ActivityLog[]
+  approvalRequests    ApprovalRequest[]    @relation("ApprovalRequester")
+  approvalDecisions   ApprovalRequest[]    @relation("ApprovalDecider")
+  reviewedBanners     Banner[]
+  settingsUpdated     Setting[]
 
   @@index([role, status])
   @@map("users")

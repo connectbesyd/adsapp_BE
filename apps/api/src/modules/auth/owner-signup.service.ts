@@ -68,7 +68,7 @@ export class OwnerSignupService {
 
   async sendPhoneOtp(phone: string, client: ClientInfo): Promise<OtpSent> {
     await this.rateLimit.consumePerIp('otp-send', client.ip, IP_LIMITS.OTP_SEND);
-    const target: OtpTarget = { purpose: 'owner_signup', channel: 'sms', to: phone };
+    const target: OtpTarget = { purpose: 'owner_signup', channel: 'whatsapp', to: phone };
     if ((await this.checkPhone(this.prisma, phone)) === 'admin') return this.decoy(target, client);
     return this.otp.send(target);
   }
@@ -76,7 +76,7 @@ export class OwnerSignupService {
   /** Returns a sign-up token proving the phone was verified. */
   async verifyPhone(phone: string, code: string, client: ClientInfo): Promise<string> {
     await this.rateLimit.consumePerIp('otp-verify', client.ip, IP_LIMITS.OTP_VERIFY);
-    await this.otp.verify({ purpose: 'owner_signup', channel: 'sms', to: phone }, code);
+    await this.otp.verify({ purpose: 'owner_signup', channel: 'whatsapp', to: phone }, code);
 
     const token = randomBytes(24).toString('base64url');
     const ticket: SignupTicket = { phone };
@@ -206,7 +206,7 @@ export class OwnerSignupService {
   /** "Code sent" with no code, so the form can't be used to find admin accounts. */
   private decoy(target: OtpTarget, client: ClientInfo): Promise<OtpSent> {
     this.logger.warn(
-      `Owner sign-up tried with an admin ${target.channel} (ip ${client.ip ?? '?'})`,
+      `Owner sign-up tried with an admin ${target.channel === 'email' ? 'email' : 'phone'} (ip ${client.ip ?? '?'})`,
     );
     return this.otp.sendDecoy(target);
   }

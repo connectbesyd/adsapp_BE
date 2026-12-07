@@ -22,7 +22,7 @@ interface Row {
 }
 
 /**
- * Revenue reports (A-08): paid payments by day, month, plan or area, in India
+ * Revenue reports (A-08): paid payments by day, month, plan, district or state (from the shop's pincode), in India
  * time, with GST and refunds; CSV for export. A payment counts on the day it
  * was paid; refunds are shown against the payment they refund.
  */
@@ -41,13 +41,15 @@ export class RevenueService {
       day: Prisma.sql`to_char((p.paid_at AT TIME ZONE 'Asia/Kolkata')::date, 'YYYY-MM-DD')`,
       month: Prisma.sql`to_char(p.paid_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM')`,
       plan: Prisma.sql`CASE WHEN p.purpose = 'subscription' THEN COALESCE(pl.code::text, 'plan') ELSE p.purpose::text END`,
-      area: Prisma.sql`COALESCE(a.slug, 'none')`,
+      district: Prisma.sql`COALESCE(pc.district || ', ' || pc.state, 'none')`,
+      state: Prisma.sql`COALESCE(pc.state, 'none')`,
     }[q.groupBy];
     const label = {
       day: group,
       month: group,
-      plan: Prisma.sql`CASE WHEN p.purpose = 'subscription' THEN COALESCE(pl.name, 'Plan') WHEN p.purpose = 'delivery_addon' THEN 'Delivery add-on' ELSE 'Banner slots' END`,
-      area: Prisma.sql`COALESCE(a.name, 'No area')`,
+      plan: Prisma.sql`CASE WHEN p.purpose = 'subscription' THEN COALESCE(pk.name, pl.name, 'Plan') WHEN p.purpose = 'delivery_addon' THEN 'Delivery add-on' WHEN p.purpose = 'whatsapp_recharge' THEN 'WhatsApp credits' WHEN p.purpose = 'event' THEN 'Event posts' ELSE 'Banner slots' END`,
+      district: Prisma.sql`COALESCE(pc.district || ', ' || pc.state, 'No pincode')`,
+      state: Prisma.sql`COALESCE(pc.state, 'No pincode')`,
     }[q.groupBy];
 
     const rows = await this.prisma.$queryRaw<Row[]>`
@@ -56,9 +58,10 @@ export class RevenueService {
              COALESCE(SUM(p.gst_amount), 0) AS gst, COALESCE(SUM(p.refunded_amount), 0) AS refunded
       FROM payments p
       JOIN shops s ON s.id = p.shop_id
-      LEFT JOIN areas a ON a.id = s.area_id
+      LEFT JOIN pincodes pc ON pc.pincode = s.pincode
       LEFT JOIN subscriptions sub ON sub.id = p.subscription_id
       LEFT JOIN plans pl ON pl.id = sub.plan_id
+      LEFT JOIN packages pk ON pk.id = sub.package_id
       WHERE p.status IN ('paid', 'refunded', 'partially_refunded')
         AND p.paid_at >= ${start} AND p.paid_at < ${end}
       GROUP BY 1, 2

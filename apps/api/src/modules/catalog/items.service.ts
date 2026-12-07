@@ -6,13 +6,15 @@ import {
   type Item,
   type itemInputSchema,
   type ItemList,
+  type Media,
   ShopMediaKind,
   type UploadTicket,
 } from '@adsapp/shared';
 import type { z } from 'zod';
 import { AppError } from '../../common/errors/app-error';
 import { PrismaService } from '../../infra/prisma/prisma.service';
-import { ShopMediaService } from '../shops/shop-media.service';
+import { INCOMING_PREFIX } from '../media/media-keys';
+import { ShopMediaService, shopMediaPrefix } from '../shops/shop-media.service';
 import { toItem } from './catalog.mapper';
 import { PlanLimitService } from './plan-limit.service';
 
@@ -65,8 +67,16 @@ export class ItemsService {
     return this.media.createUpload(shopId, input);
   }
 
+  /** Confirms an item or offer photo upload (item photos need items to be enabled). */
+  async confirmUpload(shopId: string, key: string): Promise<Media> {
+    const prefix = `${INCOMING_PREFIX}${shopMediaPrefix(shopId, ShopMediaKind.ITEM)}`;
+    if (key.startsWith(prefix)) await this.limits.assertItemsAllowed(this.prisma, shopId);
+    return this.media.confirm(shopId, [ShopMediaKind.POSTER, ShopMediaKind.ITEM], key);
+  }
+
   async create(shopId: string, input: ItemInput): Promise<Item> {
-    if (input.photo) this.media.assertKey(shopId, ShopMediaKind.ITEM, input.photo, 'photo');
+    if (input.photo)
+      await this.media.assertKeys(shopId, ShopMediaKind.ITEM, [input.photo], 'photo');
     const row = await this.prisma.$transaction(async (tx) => {
       await this.limits.assertItemsAllowed(tx, shopId);
       return tx.item.create({ data: { shopId, ...fields(input), photo: input.photo ?? null } });
@@ -79,7 +89,8 @@ export class ItemsService {
    * but stays hidden.
    */
   async replace(shopId: string, id: string, input: ItemInput): Promise<Item> {
-    if (input.photo) this.media.assertKey(shopId, ShopMediaKind.ITEM, input.photo, 'photo');
+    if (input.photo)
+      await this.media.assertKeys(shopId, ShopMediaKind.ITEM, [input.photo], 'photo');
     const row = await this.prisma.$transaction(async (tx) => {
       const current = await tx.item.findFirst({ where: { id, shopId } });
       if (!current) throw notFound();

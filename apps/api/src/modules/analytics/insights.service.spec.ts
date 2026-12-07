@@ -1,4 +1,5 @@
 import type { PrismaService } from '../../infra/prisma/prisma.service';
+import { shopWithPackage } from '../../testing/package-row';
 import { InsightsService, metric, window } from './insights.service';
 
 const day = (d: string) => new Date(`${d}T00:00:00Z`);
@@ -38,9 +39,9 @@ describe('InsightsService (S-14, S-15)', () => {
     const prisma = {
       shop: {
         findUniqueOrThrow: jest.fn().mockResolvedValue({ followerCount: 12, planCode: 'free' }),
+        findUnique: jest.fn().mockResolvedValue(shopWithPackage('free')),
       },
       shopDailyStats: { findMany: jest.fn().mockResolvedValue([]) },
-      plan: { findUnique: jest.fn().mockResolvedValue({ allInsights: false }) },
     };
     const service = new InsightsService(prisma as unknown as PrismaService);
     const insights = await service.shop('s1', 30, now);

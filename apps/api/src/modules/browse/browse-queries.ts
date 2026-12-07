@@ -1,12 +1,69 @@
 import { Prisma } from '../../generated/prisma/client';
+import type { FeedRankSettings } from './browse-ranking';
 
 /**
  * Radius queries (rule 1): ST_DWithin + ST_Distance on the GiST-indexed
  * geography columns. Only parameterised Prisma.sql fragments, never strings.
- * At most MAX_CANDIDATES rows come back; filtering on opening hours, ranking
- * and paging happen in BrowseService.
+ * At most MAX_CANDIDATES rows come back, picked by the list's own order over
+ * the whole circle (`candidateIds`); filtering on opening hours, the exact
+ * ranking and paging happen in the services.
  */
 export const MAX_CANDIDATES = 1000;
+
+/** The order a list is shown in; `popular` carries the admin's score settings (A-09). */
+export type CandidateOrder =
+  | { sort: 'distance' | 'newest' }
+  | { sort: 'popular'; settings: FeedRankSettings };
+
+/** SQL expressions over the ranking query's own tables that the candidate order reads. */
+export interface RankColumns {
+  /** Distance in metres from the search point. */
+  distance: Prisma.Sql;
+  /** Likes (or creator points) for the popular score. */
+  likes: Prisma.Sql;
+  /** When the post went live, for the score's freshness. */
+  liveAt: Prisma.Sql;
+  /** The date `newest` sorts by. */
+  newest: Prisma.Sql;
+  /** Gets the priority boost; omitted = never boosted. */
+  boosted?: Prisma.Sql;
+}
+
+/**
+ * The ids of the MAX_CANDIDATES rows of `from` (a FROM … WHERE … clause) that
+ * come first in the list's order: the highest popular score (feedScore,
+ * computed the same way in SQL), the newest or the nearest. Picking the
+ * nearest rows for every order would leave out popular or new posts a few km
+ * away wherever a circle holds more than MAX_CANDIDATES posts, as in any city.
+ * Only the few columns the order needs are worked out for every row in the
+ * circle; the caller then loads the full rows for these ids only. The service
+ * ranks them again with the exact rules, so ties and rounding here don't matter.
+ */
+export function candidateIds(
+  id: Prisma.Sql,
+  from: Prisma.Sql,
+  order: CandidateOrder,
+  cols: RankColumns,
+): Prisma.Sql {
+  const by =
+    order.sort === 'popular'
+      ? Prisma.sql`${popularScore(cols, order.settings)} DESC, ${cols.distance}, ${cols.liveAt} DESC`
+      : order.sort === 'newest'
+        ? Prisma.sql`${cols.newest} DESC NULLS LAST, ${cols.distance}`
+        : Prisma.sql`${cols.distance}, ${cols.newest} DESC NULLS LAST`;
+  return Prisma.sql`SELECT ${id} AS id ${from} ORDER BY ${by} LIMIT ${MAX_CANDIDATES}`;
+}
+
+/** feedScore (browse-ranking.ts) in SQL: (likes + 1) × 1/(1 + km/D) × 1/(1 + days/H) × boost. */
+export function popularScore(cols: RankColumns, s: FeedRankSettings): Prisma.Sql {
+  const boost = cols.boosted
+    ? Prisma.sql`CASE WHEN ${cols.boosted} THEN ${s.premiumBoost}::float8 ELSE 1 END`
+    : Prisma.sql`1`;
+  return Prisma.sql`((GREATEST(COALESCE(${cols.likes}, 0), 0) + 1)::float8
+    / (1 + GREATEST(${cols.distance}, 0) / 1000.0 / ${s.distanceKm}::float8)
+    / (1 + GREATEST(EXTRACT(EPOCH FROM (now() - ${cols.liveAt})), 0) / 86400.0 / ${s.freshnessDays}::float8)
+    * ${boost})`;
+}
 
 export interface Point {
   lat: number;
@@ -26,6 +83,8 @@ export interface ShopColumns {
   address_line: string | null;
   timings: unknown;
   plan_code: string;
+  /** The shop's package has priority ranking (A-09). */
+  priority: boolean;
   category_slug: string | null;
   category_name: string | null;
   lat: number;
@@ -40,8 +99,6 @@ export interface OfferRow extends ShopColumns {
   like_count: number;
   /** When it went live: the later of its first publish and its valid-from (U-34 freshness). */
   live_at: Date;
-  /** The shop's plan has priority ranking (Premium): ×boost in the popular order. */
-  priority: boolean;
   discount_type: 'percent' | 'flat' | 'buy_x_get_y' | 'free_item';
   discount_value: number | null;
   buy_qty: number | null;
@@ -69,15 +126,12 @@ const LIVE_COUPON = Prisma.sql`c.is_active AND c.expires_at > now() AND c.claime
 
 /**
  * The shop takes orders, so its items are public (S-06): home delivery switched
- * on, the Delivery add-on active, and a plan that allows the add-on (every plan
- * by default, Free included, as when the plan row is missing).
+ * on and a package with Delivery paid for.
  */
-const ITEMS_SHOWN = Prisma.sql`s.delivery_enabled AND s.delivery_addon_until > now()
-  AND COALESCE((SELECT pl.delivery_addon_allowed FROM plans pl WHERE pl.code = s.plan_code), true)`;
+const ITEMS_SHOWN = Prisma.sql`s.delivery_enabled AND s.delivery_addon_until > now()`;
 
-/** The shop's plan has priority ranking (Premium); Premium if the plan row is missing. */
-const PRIORITY = Prisma.sql`COALESCE((SELECT pl.priority_ranking FROM plans pl WHERE pl.code = s.plan_code),
-  s.plan_code = 'premium')`;
+/** The shop's package has priority ranking (A-09); no package = Free = none. */
+const PRIORITY = Prisma.sql`COALESCE((SELECT pk.priority_ranking FROM packages pk WHERE pk.id = s.package_id), false)`;
 
 /** An offer that is published and inside its validity window (S-08 auto-expiry). */
 const LIVE_OFFER = Prisma.sql`o.status = 'active' AND o.valid_from <= now() AND o.valid_to > now()`;
@@ -110,6 +164,7 @@ function shopFilters(p: Point, radiusM: number, f: Filters, scope: 'offer' | 'sh
 
 const shopColumns = (p: Point) => Prisma.sql`
   s.id AS shop_id, s.slug, s.name, s.logo, s.address_line, s.timings, s.plan_code::text AS plan_code,
+  ${PRIORITY} AS priority,
   cat.slug AS category_slug, cat.name AS category_name,
   ST_Y(s.location::geometry) AS lat, ST_X(s.location::geometry) AS lng,
   ST_Distance(s.location, ${point(p)}) AS distance_m`;
@@ -119,6 +174,7 @@ export function feedQuery(
   p: Point,
   radiusM: number,
   f: Filters & { type: 'all' | 'offers' | 'coupons' },
+  order: CandidateOrder,
 ): Prisma.Sql {
   const typeFilter =
     f.type === 'coupons'
@@ -126,37 +182,65 @@ export function feedQuery(
       : f.type === 'offers'
         ? Prisma.sql`AND NOT (c.id IS NOT NULL AND ${LIVE_COUPON})`
         : Prisma.empty;
+  const ranked = candidateIds(
+    Prisma.sql`o.id`,
+    Prisma.sql`
+      FROM offers o
+      JOIN shops s ON s.id = o.shop_id
+      LEFT JOIN categories cat ON cat.id = s.category_id
+      LEFT JOIN coupons c ON c.offer_id = o.id
+      LEFT JOIN packages pk ON pk.id = s.package_id
+      WHERE ${LIVE_OFFER} AND ${shopFilters(p, radiusM, f, 'offer')} ${typeFilter}`,
+    order,
+    {
+      distance: Prisma.sql`ST_Distance(s.location, ${point(p)})`,
+      likes: Prisma.sql`o.like_count`,
+      liveAt: Prisma.sql`GREATEST(o.valid_from, COALESCE(o.published_at, o.valid_from))`,
+      newest: Prisma.sql`o.published_at`,
+      boosted: Prisma.sql`COALESCE(pk.priority_ranking, false)`,
+    },
+  );
   return Prisma.sql`
+    WITH ranked AS (${ranked})
     SELECT ${shopColumns(p)},
       o.id AS offer_id, o.title, o.images, o.like_count, o.discount_type::text AS discount_type,
       o.discount_value, o.buy_qty, o.get_qty, o.valid_to, o.published_at,
       GREATEST(o.valid_from, COALESCE(o.published_at, o.valid_from)) AS live_at,
-      ${PRIORITY} AS priority,
       CASE WHEN c.id IS NOT NULL AND ${LIVE_COUPON} THEN c.id END AS coupon_id,
       CASE WHEN c.id IS NOT NULL AND ${LIVE_COUPON} THEN c.total_limit - c.claimed_count END AS coupon_remaining,
       CASE WHEN c.id IS NOT NULL AND ${LIVE_COUPON} THEN c.expires_at END AS coupon_expires_at
-    FROM offers o
+    FROM ranked r
+    JOIN offers o ON o.id = r.id
     JOIN shops s ON s.id = o.shop_id
     LEFT JOIN categories cat ON cat.id = s.category_id
-    LEFT JOIN coupons c ON c.offer_id = o.id
-    WHERE ${LIVE_OFFER} AND ${shopFilters(p, radiusM, f, 'offer')} ${typeFilter}
-    ORDER BY distance_m, o.published_at DESC
-    LIMIT ${MAX_CANDIDATES}`;
+    LEFT JOIN coupons c ON c.offer_id = o.id`;
 }
 
 /** Live shops in the circle with their live offer and coupon counts (U-06). */
-export function shopsQuery(p: Point, radiusM: number, f: Filters): Prisma.Sql {
+export function shopsQuery(
+  p: Point,
+  radiusM: number,
+  f: Filters,
+  sort: 'distance' | 'newest',
+): Prisma.Sql {
+  const by =
+    sort === 'newest'
+      ? Prisma.sql`s.went_live_at DESC NULLS LAST, distance_m`
+      : Prisma.sql`distance_m`;
+  // The counts are worked out only for the shops that make the list.
   return Prisma.sql`
-    SELECT ${shopColumns(p)},
-      s.signboard_photo, s.follower_count, s.went_live_at,
-      (SELECT count(*)::int FROM offers o WHERE o.shop_id = s.id AND ${LIVE_OFFER}) AS live_offers,
+    SELECT t.*,
+      (SELECT count(*)::int FROM offers o WHERE o.shop_id = t.shop_id AND ${LIVE_OFFER}) AS live_offers,
       (SELECT count(*)::int FROM offers o JOIN coupons c ON c.offer_id = o.id
-        WHERE o.shop_id = s.id AND ${LIVE_OFFER} AND ${LIVE_COUPON}) AS live_coupons
-    FROM shops s
-    LEFT JOIN categories cat ON cat.id = s.category_id
-    WHERE ${shopFilters(p, radiusM, f, 'shop')}
-    ORDER BY distance_m
-    LIMIT ${MAX_CANDIDATES}`;
+        WHERE o.shop_id = t.shop_id AND ${LIVE_OFFER} AND ${LIVE_COUPON}) AS live_coupons
+    FROM (
+      SELECT ${shopColumns(p)}, s.signboard_photo, s.follower_count, s.went_live_at
+      FROM shops s
+      LEFT JOIN categories cat ON cat.id = s.category_id
+      WHERE ${shopFilters(p, radiusM, f, 'shop')}
+      ORDER BY ${by}
+      LIMIT ${MAX_CANDIDATES}
+    ) t`;
 }
 
 export interface BannerRow {
@@ -175,11 +259,16 @@ export interface BannerRow {
 export const MAX_BANNERS_SHOWN = 10;
 
 /**
- * Active banners whose area circle overlaps the user's circle (U-04). Up to
- * 50 candidates; BrowseService puts Premium shops' banners first, then orders
- * by the linked offer's score, and keeps MAX_BANNERS_SHOWN.
+ * Approved banners inside their dates whose circle — the shop's pin with the
+ * `bannerReachKm` setting as radius (`reachM`) — overlaps the user's circle
+ * (U-04). Only while the shop is live and on a Premium package that
+ * allows banners (a lapsed or downgraded shop's banners hide, and come back
+ * on Premium again), and, for a banner that opens an offer, while that offer
+ * is live. Up to 50 candidates; BrowseService puts banners of shops with
+ * priority ranking first, then orders by the linked offer's score, and keeps
+ * MAX_BANNERS_SHOWN.
  */
-export function bannersQuery(p: Point, radiusM: number): Prisma.Sql {
+export function bannersQuery(p: Point, radiusM: number, reachM: number): Prisma.Sql {
   return Prisma.sql`
     SELECT b.id, b.image, b.offer_id, s.slug AS shop_slug,
       COALESCE(ST_Distance(s.location, ${point(p)}), 0) AS distance_m,
@@ -187,12 +276,14 @@ export function bannersQuery(p: Point, radiusM: number): Prisma.Sql {
       COALESCE(o.like_count, 0) AS like_count,
       COALESCE(GREATEST(o.valid_from, COALESCE(o.published_at, o.valid_from)), now()) AS live_at
     FROM banners b
-    JOIN areas a ON a.id = b.area_id
     JOIN shops s ON s.id = b.shop_id
+    JOIN packages pk ON pk.id = s.package_id
     LEFT JOIN offers o ON o.id = b.offer_id
     WHERE b.status = 'active' AND b.starts_at <= now() AND b.ends_at > now()
-      AND s.status = 'live' AND a.is_active AND a.centre IS NOT NULL
-      AND ST_DWithin(a.centre, ${point(p)}, a.radius_m + ${radiusM})
+      AND s.status = 'live' AND s.plan_code = 'premium' AND pk.max_banners > 0
+      AND (b.offer_id IS NULL OR (${LIVE_OFFER}))
+      AND s.location IS NOT NULL
+      AND ST_DWithin(s.location, ${point(p)}, ${reachM + radiusM})
     ORDER BY b.sort_order, b.created_at
     LIMIT 50`;
 }

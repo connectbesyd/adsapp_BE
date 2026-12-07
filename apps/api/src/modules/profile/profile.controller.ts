@@ -106,7 +106,7 @@ export class ProfileController {
     @Body(new ZodValidationPipe(ContactVerifyDto)) body: ContactVerifyBody,
   ): Promise<Profile> {
     const contact =
-      body.channel === 'sms'
+      body.channel === 'whatsapp'
         ? { channel: body.channel, phone: body.phone }
         : { channel: body.channel, email: body.email };
     return this.profile.verifyContact(user.id, contact, body.code);

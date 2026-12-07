@@ -77,7 +77,7 @@ export class OffersController {
   @ApiOperation({
     summary: 'Publish (draft or paused → active)',
     description:
-      "Takes one of the plan's live-offer slots (Plan.maxOffers: Basic 20, Premium 80). Live = published and not past its end date; drafts, paused and ended offers don't count.",
+      "Takes one of the package's live-offer slots (Package.maxOffers, set by the admin per package; defaults 5-post 5, Basic 10, Premium 80). Live = published and not past its end date; drafts, paused and ended offers don't count.",
   })
   @ApiOkResponse({ type: OwnerOfferDto })
   @ApiForbiddenResponse({ description: 'PLAN_LIMIT_REACHED { resource: offer | coupon, limit }' })

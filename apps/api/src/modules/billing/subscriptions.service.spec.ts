@@ -3,21 +3,31 @@ import type { AppError } from '../../common/errors/app-error';
 import type { SettingsService } from '../../common/settings/settings.service';
 import type { PrismaService } from '../../infra/prisma/prisma.service';
 import type { BillingSyncService } from './billing-sync.service';
+import type { CheckoutService } from './checkout.service';
 import type { RazorpayClient } from './razorpay.client';
+import type { RemoteCancelService } from './remote-cancel.service';
 import type { SubscriptionEventsService } from './subscription-events.service';
 import { SubscriptionsService } from './subscriptions.service';
+
+const DAY = 86_400_000;
 
 describe('SubscriptionsService.cancel (S-04): the plan and the Delivery add-on are separate', () => {
   const prisma = { subscription: { findMany: jest.fn(), update: jest.fn() } };
   const razorpay = { cancelSubscription: jest.fn() };
   const sync = { sync: jest.fn() };
+  const remoteCancel = { cancel: jest.fn().mockResolvedValue(true) };
   const service = new SubscriptionsService(
     prisma as unknown as PrismaService,
     razorpay as unknown as RazorpayClient,
     {} as SettingsService,
     {} as SubscriptionEventsService,
     sync as unknown as BillingSyncService,
+    {} as CheckoutService,
+    remoteCancel as unknown as RemoteCancelService,
   );
+  /** First findMany: scheduled packages (plan only); second: renewing rows. */
+  const rows = (scheduled: unknown[], renewing: unknown[]) =>
+    prisma.subscription.findMany.mockResolvedValueOnce(scheduled).mockResolvedValueOnce(renewing);
   const overview = {} as BillingOverview;
 
   beforeEach(() => {
@@ -26,11 +36,9 @@ describe('SubscriptionsService.cancel (S-04): the plan and the Delivery add-on a
   });
 
   it('cancelling the plan leaves the Delivery add-on renewing', async () => {
-    prisma.subscription.findMany.mockResolvedValue([
-      { id: 'p1', razorpaySubscriptionId: 'sub_plan' },
-    ]);
+    rows([], [{ id: 'p1', razorpaySubscriptionId: 'sub_plan' }]);
     await expect(service.cancel('s1', 'plan')).resolves.toBe(overview);
-    const [query] = prisma.subscription.findMany.mock.calls[0] as unknown[];
+    const [query] = prisma.subscription.findMany.mock.calls[1] as unknown[];
     expect(query).toMatchObject({ where: { shopId: 's1', kind: 'plan' } });
     expect(razorpay.cancelSubscription).toHaveBeenCalledTimes(1);
     expect(razorpay.cancelSubscription).toHaveBeenCalledWith('sub_plan', true);
@@ -52,10 +60,167 @@ describe('SubscriptionsService.cancel (S-04): the plan and the Delivery add-on a
   });
 
   it('says so when there is nothing of that kind to cancel', async () => {
-    prisma.subscription.findMany.mockResolvedValue([]);
+    rows([], []);
     await expect(service.cancel('s1', 'plan').catch((e: AppError) => e.code)).resolves.toBe(
       ErrorCode.NO_SUBSCRIPTION,
     );
     expect(razorpay.cancelSubscription).not.toHaveBeenCalled();
+  });
+
+  it('also stops a package scheduled to start later, so nothing more is charged (B4)', async () => {
+    rows(
+      [{ id: 'sch', razorpaySubscriptionId: 'sub_sch' }],
+      [{ id: 'p1', razorpaySubscriptionId: 'sub_plan' }],
+    );
+    await service.cancel('s1', 'plan');
+    const [query] = prisma.subscription.findMany.mock.calls[0] as unknown[];
+    expect(query).toMatchObject({ where: { shopId: 's1', kind: 'plan', status: 'pending' } });
+    expect(prisma.subscription.update).toHaveBeenCalledWith({
+      where: { id: 'sch' },
+      data: { status: 'cancelled', cancelledAt: expect.any(Date) as unknown },
+    });
+    expect(remoteCancel.cancel).toHaveBeenCalledWith('sub_sch', false);
+    expect(razorpay.cancelSubscription).toHaveBeenCalledWith('sub_plan', true);
+  });
+
+  it('a scheduled package alone (the current one already ending) can be cancelled', async () => {
+    rows([{ id: 'sch', razorpaySubscriptionId: 'sub_sch' }], []);
+    await expect(service.cancel('s1', 'plan')).resolves.toBe(overview);
+    expect(remoteCancel.cancel).toHaveBeenCalledWith('sub_sch', false);
+  });
+});
+
+describe('SubscriptionsService.subscribe (S-04): one package per shop', () => {
+  const pkg = (over: Record<string, unknown> = {}) => ({
+    id: 'pkg_ba',
+    code: 'basic_appointments',
+    name: 'Basic + Appointments',
+    planId: 'plan_basic',
+    includesAppointments: true,
+    includesDelivery: false,
+    priceMonthly: 49_900,
+    razorpayPlanId: 'plan_rzp',
+    isActive: true,
+    plan: { code: 'basic' },
+    ...over,
+  });
+  /** A current plan row as subscriptionFacts reads it. */
+  const current = (over: Record<string, unknown> = {}) => ({
+    id: 'cur',
+    kind: 'plan',
+    status: 'active',
+    razorpaySubscriptionId: 'sub_cur',
+    currentPeriodEnd: new Date(Date.now() + 10 * DAY),
+    graceUntil: null,
+    cancelAtPeriodEnd: false,
+    packageId: 'pkg_ba',
+    plan: { code: 'basic' },
+    package: { includesAppointments: true, includesDelivery: false },
+    ...over,
+  });
+  const prisma = {
+    shop: { findUniqueOrThrow: jest.fn().mockResolvedValue({ status: 'live' }) },
+    package: { findUnique: jest.fn() },
+    subscription: { findMany: jest.fn(), findFirst: jest.fn() },
+  };
+  const razorpay = { enabled: true };
+  const checkout = {
+    locked: jest.fn((_shopId: string, fn: () => Promise<unknown>) => fn()),
+    start: jest.fn().mockResolvedValue({ razorpaySubscriptionId: 'sub_new' }),
+    razorpayPlanFor: jest.fn().mockResolvedValue('plan_rzp'),
+  };
+  const service = new SubscriptionsService(
+    prisma as unknown as PrismaService,
+    razorpay as unknown as RazorpayClient,
+    { get: jest.fn().mockResolvedValue({ graceDays: 3 }) } as unknown as SettingsService,
+    {} as SubscriptionEventsService,
+    { sync: jest.fn() } as unknown as BillingSyncService,
+    checkout as unknown as CheckoutService,
+    {} as RemoteCancelService,
+  );
+  const code = (p: Promise<unknown>) => p.then(() => 'ok').catch((e: AppError) => e.code);
+  const startInput = () => (checkout.start.mock.calls[0] as unknown[])[2] as { startAt?: Date };
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    prisma.subscription.findMany.mockResolvedValue([]);
+    prisma.subscription.findFirst.mockResolvedValue(null);
+  });
+
+  it('starts one subscription for the package, at its price incl. GST, inside the shop lock (B1)', async () => {
+    prisma.package.findUnique.mockResolvedValue(pkg());
+    await expect(service.subscribe('s1', 'basic_appointments')).resolves.toMatchObject({
+      razorpaySubscriptionId: 'sub_new',
+    });
+    expect(checkout.locked).toHaveBeenCalledWith('s1', expect.any(Function));
+    expect(checkout.start).toHaveBeenCalledWith(
+      's1',
+      'plan',
+      expect.objectContaining({
+        planId: 'plan_basic',
+        packageId: 'pkg_ba',
+        amount: 58_882,
+        razorpayPlanId: 'plan_rzp',
+      }),
+    );
+    expect(startInput().startAt).toBeUndefined();
+  });
+
+  it('refuses Free, packages without a price and packages off sale', async () => {
+    prisma.package.findUnique.mockResolvedValue(pkg({ plan: { code: 'free' } }));
+    await expect(code(service.subscribe('s1', 'free'))).resolves.toBe(ErrorCode.PLAN_UNAVAILABLE);
+    prisma.package.findUnique.mockResolvedValue(pkg({ priceMonthly: 0 }));
+    await expect(code(service.subscribe('s1', 'x'))).resolves.toBe(ErrorCode.PLAN_UNAVAILABLE);
+    prisma.package.findUnique.mockResolvedValue(pkg({ isActive: false }));
+    await expect(code(service.subscribe('s1', 'x'))).resolves.toBe(ErrorCode.PLAN_UNAVAILABLE);
+    prisma.package.findUnique.mockResolvedValue(null);
+    await expect(code(service.subscribe('s1', 'nope'))).resolves.toBe(ErrorCode.PLAN_UNAVAILABLE);
+    expect(checkout.start).not.toHaveBeenCalled();
+  });
+
+  it('the same renewing package again is ALREADY_SUBSCRIBED', async () => {
+    prisma.package.findUnique.mockResolvedValue(pkg());
+    prisma.subscription.findMany.mockResolvedValue([current()]);
+    await expect(code(service.subscribe('s1', 'basic_appointments'))).resolves.toBe(
+      ErrorCode.ALREADY_SUBSCRIBED,
+    );
+  });
+
+  it('a package already scheduled to start is ALREADY_SUBSCRIBED', async () => {
+    prisma.package.findUnique.mockResolvedValue(pkg({ id: 'pkg_b', code: 'basic' }));
+    prisma.subscription.findFirst.mockResolvedValue({ startsAt: new Date(Date.now() + 9 * DAY) });
+    await expect(code(service.subscribe('s1', 'basic'))).resolves.toBe(
+      ErrorCode.ALREADY_SUBSCRIBED,
+    );
+    expect(checkout.start).not.toHaveBeenCalled();
+  });
+
+  it('resuming the package that is set to end starts when it ends', async () => {
+    const end = new Date(Date.now() + 10 * DAY);
+    prisma.package.findUnique.mockResolvedValue(pkg());
+    prisma.subscription.findMany.mockResolvedValue([
+      current({ cancelAtPeriodEnd: true, currentPeriodEnd: end }),
+    ]);
+    await service.subscribe('s1', 'basic_appointments');
+    expect(startInput().startAt).toEqual(end);
+  });
+
+  it('a lower package starts when the paid month of the current one ends (B3)', async () => {
+    const end = new Date(Date.now() + 10 * DAY);
+    prisma.package.findUnique.mockResolvedValue(
+      pkg({ id: 'pkg_b', code: 'basic', includesAppointments: false }),
+    );
+    prisma.subscription.findMany.mockResolvedValue([current({ currentPeriodEnd: end })]);
+    await service.subscribe('s1', 'basic');
+    expect(startInput().startAt).toEqual(end);
+  });
+
+  it('a higher package starts at once', async () => {
+    prisma.package.findUnique.mockResolvedValue(
+      pkg({ id: 'pkg_p', code: 'premium', plan: { code: 'premium' }, includesAppointments: false }),
+    );
+    prisma.subscription.findMany.mockResolvedValue([current()]);
+    await service.subscribe('s1', 'premium');
+    expect(startInput().startAt).toBeUndefined();
   });
 });

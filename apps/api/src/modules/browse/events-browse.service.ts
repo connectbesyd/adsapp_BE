@@ -10,8 +10,9 @@ import {
 import { AppError } from '../../common/errors/app-error';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { StorageService } from '../../infra/storage/storage.module';
+import { BrowseCache } from './browse-cache';
 import { BrowseService } from './browse.service';
-import { paginate, rankByScore, roundPoint } from './browse-ranking';
+import { rankByScore, roundPoint } from './browse-ranking';
 import { type EventRow, eventPageQuery, eventsQuery } from './event-queries';
 
 /**
@@ -26,25 +27,32 @@ export class EventsBrowseService {
     private readonly prisma: PrismaService,
     private readonly storage: StorageService,
     private readonly browse: BrowseService,
+    private readonly cache: BrowseCache,
   ) {}
 
   async feed(q: EventFeedQuery, userId?: string): Promise<EventFeedPage> {
     const p = roundPoint(q.lat, q.lng);
     const search = q.q?.toLowerCase();
-    const all = await this.browse.cached(
+    const page = await this.cache.nearbyPage(
       'events',
-      { p, r: q.radiusKm, q: search, sort: q.sort },
+      p,
+      q.radiusKm,
+      { q: search, sort: q.sort },
+      q.page,
       async () => {
+        const settings = await this.browse.rankSettings();
         const rows = await this.prisma.$queryRaw<EventRow[]>(
-          eventsQuery(p, q.radiusKm * 1000, search),
+          eventsQuery(
+            p,
+            q.radiusKm * 1000,
+            q.sort === 'popular' ? { sort: 'popular', settings } : { sort: q.sort },
+            search,
+          ),
         );
         const now = new Date();
-        return rankEvents(rows, q.sort, await this.browse.rankSettings(), now).map((r) =>
-          this.card(r),
-        );
+        return rankEvents(rows, q.sort, settings, now).map((r) => this.card(r));
       },
     );
-    const page = paginate(all, q.page);
     const liked = await this.likedEvents(
       userId,
       page.items.map((e) => e.id),
@@ -113,7 +121,7 @@ export class EventsBrowseService {
   }
 
   private media(key: string): Media {
-    return { key, url: this.storage.publicUrl(key) };
+    return this.storage.media(key);
   }
 }
 

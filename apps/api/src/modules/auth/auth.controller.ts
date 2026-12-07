@@ -43,7 +43,7 @@ export class AuthController {
   @Public()
   @Post('otp/send')
   @HttpCode(200)
-  @ApiOperation({ summary: 'Send a login OTP by SMS or email' })
+  @ApiOperation({ summary: 'Send a login OTP by WhatsApp or email' })
   @ApiBody({ type: OtpSendDto })
   @ApiOkResponse({ type: OtpSentDto })
   async sendOtp(
@@ -68,7 +68,7 @@ export class AuthController {
     @Res({ passthrough: true }) res: Response,
   ): Promise<AuthResult> {
     const contact =
-      body.channel === 'sms'
+      body.channel === 'whatsapp'
         ? { channel: body.channel, phone: body.phone }
         : { channel: body.channel, email: body.email };
     const outcome = await this.userAuth.verifyOtp(contact, body.code, clientInfo(req));

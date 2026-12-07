@@ -23,6 +23,7 @@ import {
 import {
   type AdminActionResult,
   type AdminPaymentPage,
+  type AdminPackage,
   type AdminPlan,
   type AdminPlanList,
   type AdminSubscription,
@@ -41,6 +42,7 @@ import { BillingAdminService } from './billing-admin.service';
 import {
   AdminActionResultDto,
   AdminCancelSubscriptionDto,
+  AdminPackageDto,
   AdminPaymentPageDto,
   AdminPaymentQueryDto,
   AdminPlanDto,
@@ -54,6 +56,7 @@ import {
   RefundDto,
   RevenueQueryDto,
   RevenueReportDto,
+  UpdatePackageDto,
   UpdatePlanDto,
   UpdatePlatformSettingsDto,
 } from './billing.dto';
@@ -105,6 +108,23 @@ export class AdminBillingController {
     return this.billing.updatePlan(actor.id, code, body, ip(req));
   }
 
+  @Roles('super_admin')
+  @Patch('packages/:code')
+  @ApiOperation({
+    summary: 'Change a package: name, monthly price excl. GST, on sale, order (super admin)',
+    description:
+      'A new price applies to new subscriptions (a new Razorpay plan is made). Free stays at ₹0 and on sale. A package with price 0 can’t be bought.',
+  })
+  @ApiOkResponse({ type: AdminPackageDto })
+  updatePackage(
+    @CurrentUser() actor: RequestUser,
+    @Param('code') code: string,
+    @Body() body: UpdatePackageDto,
+    @Req() req: Request,
+  ): Promise<AdminPackage> {
+    return this.billing.updatePackage(actor.id, code, body, ip(req));
+  }
+
   @Roles(...ALL)
   @Get('settings')
   @ApiOperation({ summary: 'Delivery add-on and banner slot prices, grace days, notification cap' })
@@ -140,7 +160,7 @@ export class AdminBillingController {
   @Roles('super_admin')
   @Post('subscriptions/grant')
   @ApiOperation({
-    summary: 'Give a plan or the Delivery add-on for N days without Razorpay (super admin)',
+    summary: 'Give a package for N days without Razorpay (super admin)',
     description: 'For shops while Razorpay KYC is pending, or as goodwill. No auto-renewal.',
   })
   @ApiCreatedResponse({ type: AdminSubscriptionDto })
@@ -207,7 +227,7 @@ export class AdminBillingController {
   @Roles(...ALL)
   @Get('revenue')
   @ApiOperation({
-    summary: 'Revenue by day, month, plan or area (A-08); format=csv to export',
+    summary: 'Revenue by day, month, plan, district or state (A-08); format=csv to export',
     description: 'Support can view but not export (PRD §3).',
   })
   @ApiOkResponse({ type: RevenueReportDto })

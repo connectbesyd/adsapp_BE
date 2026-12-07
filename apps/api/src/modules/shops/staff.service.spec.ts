@@ -4,7 +4,8 @@ import type { AppError } from '../../common/errors/app-error';
 import type { PrismaService } from '../../infra/prisma/prisma.service';
 import { argOf } from '../../testing/mock-args';
 import type { TokenService } from '../auth/tokens/token.service';
-import { StaffService, usernameFromName } from './staff.service';
+import { shopWithPackage } from '../../testing/package-row';
+import { applyPackageStaffLimit, StaffService, usernameFromName } from './staff.service';
 
 type CreateArgs = { data: { loginId: string; passwordHash: string; userId: string } };
 
@@ -43,8 +44,11 @@ describe('StaffService (S-18)', () => {
     shopStaff,
     shop: {
       findUniqueOrThrow: jest.fn(() => Promise.resolve({ planCode, slug: 'raj-textiles-4k2p' })),
+      // The shop's package, with the staff limit the admin set on it.
+      findUnique: jest.fn(() =>
+        Promise.resolve(shopWithPackage(planCode === 'free' ? 'free' : planCode, { maxStaff })),
+      ),
     },
-    plan: { findUnique: jest.fn(() => Promise.resolve({ maxStaff })) },
     $queryRaw: jest.fn(),
   };
   const prisma = { ...db, $transaction: jest.fn((fn: (tx: typeof db) => unknown) => fn(db)) };
@@ -71,7 +75,7 @@ describe('StaffService (S-18)', () => {
         .add('s1', 'owner', { name: 'Ravi' })
         .catch((e: unknown) => e)) as AppError;
       expect(error.code).toBe(ErrorCode.PLAN_LIMIT_REACHED);
-      expect(error.details).toEqual({ resource: 'staff', limit: 0, plan: 'free' });
+      expect(error.details).toEqual({ resource: 'staff', limit: 0, plan: 'free', package: 'free' });
       expect(user.create).not.toHaveBeenCalled();
     });
 
@@ -232,6 +236,29 @@ describe('StaffService (S-18)', () => {
       shopStaff.findMany.mockResolvedValue(rows(false));
       await expect(service.applyPlanLimit('s1')).resolves.toEqual({ enabled: 0, disabled: 0 });
       expect(shopStaff.updateMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("applyPackageStaffLimit (admin changes a package's staff limit)", () => {
+    it('one statement for every shop on the package, never a query per shop', async () => {
+      const db = {
+        $queryRaw: jest
+          .fn()
+          .mockResolvedValue([{ enabled: true }, { enabled: true }, { enabled: false }]),
+        shop: { findMany: jest.fn() },
+        shopStaff: { findMany: jest.fn(), updateMany: jest.fn() },
+      };
+      await expect(applyPackageStaffLimit(db as unknown as PrismaService, 'pk1')).resolves.toEqual({
+        enabled: 2,
+        disabled: 1,
+      });
+      expect(db.$queryRaw).toHaveBeenCalledTimes(1);
+      // The package id goes in as a bound parameter, never into the SQL text.
+      const [sql, ...values] = db.$queryRaw.mock.calls[0] as [TemplateStringsArray, ...unknown[]];
+      expect(values).toContain('pk1');
+      expect(sql.join('?')).not.toContain('pk1');
+      expect(db.shop.findMany).not.toHaveBeenCalled();
+      expect(db.shopStaff.updateMany).not.toHaveBeenCalled();
     });
   });
 });

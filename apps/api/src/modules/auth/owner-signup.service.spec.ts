@@ -99,17 +99,21 @@ describe('OwnerSignupService (S-01, rule 2)', () => {
       expect(otp.send).toHaveBeenCalledTimes(1);
       expect(otp.sendDecoy).toHaveBeenCalledWith({
         purpose: 'owner_signup',
-        channel: 'sms',
+        channel: 'whatsapp',
         to: PHONE,
       });
     });
 
-    it('sends an SMS OTP for a new phone or an end-user phone', async () => {
+    it('sends a WhatsApp OTP for a new phone or an end-user phone', async () => {
       await service.sendPhoneOtp(PHONE, client);
       byPhone = { id: 'u1', role: 'user', phone: PHONE };
       await service.sendPhoneOtp(PHONE, client);
       expect(otp.send).toHaveBeenCalledTimes(2);
-      expect(otp.send).toHaveBeenCalledWith({ purpose: 'owner_signup', channel: 'sms', to: PHONE });
+      expect(otp.send).toHaveBeenCalledWith({
+        purpose: 'owner_signup',
+        channel: 'whatsapp',
+        to: PHONE,
+      });
     });
 
     it('stores the verified phone behind a sign-up token', async () => {

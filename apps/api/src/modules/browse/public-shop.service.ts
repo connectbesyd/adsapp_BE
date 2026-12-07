@@ -1,6 +1,6 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import {
-  DEFAULT_PLAN_LIMITS,
+  appointmentsAccess,
   deliveryHoursSchema,
   discountLabel,
   ErrorCode,
@@ -19,7 +19,9 @@ import {
 } from '@adsapp/shared';
 import { AppError } from '../../common/errors/app-error';
 import type { Prisma } from '../../generated/prisma/client';
+import { readSchedule } from '../appointments/appointment-days';
 import { PrismaService } from '../../infra/prisma/prisma.service';
+import { placeRefs } from '../places/places.service';
 import { StorageService } from '../../infra/storage/storage.module';
 import { discountPercent } from '../catalog/catalog.mapper';
 
@@ -54,18 +56,18 @@ export class PublicShopService {
       where: { slug, status: 'live' },
       include: {
         category: { select: { slug: true, name: true } },
-        area: { select: { name: true } },
         offers: {
           where: liveOfferWhere(now),
           orderBy: { publishedAt: 'desc' },
           include: offerInclude,
         },
         items: { where: { isHidden: false }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] },
+        appointmentSettings: { select: { enabled: true, schedule: true } },
       },
     });
     if (!shop) throw notFound('This shop is not on Adsapp right now.');
 
-    const [location, following, claimed, liked, events] = await Promise.all([
+    const [location, following, claimed, liked, events, places] = await Promise.all([
       this.location(shop.id),
       userId
         ? this.prisma.follow.findUnique({
@@ -76,10 +78,11 @@ export class PublicShopService {
       this.claimedCoupons(userId, shop.offers),
       this.likedOffers(userId, shop.offers),
       this.taggedEvents(shop.id, now),
+      placeRefs(this.prisma, [shop.pincode]),
     ]);
     const timings = parseTimings(shop.timings);
     // Items are shown only while the shop takes orders (S-06); otherwise they stay hidden.
-    const itemsShown = await this.takesOrders(shop);
+    const itemsShown = this.takesOrders(shop);
 
     const items: PublicItem[] = (itemsShown ? shop.items : [])
       .map((i) => ({
@@ -103,7 +106,7 @@ export class PublicShopService {
       name: shop.name,
       description: shop.description,
       category: shop.category,
-      areaName: shop.area?.name ?? null,
+      place: shop.pincode ? (places.get(shop.pincode) ?? null) : null,
       logo: this.media(shop.logo),
       signboardPhoto: this.media(shop.signboardPhoto),
       bannerImage: this.media(shop.bannerImage),
@@ -119,6 +122,14 @@ export class PublicShopService {
       followerCount: shop.followerCount,
       isFollowing: userId ? following !== null : null,
       delivery: this.delivery(shop, itemsShown, timings, now),
+      takesAppointments: appointmentsAccess(
+        shop,
+        shop.appointmentSettings && {
+          enabled: shop.appointmentSettings.enabled,
+          schedule: readSchedule(shop.appointmentSettings.schedule),
+        },
+        now,
+      ).open,
       offers: shop.offers.map((o) =>
         this.offer(o, now, userId ? claimed : null, liked, itemsShown),
       ),
@@ -176,7 +187,7 @@ export class PublicShopService {
       },
     });
     if (!offer) throw notFound('This offer has ended or is not available.');
-    const itemsShown = await this.takesOrders(offer.shop);
+    const itemsShown = this.takesOrders(offer.shop);
     const [location, claimed, liked] = await Promise.all([
       this.location(offer.shop.id),
       this.claimedCoupons(userId, [offer]),
@@ -234,16 +245,11 @@ export class PublicShopService {
   }
 
   /** Whether the shop takes orders, so its items are shown (S-06). */
-  private async takesOrders(shop: {
-    planCode: 'free' | 'basic' | 'premium';
+  private takesOrders(shop: {
     deliveryAddonUntil: Date | null;
     deliveryEnabled: boolean;
-  }): Promise<boolean> {
-    const plan = await this.prisma.plan.findUnique({
-      where: { code: shop.planCode },
-      select: { deliveryAddonAllowed: true },
-    });
-    return shopTakesOrders(plan ?? DEFAULT_PLAN_LIMITS[shop.planCode], shop);
+  }): boolean {
+    return shopTakesOrders(shop);
   }
 
   /** Delivery details while the shop takes delivery orders, else null. */
@@ -312,7 +318,7 @@ export class PublicShopService {
   }
 
   private media(key: string | null): Media | null {
-    return key ? { key, url: this.storage.publicUrl(key) } : null;
+    return key ? this.storage.media(key) : null;
   }
 }
 

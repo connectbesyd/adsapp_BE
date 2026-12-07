@@ -1,11 +1,14 @@
-import { HttpStatus, Injectable, Logger } from '@nestjs/common';
+import { HttpStatus, Injectable } from '@nestjs/common';
 import {
+  bannerLimitFor,
   type BillingOverview,
   type Checkout,
-  DEFAULT_PLAN_LIMITS,
   ErrorCode,
-  type PaidPlanCode,
-  PLAN_RANK,
+  PACKAGE_DEFAULTS,
+  type PackageFeature,
+  packageRank,
+  type PlanCode,
+  PLAN_LEVEL_NAMES,
   type ShopPayment,
   type SubscriptionSummary,
   type verifyPaymentSchema,
@@ -14,24 +17,32 @@ import {
 import type { z } from 'zod';
 import { AppError } from '../../common/errors/app-error';
 import { SettingsService } from '../../common/settings/settings.service';
-import type { Plan, Prisma } from '../../generated/prisma/client';
+import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../infra/prisma/prisma.service';
-import { offerSlotsWhere } from '../catalog/plan-limit.service';
+import { bannerSlotsWhere, offerSlotsWhere } from '../catalog/plan-limit.service';
 import { shopSuspended } from '../shops/shop-errors';
-import { subscriptionFacts } from './billing-sync.service';
+import { subscriptionFacts } from './billing-facts';
 import { BillingSyncService } from './billing-sync.service';
-import { effectiveBilling, fromUnix, grantEnd } from './billing-rules';
-import { toPublicPlan, toShopPayment, toSubscriptionSummary } from './billing.mapper';
+import { effectiveBilling, fromUnix, type SubscriptionFacts } from './billing-rules';
+import {
+  type PackageRow,
+  toPublicPackage,
+  toPublicPlan,
+  toShopPayment,
+  toSubscriptionSummary,
+} from './billing.mapper';
+import { CheckoutService } from './checkout.service';
 import { paymentsUnavailable, RazorpayClient } from './razorpay.client';
+import { RemoteCancelService } from './remote-cancel.service';
 import { SubscriptionEventsService } from './subscription-events.service';
 
 type Verify = z.output<typeof verifyPaymentSchema>;
 type Kind = 'plan' | 'delivery_addon';
 
-/** Monthly renewals before a subscription completes (10 years; renews until cancelled). */
-const TOTAL_CYCLES = 120;
-/** Razorpay plan of the Delivery add-on: { id, amount } (a new one when the price changes). */
-const ADDON_PLAN_KEY = 'billing.addon_razorpay_plan';
+/** Package with its level, for the billing screen. */
+const packageInclude = {
+  plan: { select: { code: true, name: true } },
+} satisfies Prisma.PackageInclude;
 
 const subscriptionSelect = {
   id: true,
@@ -43,29 +54,37 @@ const subscriptionSelect = {
   currentPeriodEnd: true,
   graceUntil: true,
   cancelAtPeriodEnd: true,
+  startsAt: true,
   plan: { select: { code: true } },
+  package: { select: { code: true, name: true } },
 } satisfies Prisma.SubscriptionSelect;
 
 /**
- * The owner's "Plan & billing" (S-04): see the plan and usage, subscribe to
- * Basic or Premium or the Delivery add-on through Razorpay, confirm the
- * checkout, cancel at the end of the paid month, and see payments with
- * their GST invoices.
+ * The owner's "Plan & billing" (S-04): see the package, its limits and usage,
+ * buy a package through Razorpay (one subscription, one fixed monthly price),
+ * confirm the checkout, cancel at the end of the paid month, and see payments
+ * with their GST invoices.
  *
- * Switching plans: the new plan starts as soon as it is paid and the old
- * subscription ends then (no proration in the MVP). Subscribing again to the
- * plan that is set to end starts the new subscription when the old one ends.
+ * Switching packages (no proration in the MVP):
+ *  - to a higher package: it starts as soon as it is paid and the old
+ *    subscription ends then;
+ *  - to a lower package (audit B3): it starts when the paid month of the
+ *    current one ends. Once its checkout is authorised the current one is set
+ *    to end then; until that moment nothing about the current one changes;
+ *  - buying again the package that is set to end ("Resume") starts the new
+ *    subscription when the old one ends.
+ * A package waiting to start shows as `scheduled`; cancelling stops it too (B4).
  */
 @Injectable()
 export class SubscriptionsService {
-  private readonly logger = new Logger(SubscriptionsService.name);
-
   constructor(
     private readonly prisma: PrismaService,
     private readonly razorpay: RazorpayClient,
     private readonly settings: SettingsService,
     private readonly events: SubscriptionEventsService,
     private readonly sync: BillingSyncService,
+    private readonly checkout: CheckoutService,
+    private readonly remoteCancel: RemoteCancelService,
   ) {}
 
   async overview(shopId: string): Promise<BillingOverview> {
@@ -73,111 +92,86 @@ export class SubscriptionsService {
     const [shop, settings, facts] = await Promise.all([
       this.prisma.shop.findUniqueOrThrow({
         where: { id: shopId },
-        select: { planCode: true, deliveryAddonUntil: true },
+        select: {
+          deliveryAddonUntil: true,
+          appointmentsUntil: true,
+          package: { include: packageInclude },
+        },
       }),
       this.settings.get(),
       subscriptionFacts(this.prisma, shopId),
     ]);
-    const plan = await this.planRow(shop.planCode);
+    // The shop's package (set by billing sync), else Free.
+    const pkg = shop.package ?? (await this.freePackage());
     const eff = effectiveBilling(facts, now, settings.graceDays);
-    const addon = facts
-      .filter((f) => f.kind === 'delivery_addon' && (grantEnd(f, settings.graceDays) ?? now) > now)
-      .sort(
-        (a, b) => (b.currentPeriodEnd?.getTime() ?? 0) - (a.currentPeriodEnd?.getTime() ?? 0),
-      )[0];
-    const [planSub, addonSub, usage] = await Promise.all([
+    const [subscription, scheduled, usage] = await Promise.all([
       this.summary(eff.planSubscriptionId),
-      this.summary(addon?.id ?? null),
-      this.usage(shopId, plan),
+      this.scheduledSummary(shopId),
+      this.usage(shopId, pkg),
     ]);
-    const addonActive = !!shop.deliveryAddonUntil && shop.deliveryAddonUntil > now;
     return {
-      plan: toPublicPlan(plan),
-      subscription: planSub,
-      deliveryAddon: {
-        availableOnPlan: plan.deliveryAddonAllowed,
-        active: addonActive,
-        activeUntil: addonActive ? shop.deliveryAddonUntil!.toISOString() : null,
-        subscription: addonSub,
-        priceWithGst: withGst(settings.deliveryAddonPrice),
-      },
+      plan: toPublicPlan(pkg.plan),
+      package: toPublicPackage(pkg),
+      subscription,
+      scheduled,
+      delivery: feature(shop.deliveryAddonUntil, now),
+      appointments: feature(shop.appointmentsUntil, now),
       usage,
       paymentsEnabled: this.razorpay.enabled,
     };
   }
 
-  /** Starts a Razorpay subscription for Basic or Premium; the browser opens Checkout with it. */
-  async subscribe(shopId: string, code: PaidPlanCode): Promise<Checkout> {
-    if (!this.razorpay.enabled) throw paymentsUnavailable();
-    await this.assertNotSuspended(shopId);
-    const plan = await this.prisma.plan.findUnique({ where: { code } });
-    if (!plan?.isActive || plan.priceMonthly <= 0) throw planUnavailable(code);
-
-    const { graceDays } = await this.settings.get();
-    const facts = await subscriptionFacts(this.prisma, shopId);
-    const eff = effectiveBilling(facts, new Date(), graceDays);
-    const current = facts.find((f) => f.id === eff.planSubscriptionId);
-    let startAt: Date | undefined;
-    if (current && eff.planCode === code) {
-      if (!current.cancelAtPeriodEnd || !current.currentPeriodEnd) throw alreadySubscribed('plan');
-      startAt = current.currentPeriodEnd; // resume: start when the ending one ends
-    }
-
-    const razorpayPlanId = await this.razorpayPlanForPlan(plan);
-    return this.start(shopId, 'plan', {
-      planId: plan.id,
-      amount: withGst(plan.priceMonthly),
-      razorpayPlanId,
-      description: `Adsapp ${plan.name} plan, monthly`,
-      notes: { plan: code },
-      startAt,
-    });
-  }
-
   /**
-   * The Delivery add-on: its own monthly subscription, separate from the plan.
-   * Any plan whose `deliveryAddonAllowed` is on can buy it (all are by default, Free included).
+   * Starts a Razorpay subscription for a package (a level plus Appointments
+   * and/or Delivery); the browser opens Checkout with it.
    */
-  async subscribeAddon(shopId: string): Promise<Checkout> {
+  async subscribe(shopId: string, code: string): Promise<Checkout> {
     if (!this.razorpay.enabled) throw paymentsUnavailable();
     await this.assertNotSuspended(shopId);
-    const shop = await this.prisma.shop.findUniqueOrThrow({
-      where: { id: shopId },
-      select: { planCode: true },
+    const pkg = await this.prisma.package.findUnique({
+      where: { code },
+      include: { plan: { select: { code: true } } },
     });
-    const plan = await this.planRow(shop.planCode);
-    if (!plan.deliveryAddonAllowed) {
-      throw new AppError(
-        ErrorCode.ADDON_NEEDS_PLAN,
-        "The Delivery add-on isn't available on your plan.",
-        HttpStatus.FORBIDDEN,
-      );
+    if (!pkg?.isActive || pkg.plan.code === 'free' || pkg.priceMonthly <= 0) {
+      throw planUnavailable(code);
     }
-    const { deliveryAddonPrice, graceDays } = await this.settings.get();
-    if (deliveryAddonPrice <= 0) throw planUnavailable('delivery_addon');
 
-    const now = new Date();
-    const current = (await subscriptionFacts(this.prisma, shopId))
-      .filter((f) => f.kind === 'delivery_addon' && (grantEnd(f, graceDays) ?? now) > now)
-      .sort(
-        (a, b) => (b.currentPeriodEnd?.getTime() ?? 0) - (a.currentPeriodEnd?.getTime() ?? 0),
-      )[0];
-    let startAt: Date | undefined;
-    if (current) {
-      if (!current.cancelAtPeriodEnd || !current.currentPeriodEnd) {
-        throw alreadySubscribed('delivery_addon');
+    // One checkout at a time per shop: the decision below reads the current state (B1).
+    return this.checkout.locked(shopId, async () => {
+      const { graceDays } = await this.settings.get();
+      const facts = await subscriptionFacts(this.prisma, shopId);
+      const eff = effectiveBilling(facts, new Date(), graceDays);
+      const current = facts.find((f) => f.id === eff.planSubscriptionId);
+      const scheduled = await this.prisma.subscription.findFirst({
+        where: {
+          shopId,
+          kind: 'plan',
+          status: 'pending',
+          startsAt: { not: null },
+          packageId: pkg.id,
+        },
+        select: { startsAt: true },
+      });
+      if (scheduled?.startsAt) throw alreadyScheduled(scheduled.startsAt);
+
+      let startAt: Date | undefined;
+      if (current && eff.packageId === pkg.id) {
+        if (!current.cancelAtPeriodEnd || !current.currentPeriodEnd) throw alreadySubscribed();
+        startAt = current.currentPeriodEnd; // resume: start when the ending one ends
+      } else if (current?.currentPeriodEnd && isDowngrade(current, pkg)) {
+        startAt = current.currentPeriodEnd; // B3: keep what was paid for until the month ends
       }
-      startAt = current.currentPeriodEnd;
-    }
 
-    const amount = withGst(deliveryAddonPrice);
-    return this.start(shopId, 'delivery_addon', {
-      planId: null,
-      amount,
-      razorpayPlanId: await this.razorpayPlanForAddon(amount),
-      description: 'Adsapp Delivery add-on, monthly',
-      notes: {},
-      startAt,
+      const razorpayPlanId = await this.checkout.razorpayPlanFor(pkg);
+      return this.checkout.start(shopId, 'plan', {
+        planId: pkg.planId,
+        packageId: pkg.id,
+        amount: withGst(pkg.priceMonthly),
+        razorpayPlanId,
+        description: `Adsapp ${pkg.name}, monthly`,
+        notes: { package: code },
+        startAt,
+      });
     });
   }
 
@@ -212,7 +206,11 @@ export class SubscriptionsService {
       this.razorpay.fetchSubscription(input.razorpaySubscriptionId),
       this.razorpay.fetchPayment(input.razorpayPaymentId),
     ]);
-    // "authenticated" = mandate set up for a later start (resume): it activates then.
+    // "authenticated" = set up for a later start (downgrade or resume): scheduled
+    // now, activated by Razorpay's first charge.
+    if (remote.status === 'authenticated') {
+      await this.events.markScheduled(sub.id, fromUnix(remote.start_at));
+    }
     if (remote.status === 'active') {
       await this.events.activate(
         sub.id,
@@ -231,11 +229,19 @@ export class SubscriptionsService {
   }
 
   /**
-   * Stops renewal: the plan runs to the end of the paid month, then the shop
-   * drops to Free; the add-on runs to the end of its month, then orders stop.
-   * The two are separate: cancelling one never ends the other.
+   * Stops renewal: the package runs to the end of the paid month, then the
+   * shop drops to Free. A package scheduled to start later is cancelled too
+   * (B4), so nothing more is charged. `delivery_addon` stops an old Delivery
+   * add-on row.
    */
   async cancel(shopId: string, kind: Kind): Promise<BillingOverview> {
+    const scheduled =
+      kind === 'plan'
+        ? await this.prisma.subscription.findMany({
+            where: { shopId, kind, status: 'pending', startsAt: { not: null } },
+            select: { id: true, razorpaySubscriptionId: true },
+          })
+        : [];
     const rows = await this.prisma.subscription.findMany({
       where: {
         shopId,
@@ -246,11 +252,11 @@ export class SubscriptionsService {
       },
       select: { id: true, razorpaySubscriptionId: true },
     });
-    if (rows.length === 0) {
+    if (rows.length === 0 && scheduled.length === 0) {
       throw new AppError(
         ErrorCode.NO_SUBSCRIPTION,
         kind === 'plan'
-          ? 'There is no renewing plan to cancel.'
+          ? 'There is no renewing package to cancel.'
           : 'There is no renewing Delivery add-on to cancel.',
         HttpStatus.CONFLICT,
       );
@@ -262,6 +268,15 @@ export class SubscriptionsService {
         data: { cancelAtPeriodEnd: true },
       });
     }
+    for (const row of scheduled) {
+      await this.prisma.subscription.update({
+        where: { id: row.id },
+        data: { status: 'cancelled', cancelledAt: new Date() },
+      });
+      // Never throws: retried by the worker if Razorpay doesn't answer (B2).
+      if (row.razorpaySubscriptionId)
+        await this.remoteCancel.cancel(row.razorpaySubscriptionId, false);
+    }
     await this.sync.sync(shopId);
     return this.overview(shopId);
   }
@@ -271,124 +286,45 @@ export class SubscriptionsService {
       where: { shopId, status: { not: 'created' } },
       orderBy: { createdAt: 'desc' },
       take: 100,
-      include: { subscription: { select: { plan: { select: { name: true } } } } },
+      include: {
+        subscription: {
+          select: { plan: { select: { name: true } }, package: { select: { name: true } } },
+        },
+      },
     });
     return rows.map(toShopPayment);
   }
 
-  /** Creates our row, then the Razorpay subscription carrying our id in its notes. */
-  private async start(
-    shopId: string,
-    kind: Kind,
-    s: {
-      planId: string | null;
-      amount: number;
-      razorpayPlanId: string;
-      description: string;
-      notes: Record<string, string>;
-      startAt?: Date;
-    },
-  ): Promise<Checkout> {
-    await this.dropUnfinished(shopId, kind);
-    const row = await this.prisma.subscription.create({
-      data: { shopId, kind, planId: s.planId, amount: s.amount, razorpayPlanId: s.razorpayPlanId },
-      select: { id: true },
+  /** The Free package row; the seeded defaults if it is missing, so the screen still works. */
+  private async freePackage(): Promise<PackageRow & { plan: { name: string } }> {
+    const row = await this.prisma.package.findUnique({
+      where: { code: 'free' },
+      include: packageInclude,
     });
-    try {
-      const remote = await this.razorpay.createSubscription({
-        planId: s.razorpayPlanId,
-        totalCount: TOTAL_CYCLES,
-        notes: { shopId, subscriptionId: row.id, kind, ...s.notes },
-        startAt:
-          s.startAt && s.startAt.getTime() > Date.now() + 60_000
-            ? Math.floor(s.startAt.getTime() / 1000)
-            : undefined,
-      });
-      await this.prisma.subscription.update({
-        where: { id: row.id },
-        data: { razorpaySubscriptionId: remote.id },
-      });
-      return {
-        subscriptionId: row.id,
-        razorpaySubscriptionId: remote.id,
-        keyId: this.razorpay.keyId!,
-        amount: s.amount,
-        description: s.description,
-        shortUrl: remote.short_url ?? null,
-      };
-    } catch (error) {
-      await this.prisma.subscription.update({ where: { id: row.id }, data: { status: 'expired' } });
-      throw error;
-    }
-  }
-
-  /** An earlier checkout that was never paid is cancelled, so it can't be paid later by mistake. */
-  private async dropUnfinished(shopId: string, kind: Kind): Promise<void> {
-    const pending = await this.prisma.subscription.findMany({
-      where: { shopId, kind, status: 'pending' },
-      select: { id: true, razorpaySubscriptionId: true },
-    });
-    for (const p of pending) {
-      if (p.razorpaySubscriptionId) {
-        await this.razorpay
-          .cancelSubscription(p.razorpaySubscriptionId, false)
-          .catch((error: unknown) =>
-            this.logger.warn(`Unpaid subscription ${p.razorpaySubscriptionId}: ${String(error)}`),
-          );
-      }
-      await this.prisma.subscription.update({
-        where: { id: p.id },
-        data: { status: 'cancelled', cancelledAt: new Date() },
-      });
-    }
-  }
-
-  /** The plan's Razorpay plan; made on first use, and again after a price change (A-09). */
-  private async razorpayPlanForPlan(plan: Plan): Promise<string> {
-    if (plan.razorpayPlanId) return plan.razorpayPlanId;
-    const created = await this.razorpay.createPlan({
-      name: `Adsapp ${plan.name}`,
-      amount: withGst(plan.priceMonthly),
-      notes: { planCode: plan.code },
-    });
-    const { count } = await this.prisma.plan.updateMany({
-      where: { id: plan.id, razorpayPlanId: null, priceMonthly: plan.priceMonthly },
-      data: { razorpayPlanId: created.id },
-    });
-    if (count === 1) return created.id;
-    // Someone else stored one meanwhile (or the price changed): use the stored one.
-    const fresh = await this.prisma.plan.findUniqueOrThrow({ where: { id: plan.id } });
-    return fresh.razorpayPlanId ?? created.id;
-  }
-
-  private async razorpayPlanForAddon(amount: number): Promise<string> {
-    const stored = await this.settings.read<{ id: string; amount: number }>(ADDON_PLAN_KEY);
-    if (stored?.amount === amount) return stored.id;
-    const created = await this.razorpay.createPlan({ name: 'Adsapp Delivery add-on', amount });
-    await this.settings.write(ADDON_PLAN_KEY, { id: created.id, amount });
-    return created.id;
-  }
-
-  private async planRow(code: 'free' | 'basic' | 'premium'): Promise<Plan> {
-    const plan = await this.prisma.plan.findUnique({ where: { code } });
-    if (plan) return plan;
-    // Seed missing: fall back to the defaults so the screen still works.
-    const d = DEFAULT_PLAN_LIMITS[code];
+    if (row) return row;
+    const d = PACKAGE_DEFAULTS.find((p) => p.code === 'free')!;
+    const { planCode: _level, ...rest } = d;
     return {
-      id: code,
-      code,
-      name: code[0]!.toUpperCase() + code.slice(1),
+      ...rest,
+      id: d.code,
+      planId: 'free',
       priceMonthly: 0,
-      ...d,
-      priorityRanking: code === 'premium',
-      notifyFollowers: code !== 'free',
-      allInsights: code !== 'free',
       razorpayPlanId: null,
       isActive: true,
-      sortOrder: PLAN_RANK[code],
       createdAt: new Date(0),
       updatedAt: new Date(0),
+      plan: { code: 'free', name: PLAN_LEVEL_NAMES.free },
     };
+  }
+
+  /** The package waiting to start (B4), if any. */
+  private async scheduledSummary(shopId: string): Promise<SubscriptionSummary | null> {
+    const row = await this.prisma.subscription.findFirst({
+      where: { shopId, kind: 'plan', status: 'pending', startsAt: { not: null } },
+      orderBy: { createdAt: 'desc' },
+      select: subscriptionSelect,
+    });
+    return row ? toSubscriptionSummary(row) : null;
   }
 
   private async summary(id: string | null): Promise<SubscriptionSummary | null> {
@@ -400,8 +336,8 @@ export class SubscriptionsService {
     return row ? toSubscriptionSummary(row) : null;
   }
 
-  private async usage(shopId: string, plan: Plan): Promise<BillingOverview['usage']> {
-    const [offers, coupons, staff] = await Promise.all([
+  private async usage(shopId: string, pkg: PackageRow): Promise<BillingOverview['usage']> {
+    const [offers, coupons, banners, staff] = await Promise.all([
       this.prisma.offer.count({ where: offerSlotsWhere(shopId) }),
       this.prisma.coupon.count({
         where: {
@@ -411,12 +347,14 @@ export class SubscriptionsService {
           offer: { status: { notIn: ['ended', 'removed'] } },
         },
       }),
+      this.prisma.banner.count({ where: bannerSlotsWhere(shopId) }),
       this.prisma.shopStaff.count({ where: { shopId, disabledAt: null } }),
     ]);
     return {
-      offers: { used: offers, limit: plan.maxOffers },
-      coupons: { used: coupons, limit: plan.maxCoupons },
-      staff: { used: staff, limit: plan.maxStaff },
+      offers: { used: offers, limit: pkg.maxOffers },
+      coupons: { used: coupons, limit: pkg.maxCoupons },
+      banners: { used: banners, limit: bannerLimitFor(pkg.plan.code, pkg.maxBanners) },
+      staff: { used: staff, limit: pkg.maxStaff },
     };
   }
 
@@ -438,13 +376,47 @@ function planUnavailable(what: string): AppError {
   );
 }
 
-function alreadySubscribed(kind: Kind): AppError {
+function alreadySubscribed(): AppError {
   return new AppError(
     ErrorCode.ALREADY_SUBSCRIBED,
-    kind === 'plan'
-      ? 'Your shop already has this plan.'
-      : 'Your shop already has the Delivery add-on.',
+    'Your shop already has this package.',
     HttpStatus.CONFLICT,
-    { kind },
+    { kind: 'plan' },
   );
+}
+
+function alreadyScheduled(startsAt: Date): AppError {
+  const day = startsAt.toLocaleDateString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    dateStyle: 'medium',
+  });
+  return new AppError(
+    ErrorCode.ALREADY_SUBSCRIBED,
+    `This package already starts on ${day}.`,
+    HttpStatus.CONFLICT,
+    { kind: 'plan', startsAt: startsAt.toISOString() },
+  );
+}
+
+/** A lower package than the current one (packageRank: level, then Delivery, then Appointments). */
+function isDowngrade(
+  current: SubscriptionFacts,
+  pkg: { includesAppointments: boolean; includesDelivery: boolean; plan: { code: string } },
+): boolean {
+  const next = packageRank({
+    planCode: pkg.plan.code as PlanCode,
+    includesAppointments: pkg.includesAppointments,
+    includesDelivery: pkg.includesDelivery,
+  });
+  const now = packageRank({
+    planCode: current.planCode ?? 'free',
+    includesAppointments: current.includesAppointments ?? false,
+    includesDelivery: current.includesDelivery ?? false,
+  });
+  return next < now;
+}
+
+function feature(until: Date | null, now: Date): PackageFeature {
+  const active = !!until && until > now;
+  return { active, activeUntil: active ? until.toISOString() : null };
 }

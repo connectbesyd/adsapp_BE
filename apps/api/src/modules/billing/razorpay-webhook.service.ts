@@ -8,6 +8,7 @@ import { fromUnix } from './billing-rules';
 import { EventPaymentsService } from './event-payments.service';
 import { RazorpayClient, type RazorpayPayment, type RazorpaySubscription } from './razorpay.client';
 import { SubscriptionEventsService } from './subscription-events.service';
+import { WhatsappRechargeService } from '../whatsapp/whatsapp-recharge.service';
 
 interface WebhookBody {
   event: string;
@@ -39,6 +40,7 @@ export class RazorpayWebhookService {
     private readonly razorpay: RazorpayClient,
     private readonly events: SubscriptionEventsService,
     private readonly eventPayments: EventPaymentsService,
+    private readonly whatsappRecharges: WhatsappRechargeService,
   ) {}
 
   async handle(
@@ -96,13 +98,16 @@ export class RazorpayWebhookService {
       return;
     }
     // Event posts are one-time orders, not subscriptions (U-31).
+    // WhatsApp credit packs are one-time orders too (S-25).
     if ((body.event === 'payment.captured' || body.event === 'order.paid') && payment) {
       if (await this.eventPayments.onCaptured(payment)) return;
+      if (await this.whatsappRecharges.onCaptured(payment)) return;
     }
     if (
       body.event === 'payment.failed' &&
       payment &&
-      (await this.eventPayments.onFailed(payment))
+      ((await this.eventPayments.onFailed(payment)) ||
+        (await this.whatsappRecharges.onFailed(payment)))
     ) {
       return;
     }
@@ -157,8 +162,13 @@ export class RazorpayWebhookService {
       case 'subscription.completed':
         await this.events.markExpired(sub.id);
         return;
+      case 'subscription.authenticated':
+        // Set up for a later start (a downgrade or a resume, B3): scheduled.
+        // Also sent for immediate ones; markScheduled ignores those.
+        await this.events.markScheduled(sub.id, fromUnix(remote.start_at));
+        return;
       default:
-        // authenticated, paused, updated…: nothing to do.
+        // paused, updated…: nothing to do.
         this.logger.debug(`Webhook ${body.event} ignored`);
     }
   }

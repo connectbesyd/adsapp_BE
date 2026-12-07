@@ -1,24 +1,26 @@
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { ErrorCode, formatRupees, GST_PERCENT } from '@adsapp/shared';
+import { ErrorCode, formatRupees, GST_PERCENT, type PlaceRef } from '@adsapp/shared';
 import { AppError } from '../../common/errors/app-error';
 import { SettingsService } from '../../common/settings/settings.service';
 import { type Env } from '../../config/env.schema';
 import type { Prisma } from '../../generated/prisma/client';
 import { MailService } from '../../infra/mail/mail.module';
 import { PrismaService } from '../../infra/prisma/prisma.service';
+import { placeRefs } from '../places/places.service';
 import { financialYear, invoiceNumber } from './billing-rules';
 
 type Tx = Prisma.TransactionClient;
 
 const invoiceInclude = {
-  subscription: { select: { kind: true, plan: { select: { name: true } } } },
+  subscription: {
+    select: { kind: true, plan: { select: { name: true } }, package: { select: { name: true } } },
+  },
   shop: {
     select: {
       name: true,
       addressLine: true,
       pincode: true,
-      area: { select: { name: true, city: { select: { name: true, state: true } } } },
       owner: { select: { name: true, email: true, phone: true } },
     },
   },
@@ -28,13 +30,23 @@ const invoiceInclude = {
 
 type InvoiceRow = Prisma.PaymentGetPayload<{ include: typeof invoiceInclude }>;
 
+/** The buyer fields frozen on a payment when it is paid. */
+export interface InvoiceBuyer {
+  buyerName: string;
+  buyerContact: string | null;
+  buyerAddress: string | null;
+  placeOfSupply: string | null;
+}
+
 /**
  * GST invoices for paid payments (S-04, U-31): consecutive numbers per
  * financial year ("ADS/26-27/000123", gap-free: assigned in the payment's
  * transaction), an HTML invoice that can be opened or printed, and an email
  * copy when the payment is made. Shop payments are billed to the shop and
  * emailed to the owner; event payments are billed to the poster and emailed to
- * them, with the place of supply stored on the payment when it was paid.
+ * them. Who it is billed to (name, contact, address, place of supply) is
+ * stored on the payment when it is paid (`buyer`), so an invoice never changes
+ * after it is issued.
  * Amounts include 18% GST: CGST 9% + SGST 9% when the place of supply is the
  * seller's state, else IGST 18%.
  */
@@ -63,6 +75,28 @@ export class InvoiceService {
     return invoiceNumber(fy, await this.settings.nextInSequence(tx, `invoice_seq:${fy}`));
   }
 
+  /**
+   * Who a shop payment is billed to, as of now: the shop's name, its owner's
+   * name, its address and the state of its pincode. Store it on the payment in
+   * the transaction that marks it paid.
+   */
+  async buyer(tx: Tx, shopId: string): Promise<InvoiceBuyer> {
+    const shop = await tx.shop.findUniqueOrThrow({
+      where: { id: shopId },
+      select: { name: true, addressLine: true, pincode: true, owner: { select: { name: true } } },
+    });
+    const place = shop.pincode ? (await placeRefs(tx, [shop.pincode])).get(shop.pincode) : undefined;
+    const address = [shop.addressLine, place?.name, place?.district, shop.pincode]
+      .filter(Boolean)
+      .join(', ');
+    return {
+      buyerName: shop.name,
+      buyerContact: shop.owner.name || null,
+      buyerAddress: address || null,
+      placeOfSupply: place?.state ?? null,
+    };
+  }
+
   /** The invoice page (HTML) of a paid payment of this shop. */
   async html(shopId: string, paymentId: string): Promise<string> {
     const payment = await this.prisma.payment.findFirst({
@@ -72,7 +106,7 @@ export class InvoiceService {
     if (!payment?.invoiceNumber) {
       throw new AppError(ErrorCode.NOT_FOUND, 'No invoice for this payment.', HttpStatus.NOT_FOUND);
     }
-    return this.render(payment);
+    return await this.render(payment);
   }
 
   /** The invoice page of a paid event payment of this poster (U-32). */
@@ -84,7 +118,7 @@ export class InvoiceService {
     if (!payment?.invoiceNumber) {
       throw new AppError(ErrorCode.NOT_FOUND, 'No invoice for this payment.', HttpStatus.NOT_FOUND);
     }
-    return this.render(payment);
+    return await this.render(payment);
   }
 
   /** Emails the invoice to the owner (or the poster). Never throws (the payment is already recorded). */
@@ -100,16 +134,27 @@ export class InvoiceService {
         to,
         subject: `Adsapp invoice ${payment.invoiceNumber}: ₹${formatRupees(payment.amount)} paid`,
         text: `Thank you. We received ₹${formatRupees(payment.amount)} (incl. GST) for ${describe(payment)}. Invoice ${payment.invoiceNumber} is attached below and in Plan & billing.`,
-        html: this.render(payment),
+        html: await this.render(payment),
       });
     } catch (error) {
       this.logger.warn(`Invoice email for payment ${paymentId} failed: ${String(error)}`);
     }
   }
 
-  private render(p: InvoiceRow): string {
+  /**
+   * The invoice HTML. Shop payments paid before the buyer was stored (none
+   * after the backfill migration) fall back to the shop's current details.
+   */
+  private async render(p: InvoiceRow): Promise<string> {
+    const live =
+      p.buyerName === null && p.purpose !== 'event' && p.shop?.pincode
+        ? (await placeRefs(this.prisma, [p.shop.pincode])).get(p.shop.pincode)
+        : undefined;
+    return this.page(p, billedTo(p, live ?? null));
+  }
+
+  private page(p: InvoiceRow, buyer: ReturnType<typeof billedTo>): string {
     const taxable = p.amount - p.gstAmount;
-    const buyer = billedTo(p);
     const shopState = buyer.state;
     const intraState = !!shopState && shopState.toLowerCase() === this.seller.state.toLowerCase();
     const half = Math.floor(p.gstAmount / 2);
@@ -151,12 +196,23 @@ ${p.refundedAmount > 0 ? `<p>Refunded: ${rupees(p.refundedAmount)}</p>` : ''}
 }
 
 /** Who the invoice is billed to: the shop, or the person who paid for an event post. */
-function billedTo(p: InvoiceRow): {
+function billedTo(
+  p: InvoiceRow,
+  place: PlaceRef | null,
+): {
   name: string;
   contact: string;
   address: string;
   state: string | null;
 } {
+  if (p.buyerName !== null) {
+    return {
+      name: p.buyerName,
+      contact: p.buyerContact ?? '',
+      address: p.buyerAddress ?? '',
+      state: p.placeOfSupply,
+    };
+  }
   if (p.purpose === 'event' || !p.shop) {
     return {
       name: p.user?.name ?? 'Adsapp customer',
@@ -168,15 +224,16 @@ function billedTo(p: InvoiceRow): {
   return {
     name: p.shop.name,
     contact: p.shop.owner.name ?? '',
-    address: [p.shop.addressLine, p.shop.area?.name, p.shop.area?.city.name, p.shop.pincode]
+    address: [p.shop.addressLine, place?.name, place?.district, p.shop.pincode]
       .filter(Boolean)
       .join(', '),
-    state: p.shop.area?.city.state ?? null,
+    state: place?.state ?? null,
   };
 }
 
 function describe(p: {
   purpose: string;
+  whatsappCredits?: number | null;
   subscription: InvoiceRow['subscription'];
   event: InvoiceRow['event'];
 }): string {
@@ -185,6 +242,10 @@ function describe(p: {
   }
   if (p.purpose === 'delivery_addon') return 'Adsapp Delivery add-on (1 month)';
   if (p.purpose === 'banner') return 'Adsapp banner slot';
+  if (p.purpose === 'whatsapp_recharge') {
+    return `Adsapp WhatsApp order alerts: ${p.whatsappCredits ?? ''} credits`.replace(':  ', ': ');
+  }
+  if (p.subscription?.package) return `Adsapp ${p.subscription.package.name} (1 month)`;
   return `Adsapp ${p.subscription?.plan?.name ?? ''} plan (1 month)`.replace('  ', ' ');
 }
 

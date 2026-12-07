@@ -5,7 +5,6 @@ import {
   type CustomerOrder,
   type CustomerOrderPage,
   type customerOrderQuerySchema,
-  DEFAULT_PLAN_LIMITS,
   deliveryHoursSchema,
   ErrorCode,
   formatRupees,
@@ -23,6 +22,7 @@ import { PrismaService } from '../../infra/prisma/prisma.service';
 import { StorageService } from '../../infra/storage/storage.module';
 import { EventsService } from '../analytics/events.service';
 import { NotifierService } from '../notifications/notifier.service';
+import { WhatsappAlertsService } from '../whatsapp/whatsapp-alerts.service';
 import {
   type AddressSnapshot,
   orderDetailInclude,
@@ -74,6 +74,7 @@ export class OrdersService {
     private readonly storage: StorageService,
     private readonly notifier: NotifierService,
     private readonly events: EventsService,
+    private readonly whatsapp: WhatsappAlertsService,
   ) {}
 
   async place(userId: string, input: PlaceOrder): Promise<CustomerOrder> {
@@ -111,11 +112,7 @@ export class OrdersService {
         HttpStatus.FORBIDDEN,
       );
     }
-    const plan = await this.prisma.plan.findUnique({
-      where: { code: shop.planCode },
-      select: { deliveryAddonAllowed: true },
-    });
-    const access = ordersAccess(plan ?? DEFAULT_PLAN_LIMITS[shop.planCode], shop, now);
+    const access = ordersAccess(shop, now);
     if (!access.takesOrders || shop.deliveryRadiusM == null) {
       throw ordersUnavailable(access.reason ?? 'delivery_off');
     }
@@ -231,6 +228,8 @@ export class OrdersService {
         link: `/shop/orders/${order.id}`,
       })),
     );
+    // WhatsApp order alert to the shop (S-25): paid with credits, never holds up the order.
+    await this.whatsapp.orderPlaced(order.id, now);
     await this.events.record({ shopId: shop.id, type: 'order', actorKey: userId, refId: order.id });
     return toCustomerOrder(order, (k) => this.media(k));
   }
@@ -368,7 +367,7 @@ export class OrdersService {
   }
 
   private media(key: string | null) {
-    return key ? { key, url: this.storage.publicUrl(key) } : null;
+    return key ? this.storage.media(key) : null;
   }
 }
 

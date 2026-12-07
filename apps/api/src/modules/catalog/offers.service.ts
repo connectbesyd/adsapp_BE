@@ -74,7 +74,7 @@ export class OffersService {
    * none of the plan's live-offer slots: the limit is checked on publish.
    */
   async create(shopId: string, input: OfferInput): Promise<OwnerOffer> {
-    this.assertPhotos(shopId, input.images);
+    await this.assertPhotos(shopId, input.images);
     const row = await this.prisma.$transaction(async (tx) => {
       await this.limits.assertOffersAllowed(tx, shopId);
       // Linking items is optional, and only for shops that take orders.
@@ -93,7 +93,7 @@ export class OffersService {
   }
 
   async replace(shopId: string, id: string, input: OfferInput): Promise<OwnerOffer> {
-    this.assertPhotos(shopId, input.images);
+    await this.assertPhotos(shopId, input.images);
     const row = await this.prisma.$transaction(async (tx) => {
       await lockCoupon(tx, shopId, id);
       const current = await this.load(tx, shopId, id);
@@ -128,8 +128,8 @@ export class OffersService {
   }
 
   /**
-   * draft or paused → active, if the plan has a live-offer slot free
-   * (Plan.maxOffers: Basic 20, Premium 80). The first publish sets
+   * draft or paused → active, if the package has a live-offer slot free
+   * (Package.maxOffers, admin-set per package). The first publish sets
    * publishedAt, and followers are notified once (S-10) when the offer starts.
    */
   async publish(shopId: string, id: string): Promise<OwnerOffer> {
@@ -262,9 +262,9 @@ export class OffersService {
   }
 
   /** 1 to 3 photos, each uploaded for this shop's offers (kind `poster`). */
-  private assertPhotos(shopId: string, images: string[]): void {
+  private async assertPhotos(shopId: string, images: string[]): Promise<void> {
     if (images.length < OFFER_PHOTOS.MIN) throw photoRequired();
-    for (const key of images) this.media.assertKey(shopId, ShopMediaKind.POSTER, key, 'images');
+    await this.media.assertKeys(shopId, ShopMediaKind.POSTER, images, 'images');
   }
 
   private async load(db: Tx | PrismaService, shopId: string, id: string): Promise<OwnerOfferRow> {

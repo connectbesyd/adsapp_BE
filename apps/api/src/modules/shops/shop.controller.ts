@@ -6,12 +6,15 @@ import {
   ApiForbiddenResponse,
   ApiOkResponse,
   ApiOperation,
+  ApiServiceUnavailableResponse,
   ApiTags,
   ApiUnprocessableEntityResponse,
 } from '@nestjs/swagger';
 import {
   type DeliverySettings,
+  type Media,
   type OwnerShop,
+  ShopMediaKind,
   ShopPermission,
   type ShopStatusCard,
   type UploadTicket,
@@ -38,7 +41,9 @@ import {
   ShopLocationDto,
   ShopPhotosDto,
   ShopStatusCardDto,
+  MediaDto,
   ShopUploadDto,
+  UploadConfirmDto,
   UploadTicketDto,
 } from './shops.dto';
 
@@ -103,10 +108,11 @@ export class ShopController {
   @ShopAccess(ShopPermission.MANAGE_PROFILE)
   @ApiOperation({
     summary: 'Wizard step 2 (Location): map pin and address',
-    description: 'The area is assigned from the pin.',
+    description:
+      'The pin can be anywhere in India; the pincode is required and must be a real one (VALIDATION_FAILED on pincode otherwise). It makes the shop part of that place.',
   })
   @ApiOkResponse({ type: OwnerShopDto })
-  @ApiUnprocessableEntityResponse({ description: 'OUTSIDE_SERVICE_AREA' })
+  @ApiUnprocessableEntityResponse({ description: 'OUTSIDE_SERVICE_AREA (outside India)' })
   location(
     @CurrentShop() shop: ShopAccessContext,
     @Body() body: ShopLocationDto,
@@ -142,7 +148,7 @@ export class ShopController {
   @ApiOperation({
     summary: 'Delivery add-on status and delivery settings',
     description:
-      'addon.active = false: show "Buy the Delivery add-on" instead of the form. Orders are home delivery only.',
+      'addon.active = false: show "Choose a package with Delivery" instead of the form. Orders are home delivery only.',
   })
   @ApiOkResponse({ type: DeliverySettingsDto })
   delivery(@CurrentShop() shop: ShopAccessContext): Promise<DeliverySettings> {
@@ -171,7 +177,7 @@ export class ShopController {
   @ApiOperation({
     summary: 'Get a pre-signed URL to upload a shop image',
     description:
-      'PUT the file to uploadUrl with the given headers (exactly `size` bytes), then save the key in the matching step.',
+      'PUT the file to uploadUrl with the given headers (exactly `size` bytes), then send the key to POST /shop/uploads/confirm.',
   })
   @ApiOkResponse({ type: UploadTicketDto })
   upload(
@@ -179,6 +185,24 @@ export class ShopController {
     @Body() body: ShopUploadDto,
   ): Promise<UploadTicket> {
     return this.media.createUpload(shop.shopId, body);
+  }
+
+  @Post('uploads/confirm')
+  @HttpCode(200)
+  @ShopAccess(ShopPermission.MANAGE_PROFILE)
+  @ApiOperation({
+    summary: 'Check and prepare an uploaded shop image',
+    description:
+      'After the PUT: the server checks it is a real picture, turns it upright, removes hidden data (GPS) and makes WebP sizes. Save the returned key in the matching step.',
+  })
+  @ApiOkResponse({ type: MediaDto })
+  @ApiUnprocessableEntityResponse({ description: 'MEDIA_INVALID { field, reason }' })
+  @ApiServiceUnavailableResponse({ description: 'MEDIA_NOT_READY: try again' })
+  confirmUpload(
+    @CurrentShop() shop: ShopAccessContext,
+    @Body() body: UploadConfirmDto,
+  ): Promise<Media> {
+    return this.media.confirm(shop.shopId, Object.values(ShopMediaKind), body.key);
   }
 
   @Post('publish')

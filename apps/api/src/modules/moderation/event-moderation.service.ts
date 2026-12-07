@@ -295,7 +295,7 @@ export class EventModerationService {
     const open = reports.filter((r) => r.status === 'open');
     const reasons = new Map<ReportReason, number>();
     for (const r of reports) reasons.set(r.reason, (reasons.get(r.reason) ?? 0) + 1);
-    const url = (k: string) => this.storage.publicUrl(k);
+    const url = (k: string) => this.storage.media(k);
     return {
       event: {
         id: event.id,
@@ -305,7 +305,7 @@ export class EventModerationService {
         endsAt: event.endsAt.toISOString(),
         state: eventState(event),
         statusReason: event.statusReason,
-        images: (event.images ?? []).map((k) => ({ key: k, url: url(k) })),
+        images: (event.images ?? []).map((k) => url(k)),
         likeCount: event.likeCount,
         poster: {
           id: event.user.id,
@@ -324,7 +324,7 @@ export class EventModerationService {
         targetTitle: event.title,
         reason: r.reason,
         note: r.note,
-        photo: r.photo ? { key: r.photo, url: url(r.photo) } : null,
+        photo: r.photo ? url(r.photo) : null,
         status: r.status,
         resolutionNote: r.resolutionNote,
         reporter: r.reporter,

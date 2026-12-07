@@ -11,7 +11,7 @@ const complete = {
   wizardStep: 5,
   name: 'Ravi Stores',
   categoryId: 'c1',
-  areaId: 'a1',
+  pincode: '682030',
   addressLine: 'MG Road',
   timings: DEFAULT_SHOP_TIMINGS,
   whatsapp: '+919000000001',

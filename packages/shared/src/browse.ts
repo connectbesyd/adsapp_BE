@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { DiscountType } from './catalog';
 import { publicDeliverySchema } from './delivery';
+import { placeRefSchema } from './places';
 import { mediaSchema, shopTimingsSchema } from './shops';
 
 /**
@@ -170,7 +171,8 @@ export const publicShopSchema = z.object({
   name: z.string(),
   description: z.string().nullable(),
   category: categoryRef.nullable(),
-  areaName: z.string().nullable(),
+  /** The shop's pincode with its locality, district and state. */
+  place: placeRefSchema.nullable(),
   logo: mediaSchema.nullable(),
   signboardPhoto: mediaSchema.nullable(),
   bannerImage: mediaSchema.nullable(),
@@ -188,6 +190,8 @@ export const publicShopSchema = z.object({
   isFollowing: z.boolean().nullable(),
   /** Home delivery details; null when the shop doesn't deliver (no add-on, or switched off). */
   delivery: publicDeliverySchema.nullable(),
+  /** Customers can book a token (show "Book appointment"; sessions: GET /browse/shops/:slug/appointments). */
+  takesAppointments: z.boolean(),
   /** Live offers, newest first. */
   offers: z.array(publicOfferSchema),
   /** Visible items, offer items first (U-09). */

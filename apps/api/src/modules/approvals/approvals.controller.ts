@@ -55,7 +55,9 @@ export class ApprovalsController {
   @HttpCode(200)
   @ApiOperation({ summary: 'Approve: runs the refund, extension, cancellation or removal' })
   @ApiOkResponse({ type: ApprovalDto })
-  @ApiConflictResponse({ description: 'APPROVAL_DECIDED' })
+  @ApiConflictResponse({
+    description: 'APPROVAL_DECIDED, or SUBSCRIPTION_CHANGED (the request was closed instead)',
+  })
   approve(
     @CurrentUser() actor: RequestUser,
     @Param('id', new ParseUUIDPipe()) id: string,

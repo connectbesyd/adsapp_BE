@@ -1,10 +1,11 @@
 import { ErrorCode } from '@adsapp/shared';
-import type { AppError } from '../../common/errors/app-error';
+import { AppError } from '../../common/errors/app-error';
 import type { PrismaService } from '../../infra/prisma/prisma.service';
 import { argOf } from '../../testing/mock-args';
 import type { PlacesService } from '../places/places.service';
 import { ShopMediaService } from './shop-media.service';
 import { ShopProfileService } from './shop-profile.service';
+import { MediaService } from '../media/media.service';
 
 const SHOP = '0195a1b2-0000-7000-8000-000000000001';
 const KEY = (kind: string) => `shops/${SHOP}/${kind}/3f2b8c1e-1d2a-4b5c-9d8e-7f6a5b4c3d2e.jpg`;
@@ -52,18 +53,25 @@ describe('ShopProfileService (S-02)', () => {
   };
   const user = { findUniqueOrThrow: jest.fn() };
   const tx = { shop, $executeRaw: jest.fn() };
-  const plan = { findUnique: jest.fn().mockResolvedValue({ deliveryAddonAllowed: true }) };
   const prisma = {
     shop,
     user,
-    plan,
     $queryRaw: jest.fn().mockResolvedValue([]),
     $transaction: jest.fn((fn: (t: typeof tx) => unknown) => fn(tx)),
   };
-  const places = { findActiveCategory: jest.fn(), findAreaForPoint: jest.fn() };
+  const places = {
+    findActiveCategory: jest.fn(),
+    assertPincode: jest.fn(),
+    placeRef: jest.fn().mockResolvedValue(null),
+  };
+  const storage = {
+    media: (k: string) => ({ key: k, url: `https://cdn/${k}`, sizes: { sm: '', md: '', lg: '' } }),
+    exists: jest.fn().mockResolvedValue(true),
+  };
   const media = new ShopMediaService(
-    { publicUrl: (k: string) => `https://cdn/${k}` } as never,
+    storage as never,
     { consume: jest.fn() } as never,
+    new MediaService(storage as never, { consume: jest.fn() } as never, {} as never, {} as never),
   );
   const service = new ShopProfileService(
     prisma as unknown as PrismaService,
@@ -113,20 +121,33 @@ describe('ShopProfileService (S-02)', () => {
   });
 
   describe('location (step 2)', () => {
-    const location = { lat: 10.0159, lng: 76.3419, addressLine: 'Seaport-Airport Road' };
+    const location = {
+      lat: 10.0159,
+      lng: 76.3419,
+      addressLine: 'Seaport-Airport Road',
+      pincode: '682030',
+    };
 
-    it('assigns the area from the pin, never from the client', async () => {
-      places.findAreaForPoint.mockResolvedValue({ id: 'area-1', name: 'Kakkanad' });
+    it('takes any pin in India with a known pincode', async () => {
       await service.updateLocation(SHOP, location);
-      expect(places.findAreaForPoint).toHaveBeenCalledWith(10.0159, 76.3419);
-      expect(argOf(shop.update)).toMatchObject({ data: { areaId: 'area-1', wizardStep: 2 } });
+      expect(places.assertPincode).toHaveBeenCalledWith('682030');
+      expect(argOf(shop.update)).toMatchObject({ data: { pincode: '682030', wizardStep: 2 } });
       expect(tx.$executeRaw).toHaveBeenCalled();
     });
 
-    it('refuses a pin outside every active area', async () => {
-      places.findAreaForPoint.mockResolvedValue(null);
+    it('refuses a pin outside India', async () => {
+      await expect(
+        errorCode(service.updateLocation(SHOP, { ...location, lat: 51.5, lng: -0.12 })),
+      ).resolves.toBe(ErrorCode.OUTSIDE_SERVICE_AREA);
+      expect(shop.update).not.toHaveBeenCalled();
+    });
+
+    it('refuses a pincode India Post doesn’t have', async () => {
+      places.assertPincode.mockRejectedValueOnce(
+        new AppError(ErrorCode.VALIDATION_FAILED, 'Unknown', 400),
+      );
       await expect(errorCode(service.updateLocation(SHOP, location))).resolves.toBe(
-        ErrorCode.OUTSIDE_SERVICE_AREA,
+        ErrorCode.VALIDATION_FAILED,
       );
       expect(shop.update).not.toHaveBeenCalled();
     });

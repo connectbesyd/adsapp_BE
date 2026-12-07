@@ -36,14 +36,14 @@ export type UpdateProfileInput = z.input<typeof updateProfileSchema>;
 
 // ─── Add or change phone / email (OTP to the new contact) ───────────
 
-const smsContact = z.object({ channel: z.literal('sms'), phone: phoneSchema });
+const phoneContact = z.object({ channel: z.literal('whatsapp'), phone: phoneSchema });
 const emailContact = z.object({ channel: z.literal('email'), email: emailSchema });
 
-export const contactSendSchema = z.discriminatedUnion('channel', [smsContact, emailContact]);
+export const contactSendSchema = z.discriminatedUnion('channel', [phoneContact, emailContact]);
 export type ContactSendInput = z.input<typeof contactSendSchema>;
 
 export const contactVerifySchema = z.discriminatedUnion('channel', [
-  smsContact.extend({ code: otpCodeSchema }),
+  phoneContact.extend({ code: otpCodeSchema }),
   emailContact.extend({ code: otpCodeSchema }),
 ]);
 export type ContactVerifyInput = z.input<typeof contactVerifySchema>;
@@ -112,8 +112,8 @@ export type FollowingList = z.infer<typeof followingListSchema>;
 // ─── Account deletion (U-20, DPDP Act 2023) ─────────────────────────
 
 /** Which of the user's own contacts gets the confirmation code. */
-export const deleteAccountSendSchema = z.object({ channel: z.enum(['sms', 'email']) });
+export const deleteAccountSendSchema = z.object({ channel: z.enum(['whatsapp', 'email']) });
 export const deleteAccountSchema = z.object({
-  channel: z.enum(['sms', 'email']),
+  channel: z.enum(['whatsapp', 'email']),
   code: otpCodeSchema,
 });

@@ -27,14 +27,15 @@ const consent = z.literal(true, 'Consent to the Terms and Privacy Policy is requ
 
 // ─── End-user OTP login (U-11) ──────────────────────────────────────
 
-const smsTarget = z.object({ channel: z.literal('sms'), phone: phoneSchema });
+/** Phone codes go by WhatsApp (authentication template); there is no SMS. */
+const phoneTarget = z.object({ channel: z.literal('whatsapp'), phone: phoneSchema });
 const emailTarget = z.object({ channel: z.literal('email'), email: emailSchema });
 
-export const otpSendSchema = z.discriminatedUnion('channel', [smsTarget, emailTarget]);
+export const otpSendSchema = z.discriminatedUnion('channel', [phoneTarget, emailTarget]);
 export type OtpSendInput = z.input<typeof otpSendSchema>;
 
 export const otpVerifySchema = z.discriminatedUnion('channel', [
-  smsTarget.extend({ code: otpCodeSchema, consent }),
+  phoneTarget.extend({ code: otpCodeSchema, consent }),
   emailTarget.extend({ code: otpCodeSchema, consent }),
 ]);
 export type OtpVerifyInput = z.input<typeof otpVerifySchema>;
@@ -82,6 +83,8 @@ export type OwnerSignupPhoneVerified = z.infer<typeof ownerSignupPhoneVerifiedSc
 export const adminLoginSchema = z.object({
   email: emailSchema,
   password: z.string().min(1).max(256),
+  /** Cloudflare Turnstile token; needed only after CAPTCHA_REQUIRED. */
+  captchaToken: z.string().min(1).max(2048).optional(),
 });
 export const adminLoginVerifySchema = z.object({
   challengeId: z.string().min(1),

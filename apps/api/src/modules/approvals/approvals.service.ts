@@ -12,6 +12,7 @@ import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import type { RequestUser } from '../auth/decorators';
 import { BillingAdminService } from '../billing/billing-admin.service';
+import { seenFromPayload, subscriptionChange } from '../billing/subscription-change';
 import { EventModerationService } from '../moderation/event-moderation.service';
 import { type ContentRef, ModerationService } from '../moderation/moderation.service';
 import { NotifierService } from '../notifications/notifier.service';
@@ -29,6 +30,8 @@ type Row = Prisma.ApprovalRequestGetPayload<{ include: typeof include }>;
  * The super admin's approval queue (A-15). Approving runs the requested
  * action (refund, extend or cancel a subscription, remove content, pause or
  * remove an event) as the super admin; rejecting just closes it. The requester is told either way.
+ * An extend or cancel whose subscription changed since the request (ended,
+ * set to end, or replaced by a newer one) is closed instead of run (audit B5).
  * Others see only their own requests.
  */
 @Injectable()
@@ -59,6 +62,16 @@ export class ApprovalsService {
   ): Promise<Approval> {
     const row = await this.claim(actor.id, id, 'approved', note);
     const payload = (row.payload ?? {}) as Record<string, unknown>;
+    if (row.type === 'extend_subscription' || row.type === 'cancel_subscription') {
+      const changed = await subscriptionChange(
+        this.prisma,
+        row.targetId,
+        row.type,
+        row.createdAt,
+        seenFromPayload(payload),
+      );
+      if (changed) await this.closeAsChanged(actor, row, changed, ip);
+    }
     try {
       switch (row.type) {
         case 'refund':
@@ -124,6 +137,31 @@ export class ApprovalsService {
     const row = await this.claim(actor.id, id, 'rejected', note);
     await this.finish(actor, row, 'rejected', note, ip);
     return this.get(id);
+  }
+
+  /**
+   * The subscription changed since the request: the request is closed as
+   * rejected with the reason, the requester is told, and the super admin gets
+   * SUBSCRIPTION_CHANGED. Nothing about the subscription changes.
+   */
+  private async closeAsChanged(
+    actor: RequestUser,
+    row: Row,
+    reason: string,
+    ip: string | null,
+  ): Promise<never> {
+    const decisionNote = `Subscription changed: ${reason}`;
+    await this.prisma.approvalRequest.update({
+      where: { id: row.id },
+      data: { status: 'rejected', decisionNote },
+    });
+    await this.finish(actor, row, 'rejected', decisionNote, ip);
+    throw new AppError(
+      ErrorCode.SUBSCRIPTION_CHANGED,
+      `${reason} The request was closed; ask again if it is still needed.`,
+      HttpStatus.CONFLICT,
+      { reason },
+    );
   }
 
   /** Pending → decided, once: a second click (or a parallel one) gets APPROVAL_DECIDED. */

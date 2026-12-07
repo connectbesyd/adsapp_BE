@@ -7,6 +7,10 @@ type Tx = Prisma.TransactionClient;
  * the caller's transaction. Follows, likes, events, saved locations, push tokens,
  * notifications and staff access are deleted; unused coupons expire; the
  * address and contact copied onto past orders, and order notes, are cleared;
+ * upcoming appointment tokens are cancelled and every booking's name and
+ * phone are cleared; their videos are deleted; a creator approval ends and its
+ * code stops (screenshots are deleted by the nightly job); coins go; a creator
+ * code sign-up is unlinked but keeps its phone hash (one bonus per phone, ever);
  * name, phone, email and Google link are cleared. An anonymous `deleted` row
  * stays, so shops' coupon and order counts stay right. The caller checks
  * that it isn't a shop owner and ends the sessions afterwards.
@@ -39,6 +43,29 @@ export async function anonymizeUser(tx: Tx, userId: string, now = new Date()): P
     where: { userId },
     data: { addressSnapshot: Prisma.DbNull, note: null },
   });
+  await tx.appointment.updateMany({
+    where: { userId, status: { in: ['pending', 'confirmed'] }, expectedAt: { gt: now } },
+    data: { status: 'cancelled', cancelledBy: 'system', statusReason: 'Account deleted' },
+  });
+  await tx.appointment.updateMany({
+    where: { userId },
+    data: { customerName: 'Deleted user', customerPhone: null },
+  });
+  await tx.creatorVideo.deleteMany({ where: { userId } });
+  await tx.creatorApplication.updateMany({
+    where: { userId, status: 'pending' },
+    data: { status: 'withdrawn', reviewedAt: now },
+  });
+  await tx.creatorCode.updateMany({
+    where: { creatorId: userId, status: 'active' },
+    data: { status: 'off' },
+  });
+  await tx.creatorProfile.updateMany({
+    where: { userId },
+    data: { status: 'deleted', channelHandle: null, channelUrl: null, bio: '' },
+  });
+  await tx.coinTransaction.deleteMany({ where: { userId } });
+  await tx.codeSignup.updateMany({ where: { userId }, data: { userId: null } });
   await tx.user.update({
     where: { id: userId },
     data: {
@@ -51,6 +78,7 @@ export async function anonymizeUser(tx: Tx, userId: string, now = new Date()): P
       role: 'user',
       status: 'deleted',
       deletedAt: now,
+      coinBalance: 0,
     },
   });
 }

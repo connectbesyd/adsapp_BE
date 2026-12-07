@@ -6,6 +6,7 @@ import type { BillingAdminService } from '../billing/billing-admin.service';
 import type { EventModerationService } from '../moderation/event-moderation.service';
 import type { ModerationService } from '../moderation/moderation.service';
 import type { NotifierService } from '../notifications/notifier.service';
+import { argOf } from '../../testing/mock-args';
 import { ApprovalsService } from './approvals.service';
 
 const superAdmin: RequestUser = { id: 'sa', role: 'super_admin', sessionId: 'x' };
@@ -35,6 +36,7 @@ describe('ApprovalsService (A-15)', () => {
       update: jest.fn(),
     },
     activityLog: { create: jest.fn() },
+    subscription: { findUnique: jest.fn(), findFirst: jest.fn() },
   };
   const billing = { doRefund: jest.fn(), doExtend: jest.fn(), doCancel: jest.fn() };
   const notifier = { notify: jest.fn() };
@@ -74,5 +76,85 @@ describe('ApprovalsService (A-15)', () => {
     expect(prisma.approvalRequest.update).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ status: 'pending' }) as unknown }),
     );
+  });
+  describe('extend and cancel check the subscription again (audit B5)', () => {
+    const requestedAt = new Date('2026-12-01T10:00:00Z');
+    const extendRow = {
+      ...row,
+      type: 'extend_subscription',
+      targetType: 'subscription',
+      targetId: 's1',
+      payload: { days: 30, seen: { status: 'active', cancelAtPeriodEnd: false } },
+      reason: 'Goodwill',
+      createdAt: requestedAt,
+    };
+    const sub = (over: Record<string, unknown> = {}) => ({
+      id: 's1',
+      shopId: 'shop1',
+      kind: 'plan',
+      status: 'active',
+      cancelAtPeriodEnd: false,
+      ...over,
+    });
+    const approveExtend = () => {
+      prisma.approvalRequest.findUnique.mockResolvedValueOnce(extendRow);
+      return service.approve(superAdmin, 'ap1', null, null).catch((e: AppError) => e);
+    };
+    const expectClosed = (result: unknown) => {
+      expect(result).toHaveProperty('code', ErrorCode.SUBSCRIPTION_CHANGED);
+      expect(billing.doExtend).not.toHaveBeenCalled();
+      const closed = argOf<{ where: unknown; data: { status: string; decisionNote: string } }>(
+        prisma.approvalRequest.update,
+      );
+      expect(closed.where).toEqual({ id: 'ap1' });
+      expect(closed.data.status).toBe('rejected');
+      expect(closed.data.decisionNote).toMatch(/^Subscription changed: /);
+      expect(notifier.notify).toHaveBeenCalledWith([
+        expect.objectContaining({ userId: 'm1', title: 'Request rejected' }),
+      ]);
+    };
+
+    it('runs the extension when the subscription is still the current one', async () => {
+      prisma.subscription.findUnique.mockResolvedValue(sub());
+      prisma.subscription.findFirst.mockResolvedValue(null);
+      await approveExtend();
+      expect(billing.doExtend).toHaveBeenCalledWith('sa', 's1', 30, 'Goodwill', null);
+      const { where } = argOf<{ where: Record<string, unknown> }>(prisma.subscription.findFirst);
+      expect(where).toMatchObject({
+        shopId: 'shop1',
+        kind: 'plan',
+        id: { not: 's1' },
+        createdAt: { gt: requestedAt },
+      });
+    });
+
+    it('closes the request when the subscription ended since (e.g. a downgrade)', async () => {
+      prisma.subscription.findUnique.mockResolvedValue(sub({ status: 'cancelled' }));
+      expectClosed(await approveExtend());
+    });
+
+    it('closes the request when the shop has a newer subscription', async () => {
+      prisma.subscription.findUnique.mockResolvedValue(sub());
+      prisma.subscription.findFirst.mockResolvedValue({ id: 's2' });
+      expectClosed(await approveExtend());
+    });
+
+    it('closes an extension when the subscription was set to end after the request', async () => {
+      prisma.subscription.findUnique.mockResolvedValue(sub({ cancelAtPeriodEnd: true }));
+      prisma.subscription.findFirst.mockResolvedValue(null);
+      expectClosed(await approveExtend());
+    });
+
+    it('still cancels a checkout that is not paid yet', async () => {
+      prisma.subscription.findUnique.mockResolvedValue(sub({ status: 'pending' }));
+      prisma.subscription.findFirst.mockResolvedValue(null);
+      prisma.approvalRequest.findUnique.mockResolvedValueOnce({
+        ...extendRow,
+        type: 'cancel_subscription',
+        payload: { atPeriodEnd: false },
+      });
+      await service.approve(superAdmin, 'ap1', null, null);
+      expect(billing.doCancel).toHaveBeenCalledWith('sa', 's1', false, 'Goodwill', null);
+    });
   });
 });

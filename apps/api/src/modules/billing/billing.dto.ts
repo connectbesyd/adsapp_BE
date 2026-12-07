@@ -1,6 +1,7 @@
 import {
   adminActionResultSchema,
   adminCancelSubscriptionSchema,
+  adminPackageSchema,
   adminPaymentPageSchema,
   adminPaymentQuerySchema,
   adminPlanListSchema,
@@ -19,6 +20,7 @@ import {
   revenueReportSchema,
   shopPaymentListSchema,
   subscribeSchema,
+  updatePackageSchema,
   updatePlanSchema,
   updatePlatformSettingsSchema,
   verifyPaymentSchema,
@@ -51,3 +53,7 @@ export class RefundDto extends createZodDto(refundSchema) {}
 export class AdminActionResultDto extends createZodDto(adminActionResultSchema) {}
 export class RevenueQueryDto extends createZodDto(revenueQuerySchema) {}
 export class RevenueReportDto extends createZodDto(revenueReportSchema) {}
+
+// Packages (A-09)
+export class AdminPackageDto extends createZodDto(adminPackageSchema) {}
+export class UpdatePackageDto extends createZodDto(updatePackageSchema) {}

@@ -10,6 +10,18 @@ export interface MailMessage {
   html?: string;
 }
 
+/**
+ * Timeouts so a slow or silent mail server fails fast instead of holding an
+ * OTP request or a webhook for minutes (audit P4). A pooled transport keeps
+ * at most `maxConnections` open; extra sends wait for a free one.
+ */
+export const SMTP_LIMITS = {
+  connectionTimeout: 10_000,
+  greetingTimeout: 10_000,
+  socketTimeout: 20_000,
+  maxConnections: 5,
+} as const;
+
 /** Transactional email over SMTP (Mailpit locally, SES/Brevo in production). */
 @Injectable()
 export class MailService implements OnApplicationShutdown {
@@ -28,6 +40,7 @@ export class MailService implements OnApplicationShutdown {
       secure: port === 465,
       auth: user && pass ? { user, pass } : undefined,
       pool: true,
+      ...SMTP_LIMITS,
     });
   }
 

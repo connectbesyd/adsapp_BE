@@ -1,15 +1,23 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Put } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Put } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiCreatedResponse,
   ApiForbiddenResponse,
   ApiOkResponse,
   ApiOperation,
+  ApiServiceUnavailableResponse,
   ApiTags,
+  ApiUnprocessableEntityResponse,
 } from '@nestjs/swagger';
-import { type Item, type ItemList, ShopPermission, type UploadTicket } from '@adsapp/shared';
+import {
+  type Item,
+  type ItemList,
+  type Media,
+  ShopPermission,
+  type UploadTicket,
+} from '@adsapp/shared';
 import { CurrentShop, ShopAccess, type ShopAccessContext } from '../auth/decorators';
-import { UploadTicketDto } from '../shops/shops.dto';
+import { MediaDto, UploadConfirmDto, UploadTicketDto } from '../shops/shops.dto';
 import {
   CatalogUploadDto,
   ImportItemsDto,
@@ -79,7 +87,8 @@ export class ItemsController {
   @Post('catalog/uploads')
   @ApiOperation({
     summary: 'Pre-signed URL for an item photo or an offer photo (kind poster, 1 to 3 per offer)',
-    description: 'PUT the file there with the headers, then save the key on the item or offer.',
+    description:
+      'PUT the file there with the headers, then send the key to POST /shop/catalog/uploads/confirm.',
   })
   @ApiCreatedResponse({ type: UploadTicketDto })
   upload(
@@ -87,5 +96,21 @@ export class ItemsController {
     @Body() body: CatalogUploadDto,
   ): Promise<UploadTicket> {
     return this.items.createUpload(shop.shopId, body);
+  }
+
+  @Post('catalog/uploads/confirm')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Check and prepare an uploaded item or offer photo',
+    description: 'After the PUT. Save the returned key on the item or offer.',
+  })
+  @ApiOkResponse({ type: MediaDto })
+  @ApiUnprocessableEntityResponse({ description: 'MEDIA_INVALID { field, reason }' })
+  @ApiServiceUnavailableResponse({ description: 'MEDIA_NOT_READY: try again' })
+  confirmUpload(
+    @CurrentShop() shop: ShopAccessContext,
+    @Body() body: UploadConfirmDto,
+  ): Promise<Media> {
+    return this.items.confirmUpload(shop.shopId, body.key);
   }
 }

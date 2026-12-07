@@ -47,9 +47,13 @@ class ShopInsightsDto extends createZodDto(shopInsightsSchema) {}
 class OfferStatsListDto extends createZodDto(offerStatsListSchema) {}
 class OfferInsightsDto extends createZodDto(offerInsightsSchema) {}
 
-/** Views and taps from the browser (S-14). No login needed. */
+/**
+ * Views and taps from the browser (S-14). No login needed. Its own path:
+ * `/events` belongs to local events (U-30), and two handlers on one route
+ * meant every tracking call went to the wrong one (audit TEST-1).
+ */
 @ApiTags('analytics')
-@Controller('events')
+@Controller('track')
 export class EventsController {
   constructor(private readonly events: EventsService) {}
 

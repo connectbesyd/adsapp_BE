@@ -18,11 +18,11 @@ describe('AlertService', () => {
 
   it('posts the message to the Discord webhook, without pinging anyone', async () => {
     fetchMock.mockResolvedValue(new Response(null, { status: 204 }));
-    await service(URL).send('SMS ceiling reached');
+    await service(URL).send('WhatsApp ceiling reached');
     const [url, init] = fetchMock.mock.calls[0]!;
     expect(url).toBe(URL);
     const body = JSON.parse((init as RequestInit).body as string) as Record<string, unknown>;
-    expect(body.content).toBe('[adsapp staging] SMS ceiling reached');
+    expect(body.content).toBe('[adsapp staging] WhatsApp ceiling reached');
     expect(body.allowed_mentions).toEqual({ parse: [] });
   });
 

@@ -42,12 +42,58 @@ describe('billing rules (S-04)', () => {
     expect(grantEnd(sub({ status: 'expired' }), 3)).toBeNull();
   });
 
-  it('no subscription = Free, no add-on', () => {
+  it('no subscription = Free, no Delivery, no Appointments', () => {
     expect(effectiveBilling([], now, 3)).toEqual({
       planCode: 'free',
       planSubscriptionId: null,
+      packageId: null,
       deliveryAddonUntil: null,
+      appointmentsUntil: null,
     });
+  });
+
+  it('a package gives its level, and Delivery and Appointments when it includes them', () => {
+    const eff = effectiveBilling(
+      [
+        sub({
+          id: 'x',
+          packageId: 'pkg_basic_ad',
+          includesAppointments: true,
+          includesDelivery: true,
+          razorpaySubscriptionId: null,
+        }),
+      ],
+      now,
+      3,
+    );
+    expect(eff).toEqual({
+      planCode: 'basic',
+      planSubscriptionId: 'x',
+      packageId: 'pkg_basic_ad',
+      deliveryAddonUntil: at(10),
+      appointmentsUntil: at(10),
+    });
+  });
+
+  it('a package without Appointments leaves the token system off', () => {
+    const eff = effectiveBilling([sub({ planCode: 'premium', packageId: 'p' })], now, 3);
+    expect(eff.appointmentsUntil).toBeNull();
+    expect(eff.deliveryAddonUntil).toBeNull();
+  });
+
+  it('packages rank by level, then what they include', () => {
+    const eff = effectiveBilling(
+      [
+        sub({ id: 'ba', packageId: 'ba', includesAppointments: true, currentPeriodEnd: at(30) }),
+        sub({ id: 'bad', packageId: 'bad', includesAppointments: true, includesDelivery: true }),
+      ],
+      now,
+      0,
+    );
+    expect(eff).toMatchObject({ planSubscriptionId: 'bad', packageId: 'bad' });
+    // Appointments stays on to the later of the two paid periods.
+    expect(eff.appointmentsUntil).toEqual(at(30));
+    expect(eff.deliveryAddonUntil).toEqual(at(10));
   });
 
   it('the higher plan wins while two overlap (right after a switch)', () => {
@@ -77,7 +123,13 @@ describe('billing rules (S-04)', () => {
       now,
       3,
     );
-    expect(eff).toEqual({ planCode: 'free', planSubscriptionId: null, deliveryAddonUntil: at(4) });
+    expect(eff).toEqual({
+      planCode: 'free',
+      planSubscriptionId: null,
+      packageId: null,
+      deliveryAddonUntil: at(4),
+      appointmentsUntil: null,
+    });
   });
 
   it('GST invoice numbers are per Indian financial year, at most 16 characters', () => {

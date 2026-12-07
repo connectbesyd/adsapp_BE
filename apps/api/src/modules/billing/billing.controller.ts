@@ -55,7 +55,9 @@ export class BillingController {
   ) {}
 
   @Get()
-  @ApiOperation({ summary: 'Current plan, subscription, Delivery add-on and limits used' })
+  @ApiOperation({
+    summary: 'Current package (level, Delivery, Appointments), subscription and limits used',
+  })
   @ApiOkResponse({ type: BillingOverviewDto })
   overview(@CurrentShop() shop: ShopAccessContext): Promise<BillingOverview> {
     return this.subscriptions.overview(shop.shopId);
@@ -63,28 +65,20 @@ export class BillingController {
 
   @Post('subscribe')
   @ApiOperation({
-    summary: 'Buy or switch to Basic or Premium: returns what Razorpay Checkout needs',
+    summary: 'Buy or switch to a package: returns what Razorpay Checkout needs',
     description:
-      'Open Checkout with `razorpaySubscriptionId` and `keyId`, then send its result to POST /shop/billing/verify. A switch takes effect when paid; the old plan ends then.',
+      'One package per shop, e.g. `basic_appointments`. Open Checkout with `razorpaySubscriptionId` and `keyId`, then send its result to POST /shop/billing/verify. A switch takes effect when paid; the old package ends then.',
   })
   @ApiCreatedResponse({ type: CheckoutDto })
   @ApiConflictResponse({ description: 'ALREADY_SUBSCRIBED or PLAN_UNAVAILABLE' })
   @ApiServiceUnavailableResponse({ description: 'PAYMENTS_UNAVAILABLE (Razorpay not set up yet)' })
   subscribe(@CurrentShop() shop: ShopAccessContext, @Body() body: SubscribeDto): Promise<Checkout> {
-    return this.subscriptions.subscribe(shop.shopId, body.plan);
-  }
-
-  @Post('delivery-addon')
-  @ApiOperation({ summary: 'Buy the Delivery add-on (monthly; any plan, Free included)' })
-  @ApiCreatedResponse({ type: CheckoutDto })
-  @ApiConflictResponse({ description: 'ALREADY_SUBSCRIBED or PLAN_UNAVAILABLE' })
-  subscribeAddon(@CurrentShop() shop: ShopAccessContext): Promise<Checkout> {
-    return this.subscriptions.subscribeAddon(shop.shopId);
+    return this.subscriptions.subscribe(shop.shopId, body.package);
   }
 
   @Post('verify')
   @HttpCode(200)
-  @ApiOperation({ summary: "Confirm Razorpay Checkout's payment; the plan or add-on starts now" })
+  @ApiOperation({ summary: "Confirm Razorpay Checkout's payment; the package starts now" })
   @ApiOkResponse({ type: BillingOverviewDto })
   @ApiBadRequestResponse({ description: 'PAYMENT_INVALID (signature mismatch)' })
   verify(
@@ -97,7 +91,7 @@ export class BillingController {
   @Post('cancel')
   @HttpCode(200)
   @ApiOperation({
-    summary: 'Stop renewing the plan (and the add-on); it runs to the end of the paid month',
+    summary: 'Stop renewing the package; it runs to the end of the paid month',
   })
   @ApiOkResponse({ type: BillingOverviewDto })
   @ApiConflictResponse({ description: 'NO_SUBSCRIPTION' })
@@ -107,7 +101,9 @@ export class BillingController {
 
   @Post('delivery-addon/cancel')
   @HttpCode(200)
-  @ApiOperation({ summary: 'Stop renewing the Delivery add-on' })
+  @ApiOperation({
+    summary: 'Stop renewing an old Delivery add-on (bought before packages; no longer sold)',
+  })
   @ApiOkResponse({ type: BillingOverviewDto })
   cancelAddon(@CurrentShop() shop: ShopAccessContext): Promise<BillingOverview> {
     return this.subscriptions.cancel(shop.shopId, 'delivery_addon');
@@ -140,7 +136,7 @@ export class PlansController {
   @Public()
   @Get()
   @Header('Cache-Control', 'public, max-age=300')
-  @ApiOperation({ summary: 'Plans with prices (excl. and incl. GST), limits and the add-on price' })
+  @ApiOperation({ summary: 'Plan levels with their limits, and the packages on sale with prices' })
   @ApiOkResponse({ type: PlanListDto })
   list(): Promise<PlanList> {
     return this.plans.publicList();

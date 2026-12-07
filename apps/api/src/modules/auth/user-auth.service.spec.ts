@@ -25,7 +25,7 @@ describe('UserAuthService (U-11)', () => {
     update: jest.fn(),
     create: jest.fn(),
   };
-  const otp = { send: jest.fn(), verify: jest.fn() };
+  const otp = { send: jest.fn(), sendDecoy: jest.fn(), verify: jest.fn() };
   const tokens = {
     issue: jest.fn().mockResolvedValue({
       accessToken: 'at',
@@ -74,12 +74,12 @@ describe('UserAuthService (U-11)', () => {
   describe('OTP login', () => {
     it('creates the account at the first login with the contact verified and consent recorded', async () => {
       const outcome = await service.verifyOtp(
-        { channel: 'sms', phone: '+919000000001' },
+        { channel: 'whatsapp', phone: '+919000000001' },
         '123456',
         client,
       );
       expect(otp.verify).toHaveBeenCalledWith(
-        { purpose: 'login', channel: 'sms', to: '+919000000001' },
+        { purpose: 'login', channel: 'whatsapp', to: '+919000000001' },
         '123456',
       );
       const { data } = argOf<{ data: Row }>(user.create);
@@ -91,18 +91,41 @@ describe('UserAuthService (U-11)', () => {
     it('refuses admins and blocked accounts', async () => {
       byPhone = account({ role: 'support' });
       await expect(
-        errorCode(service.verifyOtp({ channel: 'sms', phone: '+919000000001' }, '1', client)),
+        errorCode(service.verifyOtp({ channel: 'whatsapp', phone: '+919000000001' }, '1', client)),
       ).resolves.toBe(ErrorCode.ADMIN_LOGIN_REQUIRED);
       byPhone = account({ status: 'blocked' });
       await expect(
-        errorCode(service.verifyOtp({ channel: 'sms', phone: '+919000000001' }, '1', client)),
+        errorCode(service.verifyOtp({ channel: 'whatsapp', phone: '+919000000001' }, '1', client)),
       ).resolves.toBe(ErrorCode.ACCOUNT_BLOCKED);
       expect(tokens.issue).not.toHaveBeenCalled();
     });
 
+    it('answers an admin\'s phone or email with "code sent" but sends no code (S1)', async () => {
+      byEmail = account({ role: 'manager', email: 'boss@adsapp.in' });
+      await service.sendOtp({ channel: 'email', email: 'boss@adsapp.in' }, client);
+      expect(otp.sendDecoy).toHaveBeenCalledWith({
+        purpose: 'login',
+        channel: 'email',
+        to: 'boss@adsapp.in',
+      });
+      byPhone = account({ role: 'super_admin', phone: '+919000000003' });
+      await service.sendOtp({ channel: 'whatsapp', phone: '+919000000003' }, client);
+      expect(otp.sendDecoy).toHaveBeenCalledTimes(2);
+      expect(otp.send).not.toHaveBeenCalled();
+    });
+
+    it('sends a real code to everyone else, known or new', async () => {
+      byPhone = account({ role: 'owner', phone: '+919000000004' });
+      await service.sendOtp({ channel: 'whatsapp', phone: '+919000000004' }, client);
+      byEmail = null;
+      await service.sendOtp({ channel: 'email', email: 'new@gmail.com' }, client);
+      expect(otp.send).toHaveBeenCalledTimes(2);
+      expect(otp.sendDecoy).not.toHaveBeenCalled();
+    });
+
     it('records consent at the first login of an account created by a shop owner (staff)', async () => {
       byPhone = account({ role: 'staff', phone: '+919000000002', consentAt: null });
-      await service.verifyOtp({ channel: 'sms', phone: '+919000000002' }, '123456', client);
+      await service.verifyOtp({ channel: 'whatsapp', phone: '+919000000002' }, '123456', client);
       const { data } = argOf<{ data: Row }>(user.update);
       expect(data.consentAt).toBeInstanceOf(Date);
       expect(data.phoneVerifiedAt).toBeInstanceOf(Date);

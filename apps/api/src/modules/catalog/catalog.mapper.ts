@@ -7,10 +7,10 @@ import {
 } from '@adsapp/shared';
 import type { Prisma } from '../../generated/prisma/client';
 
-type Url = (key: string) => string;
+type Url = (key: string) => Media;
 
 export function media(key: string | null, url: Url): Media | null {
-  return key ? { key, url: url(key) } : null;
+  return key ? url(key) : null;
 }
 
 export function discountPercent(price: number, offerPrice: number | null): number | null {
@@ -61,7 +61,7 @@ export function toOwnerOffer(row: OwnerOfferRow, url: Url, now = new Date()): Ow
     id: row.id,
     title: row.title,
     poster: media(row.images?.[0] ?? null, url),
-    images: (row.images ?? []).map((k) => ({ key: k, url: url(k) })),
+    images: (row.images ?? []).map((k) => url(k)),
     likeCount: row.likeCount,
     discountType: row.discountType,
     discountValue: row.discountValue,

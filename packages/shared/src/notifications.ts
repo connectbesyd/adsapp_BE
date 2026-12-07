@@ -18,6 +18,18 @@ export const NotificationType = {
   TICKET_REPLY: 'ticket_reply',
   /** Your event went live, was refunded, paused, restored or removed (U-31, A-11b). */
   EVENT_UPDATE: 'event_update',
+  /** To the shop's owner and staff: someone booked a token. */
+  NEW_APPOINTMENT: 'new_appointment',
+  /** To the customer: approved, rejected, cancelled, the day alert. */
+  APPOINTMENT_UPDATE: 'appointment_update',
+  /** Your video was hidden, restored or removed (A-11a). */
+  VIDEO_UPDATE: 'video_update',
+  /** Creator application decided, creator status changed (CR-15, CR-16). */
+  CREATOR_UPDATE: 'creator_update',
+  /** Your banner was approved, rejected, paused, restored or removed (A-11c). */
+  BANNER_UPDATE: 'banner_update',
+  /** Coins added or taken back (CR-07, CR-17). */
+  COINS_UPDATE: 'coins_update',
   SYSTEM: 'system',
 } as const;
 export type NotificationType = (typeof NotificationType)[keyof typeof NotificationType];

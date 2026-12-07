@@ -5,8 +5,12 @@ import { REDIS } from '../../../infra/redis/redis.module';
 import { type BufferedEvent, EVENT_BUFFER_KEY } from '../events.service';
 
 const BATCH = 1000;
-/** Batches per run; the rest waits for the next run (every 10 seconds). */
-const MAX_BATCHES = 20;
+/**
+ * How long one run keeps taking batches; the rest waits for the next run
+ * (every 10 seconds). A time budget instead of a batch count, so a busy day
+ * isn't capped at a fixed number of events a second.
+ */
+export const FLUSH_BUDGET_MS = 8_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TYPES = new Set([
   'visit',
@@ -33,11 +37,16 @@ export class EventFlushService {
     @Inject(REDIS) private readonly redis: Redis,
   ) {}
 
-  async flush(): Promise<number> {
+  async flush(now: () => number = Date.now): Promise<number> {
     let written = 0;
-    for (let i = 0; i < MAX_BATCHES; i++) {
+    const deadline = now() + FLUSH_BUDGET_MS;
+    let drained = false;
+    while (now() < deadline) {
       const raw = await this.redis.lpop(EVENT_BUFFER_KEY, BATCH);
-      if (!raw || raw.length === 0) break;
+      if (!raw || raw.length === 0) {
+        drained = true;
+        break;
+      }
       const events = raw.map(parse).filter((e): e is BufferedEvent => e !== null);
       try {
         written += await this.insert(events);
@@ -45,9 +54,16 @@ export class EventFlushService {
         await this.redis.rpush(EVENT_BUFFER_KEY, ...raw);
         throw error;
       }
-      if (raw.length < BATCH) break;
+      if (raw.length < BATCH) {
+        drained = true;
+        break;
+      }
     }
     if (written > 0) this.logger.debug(`${written} events written`);
+    if (!drained) {
+      const left = await this.redis.llen(EVENT_BUFFER_KEY);
+      if (left > 0) this.logger.warn(`${left} events still waiting after this run`);
+    }
     return written;
   }
 

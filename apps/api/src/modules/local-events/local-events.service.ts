@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import {
   ErrorCode,
@@ -10,6 +9,8 @@ import {
   OFFER_PHOTOS,
   type UploadTicket,
   type UserRole,
+  type Media,
+  MediaProfile,
 } from '@adsapp/shared';
 import type { z } from 'zod';
 import { AppError } from '../../common/errors/app-error';
@@ -18,9 +19,14 @@ import { SettingsService } from '../../common/settings/settings.service';
 import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { StorageService } from '../../infra/storage/storage.module';
-import { PlacesService } from '../places/places.service';
-import { outsideServiceArea } from '../shops/shop-errors';
-import { isEventPhotoKey, myEventInclude, type MyEventRow, toMyEvent } from './local-events.mapper';
+import { assertInIndia } from '../places/places.service';
+import {
+  eventPhotoPrefix,
+  myEventInclude,
+  type MyEventRow,
+  toMyEvent,
+} from './local-events.mapper';
+import { MediaService } from '../media/media.service';
 
 type EventInput = z.output<typeof eventInputSchema>;
 type UploadInput = z.output<typeof eventUploadSchema>;
@@ -28,7 +34,6 @@ type Db = PrismaService | Prisma.TransactionClient;
 type LatLng = { lat: number; lng: number };
 
 const DAY_MS = 86_400_000;
-const EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' } as const;
 /** Photo uploads per person per hour. */
 const UPLOAD_LIMIT = { limit: 30, windowSeconds: 3600 };
 
@@ -46,7 +51,7 @@ const stateInvalid = (state: string, message: string) =>
 /**
  * Posting local events (U-31, U-32). Logged-in end users and shop owners (the
  * controller keeps staff out) save a draft with 1 to 3 photos, a place inside
- * an active area and dates that end within the admin's limit (default 30
+ * a place in India and dates that end within the admin's limit (default 30
  * days). Paying makes it live (BillingModule's event checkout). Once paid,
  * the title, description and photos can change, but the dates and the place
  * can't (EVENT_LOCKED). Deleting is always allowed and never refunds.
@@ -55,13 +60,13 @@ const stateInvalid = (state: string, message: string) =>
 export class LocalEventsService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly places: PlacesService,
     private readonly storage: StorageService,
     private readonly rateLimit: RateLimitService,
     private readonly settings: SettingsService,
+    private readonly media: MediaService,
   ) {}
 
-  /** A pre-signed PUT for one event photo (`events/<userId>/…`). */
+  /** A pre-signed PUT for one event photo (`events/<userId>/…`); then `confirmUpload`. */
   async upload(userId: string, input: UploadInput): Promise<UploadTicket> {
     await this.rateLimit.consume(
       `event-upload:${userId}`,
@@ -69,9 +74,12 @@ export class LocalEventsService {
       UPLOAD_LIMIT.windowSeconds,
       'Too many uploads. Please try again later.',
     );
-    const key = `events/${userId}/${randomUUID()}.${EXT[input.contentType]}`;
-    const put = await this.storage.presignPut(key, input.contentType, input.size);
-    return { key, ...put };
+    return this.media.ticket(eventPhotoPrefix(userId), input.contentType, input.size);
+  }
+
+  /** Checks and resizes an uploaded event photo; returns the key to send in `images`. */
+  confirmUpload(userId: string, key: string): Promise<Media> {
+    return this.media.confirm(`user:${userId}`, key, eventPhotoPrefix(userId), MediaProfile.EVENT);
   }
 
   async create(user: { id: string; role: UserRole }, input: EventInput): Promise<MyEvent> {
@@ -82,10 +90,9 @@ export class LocalEventsService {
       DAY_MS / 1000,
       'You started many events today. Please try again tomorrow.',
     );
-    this.assertPhotos(user.id, input.images);
+    await this.assertPhotos(user.id, input.images);
     await this.assertDates(input.endsAt);
-    const area = await this.places.findAreaForPoint(input.location.lat, input.location.lng);
-    if (!area) throw outsideServiceArea();
+    assertInIndia(input.location);
     const shopId = input.tagMyShop ? await this.ownShopId(user) : null;
 
     const id = await this.prisma.$transaction(async (tx) => {
@@ -93,7 +100,6 @@ export class LocalEventsService {
         data: {
           userId: user.id,
           shopId,
-          areaId: area.id,
           title: input.title,
           description: input.description,
           startsAt: input.startsAt,
@@ -118,7 +124,7 @@ export class LocalEventsService {
     id: string,
     input: EventInput,
   ): Promise<MyEvent> {
-    this.assertPhotos(user.id, input.images);
+    await this.assertPhotos(user.id, input.images);
     const current = await this.load(this.prisma, user.id, id);
     if (current.status === 'removed') {
       throw stateInvalid('removed', 'Adsapp removed this event, so it can no longer be edited.');
@@ -144,15 +150,13 @@ export class LocalEventsService {
     }
 
     await this.assertDates(input.endsAt);
-    const area = await this.places.findAreaForPoint(input.location.lat, input.location.lng);
-    if (!area) throw outsideServiceArea();
+    assertInIndia(input.location);
     await this.prisma.$transaction(async (tx) => {
       // Conditional, so a payment that lands meanwhile can't be overwritten.
       const { count } = await tx.localEvent.updateMany({
         where: { id, userId: user.id, status: 'draft' },
         data: {
           shopId,
-          areaId: area.id,
           title: input.title,
           description: input.description,
           startsAt: input.startsAt,
@@ -225,18 +229,9 @@ export class LocalEventsService {
     }
   }
 
-  private assertPhotos(userId: string, images: string[]): void {
+  private async assertPhotos(userId: string, images: string[]): Promise<void> {
     if (images.length < OFFER_PHOTOS.MIN) throw photoRequired();
-    for (const key of images) {
-      if (!isEventPhotoKey(userId, key)) {
-        throw new AppError(
-          ErrorCode.MEDIA_INVALID,
-          'This photo was not uploaded for your event. Please upload it again.',
-          HttpStatus.UNPROCESSABLE_ENTITY,
-          { field: 'images' },
-        );
-      }
-    }
+    await this.media.assertImages(eventPhotoPrefix(userId), images, 'images');
   }
 
   /** The owner's own shop; only owners can tag one. */
@@ -263,7 +258,7 @@ export class LocalEventsService {
   }
 
   private view(row: MyEventRow, location: LatLng | null): MyEvent {
-    return toMyEvent(row, location, (k) => this.storage.publicUrl(k));
+    return toMyEvent(row, location, (k) => this.storage.media(k));
   }
 }
 

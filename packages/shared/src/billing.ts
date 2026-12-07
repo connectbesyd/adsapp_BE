@@ -1,13 +1,20 @@
 import { z } from 'zod';
-import type { PlanCode } from './plans';
+import {
+  adminPackageSchema,
+  packageCodeSchema,
+  packageFeatureSchema,
+  publicPackageSchema,
+} from './packages';
+import { PLAN_CODES } from './plans';
 
 /**
  * Plans, subscriptions and payments (S-04, A-06, A-07, A-09).
  *
  * Prices in the Plan table are per month **excluding GST**; shops pay the
  * price plus 18% GST through a Razorpay subscription that renews every month.
- * The Delivery add-on is its own monthly subscription, separate from the plan:
- * any plan can buy it (Free included), and cancelling one never ends the other.
+ * A shop buys one package (packages.ts): a plan level plus Appointments and/or
+ * Delivery, at one fixed monthly price. The old Delivery add-on subscription
+ * (kind `delivery_addon`) is no longer sold; rows that exist still count.
  * All amounts are integer paise.
  */
 
@@ -22,12 +29,6 @@ export function withGst(paise: number): number {
 export function gstIncluded(totalPaise: number): number {
   return totalPaise - Math.round((totalPaise * 100) / (100 + GST_PERCENT));
 }
-
-export const PAID_PLANS = ['basic', 'premium'] as const;
-export type PaidPlanCode = (typeof PAID_PLANS)[number];
-
-/** Higher wins when two subscriptions overlap (e.g. right after a switch). */
-export const PLAN_RANK: Readonly<Record<PlanCode, number>> = { free: 0, basic: 1, premium: 2 };
 
 /** Defaults for the admin-editable settings (A-09). */
 export const PLATFORM_SETTING_DEFAULTS = {
@@ -49,6 +50,40 @@ export const PLATFORM_SETTING_DEFAULTS = {
   eventPrice: 0,
   /** An event must end at most this many days after it is posted (U-31). */
   eventMaxDays: 30,
+
+  // Creator programme (CR-18). Each stage has a switch, off until it is ready.
+  /** Stage 1: applications, creator-only reels, the dashboard. */
+  creatorsEnabled: false,
+  /** Stage 2: sign-up codes, coins, Popular reels by points. */
+  creatorCodesEnabled: false,
+  /** Stage 3: reel requests from shops. */
+  reelRequestsEnabled: false,
+  creatorMinSubscribers: 1000,
+  /** Days after a rejection before applying again. */
+  creatorReapplyDays: 30,
+  /** Coins for a new user who joins with a creator code. */
+  coinsPerSignup: 10,
+  /** What one coin is worth, paise (10 coins = ₹1). */
+  coinValuePaise: 10,
+  /** Days after sign-up a code can still be entered. */
+  codeSignupWindowDays: 7,
+  /** Points = code sign-ups credited in this many days. */
+  pointsWindowDays: 30,
+  /** Reel ranking: the score halves at this distance (km) and after this many days. */
+  reelDistanceKm: 5,
+  reelFreshnessDays: 7,
+  /** Reels of one creator in each page of 20 (Popular). */
+  reelsPerCreatorPerPage: 2,
+  reelRequestMaxOpen: 3,
+  reelRequestMaxDays: 30,
+  /** Screenshots of decided applications are deleted after this many days. */
+  screenshotRetentionDays: 30,
+
+  // Places (pincodes with live shops) and area banners.
+  /** A place is listed near users once it has this many live shops. */
+  placeMinShops: 10,
+  /** Area banners show to users whose search circle comes within this distance (km) of the shop. */
+  bannerReachKm: 10,
 } as const;
 
 const paise = z.number().int().nonnegative().max(100_000_000);
@@ -63,6 +98,23 @@ export const platformSettingsSchema = z.object({
   feedPremiumBoost: z.number().min(1).max(5),
   eventPrice: paise,
   eventMaxDays: z.number().int().min(1).max(90),
+  creatorsEnabled: z.boolean(),
+  creatorCodesEnabled: z.boolean(),
+  reelRequestsEnabled: z.boolean(),
+  creatorMinSubscribers: z.number().int().min(0).max(10_000_000),
+  creatorReapplyDays: z.number().int().min(0).max(365),
+  coinsPerSignup: z.number().int().min(0).max(10_000),
+  coinValuePaise: z.number().int().min(0).max(10_000),
+  codeSignupWindowDays: z.number().int().min(0).max(90),
+  pointsWindowDays: z.number().int().min(1).max(365),
+  reelDistanceKm: z.number().min(0.5).max(30),
+  reelFreshnessDays: z.number().min(0.5).max(90),
+  reelsPerCreatorPerPage: z.number().int().min(1).max(20),
+  reelRequestMaxOpen: z.number().int().min(1).max(20),
+  reelRequestMaxDays: z.number().int().min(1).max(90),
+  screenshotRetentionDays: z.number().int().min(1).max(365),
+  placeMinShops: z.number().int().min(1).max(1000),
+  bannerReachKm: z.number().min(1).max(30),
 });
 export type PlatformSettings = z.infer<typeof platformSettingsSchema>;
 
@@ -72,31 +124,24 @@ export const updatePlatformSettingsSchema = platformSettingsSchema
   .refine((s) => Object.keys(s).length > 0, { message: 'Nothing to change' });
 export type UpdatePlatformSettingsInput = z.input<typeof updatePlatformSettingsSchema>;
 
-const planCodeEnum = z.enum(['free', 'basic', 'premium']);
+const planCodeEnum = z.enum(PLAN_CODES);
 
-/** A plan on the upgrade screen (GET /plans). */
+/**
+ * A plan level (GET /plans): Free, 5 posts (Starter), Basic, Premium. Levels
+ * only order and group the packages; every limit and the price are on the
+ * package (A-09).
+ */
 export const publicPlanSchema = z.object({
   code: planCodeEnum,
   name: z.string(),
-  /** Per month, excl. GST. */
-  priceMonthly: z.number().int(),
-  /** Per month incl. GST: what the shop pays. */
-  priceWithGst: z.number().int(),
-  /** Live offer posts at a time (drafts and paused offers don't count). */
-  maxOffers: z.number().int(),
-  maxCoupons: z.number().int(),
-  maxBanners: z.number().int(),
-  maxStaff: z.number().int(),
-  deliveryAddonAllowed: z.boolean(),
-  priorityRanking: z.boolean(),
-  notifyFollowers: z.boolean(),
-  allInsights: z.boolean(),
 });
 export type PublicPlan = z.infer<typeof publicPlanSchema>;
 
 export const planListSchema = z.object({
+  /** Plan levels, lowest first (for grouping the packages). */
   plans: z.array(publicPlanSchema),
-  deliveryAddon: z.object({ priceMonthly: z.number().int(), priceWithGst: z.number().int() }),
+  /** What can be bought: each a level plus what it includes, at a fixed price. */
+  packages: z.array(publicPackageSchema),
   gstPercent: z.number(),
   /** False until Razorpay is set up: show "contact support to upgrade" instead of Pay. */
   paymentsEnabled: z.boolean(),
@@ -117,8 +162,11 @@ export type SubscriptionStatus = (typeof SubscriptionStatus)[keyof typeof Subscr
 export const subscriptionSummarySchema = z.object({
   id: z.string(),
   kind: z.enum(['plan', 'delivery_addon']),
-  /** Null for the Delivery add-on. */
+  /** Null for the old Delivery add-on. */
   planCode: planCodeEnum.nullable(),
+  /** The package bought; null for older plan rows and the old Delivery add-on. */
+  packageCode: z.string().nullable(),
+  packageName: z.string().nullable(),
   status: z.enum(SubscriptionStatus),
   /** Per month incl. GST. */
   amount: z.number().int(),
@@ -130,6 +178,8 @@ export const subscriptionSummarySchema = z.object({
   cancelAtPeriodEnd: z.boolean(),
   /** Given by Adsapp support instead of paid through Razorpay (no auto-renewal). */
   manual: z.boolean(),
+  /** A package bought to start later (pending): when it starts. Null otherwise. */
+  startsAt: z.iso.datetime().nullable(),
 });
 export type SubscriptionSummary = z.infer<typeof subscriptionSummarySchema>;
 
@@ -137,24 +187,29 @@ const usage = z.object({ used: z.number().int(), limit: z.number().int() });
 
 /** GET /shop/billing: the "Plan & billing" screen. */
 export const billingOverviewSchema = z.object({
+  /** The plan level of the package. */
   plan: publicPlanSchema,
-  /** The subscription giving the current plan; null on Free. */
+  /** The package the shop is on (Free when nothing is paid), with its limits. */
+  package: publicPackageSchema,
+  /** The subscription giving the current package; null on Free. */
   subscription: subscriptionSummarySchema.nullable(),
-  deliveryAddon: z.object({
-    /** The current plan can buy it (not on Free). */
-    availableOnPlan: z.boolean(),
-    active: z.boolean(),
-    activeUntil: z.iso.datetime().nullable(),
-    subscription: subscriptionSummarySchema.nullable(),
-    priceWithGst: z.number().int(),
-  }),
-  usage: z.object({ offers: usage, coupons: usage, staff: usage }),
+  /**
+   * A package bought to start later: a downgrade starts when the paid month
+   * ends, and so does buying again the package that is set to end ("Resume").
+   * POST /shop/billing/cancel stops it too. Null when none.
+   */
+  scheduled: subscriptionSummarySchema.nullable(),
+  /** Orders: on while the package includes Delivery. */
+  delivery: packageFeatureSchema,
+  /** The token system: on while the package includes Appointments. */
+  appointments: packageFeatureSchema,
+  usage: z.object({ offers: usage, coupons: usage, banners: usage, staff: usage }),
   paymentsEnabled: z.boolean(),
 });
 export type BillingOverview = z.infer<typeof billingOverviewSchema>;
 
-/** POST /shop/billing/subscribe: start (or switch to) a paid plan. */
-export const subscribeSchema = z.object({ plan: z.enum(PAID_PLANS) });
+/** POST /shop/billing/subscribe: start (or switch to) a paid package. */
+export const subscribeSchema = z.object({ package: packageCodeSchema });
 export type SubscribeInput = z.input<typeof subscribeSchema>;
 
 /** Open Razorpay Checkout with these (subscription_id + key). */
@@ -190,8 +245,15 @@ export const PaymentStatus = {
 } as const;
 export type PaymentStatus = (typeof PaymentStatus)[keyof typeof PaymentStatus];
 
-/** `event`: a paid event post (U-31), paid by its poster, not a shop. */
-const paymentPurpose = z.enum(['subscription', 'delivery_addon', 'banner', 'event']);
+/** `event`: a paid event post (U-31), paid by its poster, not a shop. `whatsapp_recharge`: credits (S-25). */
+const paymentPurpose = z.enum([
+  'subscription',
+  'delivery_addon',
+  'banner',
+  'event',
+  /** A pack of WhatsApp alert credits (S-25). */
+  'whatsapp_recharge',
+]);
 
 /** A payment on the shop's billing screen, with its GST invoice. */
 export const shopPaymentSchema = z.object({
@@ -222,43 +284,23 @@ export type ShopPaymentList = z.infer<typeof shopPaymentListSchema>;
 
 export const adminPlanSchema = publicPlanSchema.extend({
   id: z.string(),
-  isActive: z.boolean(),
   sortOrder: z.number().int(),
-  /** Razorpay plan for new subscriptions; a price change makes a new one. */
-  razorpayPlanId: z.string().nullable(),
   updatedAt: z.iso.datetime(),
 });
 export type AdminPlan = z.infer<typeof adminPlanSchema>;
 
 export const adminPlanListSchema = z.object({
+  /** Plan levels: only their names can change. */
   plans: z.array(adminPlanSchema),
+  /** Packages with prices, limits and flags: all editable by the super admin. */
+  packages: z.array(adminPackageSchema),
   settings: platformSettingsSchema,
 });
 export type AdminPlanList = z.infer<typeof adminPlanListSchema>;
 
-const limit = z.number().int().min(0).max(10_000);
-
-/**
- * PATCH /admin/plans/:code (super admin). Lowering a limit never deletes
- * anything; a new price applies to new subscriptions (paying shops keep
- * theirs until they switch). Free stays at price 0 with 0 offers, coupons
- * and banners.
- */
+/** PATCH /admin/plans/:code (super admin): a level's display name. */
 export const updatePlanSchema = z
-  .object({
-    name: z.string().trim().min(1).max(40),
-    priceMonthly: paise,
-    maxOffers: limit,
-    maxCoupons: limit,
-    maxBanners: limit,
-    maxStaff: z.number().int().min(0).max(20),
-    deliveryAddonAllowed: z.boolean(),
-    priorityRanking: z.boolean(),
-    notifyFollowers: z.boolean(),
-    allInsights: z.boolean(),
-    isActive: z.boolean(),
-    sortOrder: z.number().int().min(0).max(100),
-  })
+  .object({ name: z.string().trim().min(1).max(40) })
   .partial()
   .refine((p) => Object.keys(p).length > 0, { message: 'Nothing to change' });
 export type UpdatePlanInput = z.input<typeof updatePlanSchema>;
@@ -286,6 +328,8 @@ const shopRef = z.object({ id: z.string(), name: z.string(), slug: z.string() })
 export const adminSubscriptionSchema = subscriptionSummarySchema.extend({
   shop: shopRef,
   razorpaySubscriptionId: z.string().nullable(),
+  /** Ended here, but Razorpay hasn't confirmed the cancel yet (the worker retries). */
+  remoteCancelPending: z.boolean(),
   activatedAt: z.iso.datetime().nullable(),
   cancelledAt: z.iso.datetime().nullable(),
   createdAt: z.iso.datetime(),
@@ -299,22 +343,16 @@ export const adminSubscriptionPageSchema = z.object({
 export type AdminSubscriptionPage = z.infer<typeof adminSubscriptionPageSchema>;
 
 /**
- * Super admin: give a plan or the Delivery add-on without Razorpay, e.g. while
- * KYC is pending (PRD §15) or as a goodwill period. No auto-renewal.
+ * Super admin: give a package without Razorpay, e.g. while KYC is pending
+ * (PRD §15) or as a goodwill period. No auto-renewal.
  */
-export const grantSubscriptionSchema = z
-  .object({
-    shopId: z.uuid(),
-    kind: z.enum(['plan', 'delivery_addon']),
-    /** Required for kind = plan. */
-    plan: z.enum(PAID_PLANS).optional(),
-    days: z.number().int().min(1).max(366),
-    reason: z.string().trim().min(3).max(300),
-  })
-  .refine((g) => g.kind !== 'plan' || g.plan !== undefined, {
-    message: 'Pick the plan',
-    path: ['plan'],
-  });
+export const grantSubscriptionSchema = z.object({
+  shopId: z.uuid(),
+  /** Any package except Free. */
+  package: packageCodeSchema,
+  days: z.number().int().min(1).max(366),
+  reason: z.string().trim().min(3).max(300),
+});
 export type GrantSubscriptionInput = z.input<typeof grantSubscriptionSchema>;
 
 export const extendSubscriptionSchema = z.object({
@@ -381,7 +419,7 @@ export type AdminActionResult = z.infer<typeof adminActionResultSchema>;
 
 export const revenueQuerySchema = z
   .object({
-    groupBy: z.enum(['day', 'month', 'plan', 'area']).default('day'),
+    groupBy: z.enum(['day', 'month', 'plan', 'district', 'state']).default('day'),
     /** Inclusive dates, YYYY-MM-DD (India time). Default: this month. */
     from: z.iso.date().optional(),
     to: z.iso.date().optional(),
@@ -404,7 +442,7 @@ const revenueFigures = {
 };
 
 export const revenueReportSchema = z.object({
-  groupBy: z.enum(['day', 'month', 'plan', 'area']),
+  groupBy: z.enum(['day', 'month', 'plan', 'district', 'state']),
   from: z.iso.date(),
   to: z.iso.date(),
   rows: z.array(z.object({ key: z.string(), label: z.string(), ...revenueFigures })),

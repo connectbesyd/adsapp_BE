@@ -3,6 +3,7 @@ import type { SettingsService } from '../../../common/settings/settings.service'
 import type { PrismaService } from '../../../infra/prisma/prisma.service';
 import type { NotifyFollowersJobData } from '../notification-jobs';
 import type { NotifierService } from '../notifier.service';
+import { shopWithPackage } from '../../../testing/package-row';
 import { FollowerFanoutService } from './follower-fanout.service';
 
 const DAY = 86_400_000;
@@ -20,7 +21,11 @@ describe('FollowerFanoutService (S-10, U-13)', () => {
       updateMany: jest.fn(() => Promise.resolve({ count: claimed })),
     },
     coupon: { updateMany: jest.fn(() => Promise.resolve({ count: claimed })) },
-    plan: { findUnique: jest.fn(() => Promise.resolve({ notifyFollowers: planNotifies })) },
+    shop: {
+      findUnique: jest.fn(() =>
+        Promise.resolve(shopWithPackage('basic', { notifyFollowers: planNotifies })),
+      ),
+    },
     follow: {
       findMany: jest.fn((args: { where: { userId?: { gt: string } }; take: number }) => {
         const after = args.where.userId?.gt ?? '';
@@ -115,7 +120,7 @@ describe('FollowerFanoutService (S-10, U-13)', () => {
     expect(prisma.notification.createMany).toHaveBeenCalledTimes(1);
   });
 
-  it('announced already, shop not live, or a plan without notifications: nothing is sent', async () => {
+  it('announced already, shop not live, or a package without notifications: nothing is sent', async () => {
     claimed = 0;
     await expect(service.run(job())).resolves.toEqual({ skipped: 'already announced' });
     claimed = 1;
@@ -124,7 +129,7 @@ describe('FollowerFanoutService (S-10, U-13)', () => {
     offer = { ...offer, shop: { ...(offer.shop as object), status: 'live' } };
     planNotifies = false;
     await expect(service.run(job())).resolves.toEqual({
-      skipped: 'plan does not notify followers',
+      skipped: 'package does not notify followers',
     });
     expect(prisma.notification.createMany).not.toHaveBeenCalled();
   });
