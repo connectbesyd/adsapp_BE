@@ -11,7 +11,7 @@ import { LocalEventsService, lockedChanges } from './local-events.service';
 
 const DAY = 86_400_000;
 const now = Date.now();
-const photo = 'events/u1/0195a1b2-0000-7000-8000-0000000000aa.jpg';
+const photo = 'events/u1/0195a1b2-0000-7000-8000-0000000000aa';
 const input = {
   title: 'Onam fair',
   description: 'Games, food stalls and music.',
@@ -53,7 +53,13 @@ describe('LocalEventsService (U-31, U-32)', () => {
     storage,
     rateLimit as unknown as RateLimitService,
     settings as unknown as SettingsService,
-    new MediaService(storage, rateLimit as never, {} as never, {} as never),
+    new MediaService(
+      storage,
+      rateLimit as never,
+      {} as never,
+      {} as never,
+      { add: () => Promise.resolve() } as never,
+    ),
   );
   const errorCode = (p: Promise<unknown>) => p.catch((e: AppError) => e.code);
   const row = (extra: Record<string, unknown> = {}) => ({
@@ -152,7 +158,7 @@ describe('LocalEventsService (U-31, U-32)', () => {
     ).resolves.toBe(ErrorCode.EVENT_LOCKED);
     expect(db.localEvent.update).not.toHaveBeenCalled();
 
-    const photo2 = 'events/u1/0195a1b2-0000-7000-8000-0000000000bb.png';
+    const photo2 = 'events/u1/0195a1b2-0000-7000-8000-0000000000bb';
     await service.replace(user, 'e1', { ...input, title: 'Onam fair 2026', images: [photo2] });
     expect(db.localEvent.update).toHaveBeenCalledWith({
       where: { id: 'e1' },
@@ -174,6 +180,14 @@ describe('LocalEventsService (U-31, U-32)', () => {
     );
     const [args] = db.localEvent.updateMany.mock.calls[0] as unknown as [{ where: object }];
     expect(args.where).toEqual({ id: 'e1', userId: 'u1', status: 'draft' });
+  });
+
+  it("someone else's event is 404 on edit, even with the owner's photo keys (TEST-13)", async () => {
+    event = null; // findFirst({ id, userId: 'u2' }) finds nothing
+    const stranger = { id: 'u2', role: 'user' as const };
+    await expect(errorCode(service.replace(stranger, 'e1', input))).resolves.toBe(
+      ErrorCode.NOT_FOUND,
+    );
   });
 
   it('deletes only your own event', async () => {

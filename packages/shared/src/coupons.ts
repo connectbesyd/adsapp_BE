@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { mediaSchema, shopTimingsSchema } from './shops';
+import { mediaSchema, shopTimingsSchema } from './shops.js';
 
 /**
  * Coupons from the customer's side (U-14, U-15) and the shop's Redeem space

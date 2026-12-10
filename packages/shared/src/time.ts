@@ -1,4 +1,4 @@
-import { type ShopTimings, WEEKDAYS, type Weekday } from './shops';
+import { type ShopTimings, WEEKDAYS, type Weekday } from './shops.js';
 
 /** India Standard Time: UTC+05:30, no daylight saving. Shop hours are local times. */
 const IST_OFFSET_MINUTES = 330;

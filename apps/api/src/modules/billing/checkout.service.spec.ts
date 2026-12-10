@@ -80,7 +80,7 @@ describe('CheckoutService (S-04, audit B1)', () => {
 
   describe('start', () => {
     it('only drops unfinished checkouts, never scheduled packages', async () => {
-      await service.start('s1', 'plan', input);
+      await service.start('s1', input);
       expect(prisma.subscription.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { shopId: 's1', kind: 'plan', status: 'pending', startsAt: null },
@@ -91,7 +91,7 @@ describe('CheckoutService (S-04, audit B1)', () => {
     it('cancels an earlier unfinished checkout at Razorpay, so its link cannot be paid later', async () => {
       prisma.subscription.findMany.mockResolvedValue([unfinished]);
       razorpay.fetchSubscription.mockResolvedValue({ status: 'created' });
-      await expect(service.start('s1', 'plan', input)).resolves.toMatchObject({
+      await expect(service.start('s1', input)).resolves.toMatchObject({
         razorpaySubscriptionId: 'sub_new',
       });
       expect(remoteCancel.cancel).toHaveBeenCalledWith('sub_old', false);
@@ -104,7 +104,7 @@ describe('CheckoutService (S-04, audit B1)', () => {
     it('does not cancel at Razorpay what already ended there', async () => {
       prisma.subscription.findMany.mockResolvedValue([unfinished]);
       razorpay.fetchSubscription.mockResolvedValue({ status: 'expired' });
-      await service.start('s1', 'plan', input);
+      await service.start('s1', input);
       expect(remoteCancel.cancel).not.toHaveBeenCalled();
       expect(prisma.subscription.update).toHaveBeenCalledWith(
         expect.objectContaining({ where: { id: 'old' } }),
@@ -118,7 +118,7 @@ describe('CheckoutService (S-04, audit B1)', () => {
         current_start: 1_764_000_000,
         current_end: 1_766_592_000,
       });
-      await expect(code(service.start('s1', 'plan', input))).resolves.toBe(
+      await expect(code(service.start('s1', input))).resolves.toBe(
         ErrorCode.CHECKOUT_ALREADY_PAID,
       );
       expect(events.activate).toHaveBeenCalledWith(
@@ -137,7 +137,7 @@ describe('CheckoutService (S-04, audit B1)', () => {
         start_at: 1_766_592_000,
       });
       prisma.subscription.findUnique.mockResolvedValue({ startsAt: new Date(1_766_592_000_000) });
-      await service.start('s1', 'plan', input);
+      await service.start('s1', input);
       expect(events.markScheduled).toHaveBeenCalledWith('old', new Date(1_766_592_000_000));
       expect(remoteCancel.cancel).not.toHaveBeenCalled();
       expect(prisma.subscription.update).not.toHaveBeenCalledWith(
@@ -148,13 +148,13 @@ describe('CheckoutService (S-04, audit B1)', () => {
     it('if Razorpay cannot be asked, no new checkout opens', async () => {
       prisma.subscription.findMany.mockResolvedValue([unfinished]);
       razorpay.fetchSubscription.mockRejectedValue(new Error('timeout'));
-      await expect(service.start('s1', 'plan', input)).rejects.toThrow('timeout');
+      await expect(service.start('s1', input)).rejects.toThrow('timeout');
       expect(prisma.subscription.create).not.toHaveBeenCalled();
     });
 
     it('passes a later start to Razorpay (downgrade or resume)', async () => {
       const startAt = new Date(Date.now() + 10 * 86_400_000);
-      await service.start('s1', 'plan', { ...input, startAt });
+      await service.start('s1', { ...input, startAt });
       expect(razorpay.createSubscription).toHaveBeenCalledWith(
         expect.objectContaining({ startAt: Math.floor(startAt.getTime() / 1000) }),
       );

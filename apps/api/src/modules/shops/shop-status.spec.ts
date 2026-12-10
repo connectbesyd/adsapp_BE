@@ -82,15 +82,14 @@ describe('shop schemas', () => {
 describe('shop media keys', () => {
   const SHOP = '0195a1b2-0000-7000-8000-000000000001';
   const key = (shop: string, kind: string) =>
-    `shops/${shop}/${kind}/3f2b8c1e-1d2a-4b5c-9d8e-7f6a5b4c3d2e.jpg`;
+    `shops/${shop}/${kind}/3f2b8c1e-1d2a-4b5c-9d8e-7f6a5b4c3d2e`;
 
   it('accepts only keys issued for this shop and this kind of image', () => {
     const isShopMediaKey = (shopId: string, kind: 'signboard' | 'logo', k: string) =>
       isImageKey(k, shopMediaPrefix(shopId, kind));
     expect(isShopMediaKey(SHOP, 'signboard', key(SHOP, 'signboard'))).toBe(true);
-    expect(isShopMediaKey(SHOP, 'signboard', key(SHOP, 'signboard').replace(/\.\w+$/, ''))).toBe(
-      true,
-    );
+    // The old single-file form (with an extension) is no longer accepted.
+    expect(isShopMediaKey(SHOP, 'signboard', `${key(SHOP, 'signboard')}.jpg`)).toBe(false);
     expect(isShopMediaKey(SHOP, 'logo', key(SHOP, 'signboard'))).toBe(false);
     expect(
       isShopMediaKey(SHOP, 'signboard', key('0195a1b2-0000-7000-8000-000000000002', 'signboard')),

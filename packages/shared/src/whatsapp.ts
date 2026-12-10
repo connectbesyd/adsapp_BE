@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { otpCodeSchema, phoneSchema } from './auth';
-import { indiaDate } from './time';
+import { otpCodeSchema, phoneSchema } from './auth.js';
+import { indiaDate } from './time.js';
 
 /**
  * WhatsApp order alerts (S-25, decided 6 Dec 2026). When a customer orders,

@@ -43,14 +43,22 @@ export class AuthController {
   @Public()
   @Post('otp/send')
   @HttpCode(200)
-  @ApiOperation({ summary: 'Send a login OTP by WhatsApp or email' })
+  @ApiOperation({
+    summary: 'Send a login OTP by WhatsApp or email',
+    description:
+      'Once this IP or network has sent many codes, answers 403 CAPTCHA_REQUIRED { siteKey }: show the Turnstile widget and send the same body again with `captchaToken`.',
+  })
   @ApiBody({ type: OtpSendDto })
   @ApiOkResponse({ type: OtpSentDto })
   async sendOtp(
     @Body(new ZodValidationPipe(OtpSendDto)) body: OtpSendBody,
     @Req() req: Request,
   ): Promise<OtpSent> {
-    return this.userAuth.sendOtp(body, clientInfo(req));
+    const contact =
+      body.channel === 'whatsapp'
+        ? { channel: body.channel, phone: body.phone }
+        : { channel: body.channel, email: body.email };
+    return this.userAuth.sendOtp(contact, clientInfo(req), body.captchaToken);
   }
 
   @Public()

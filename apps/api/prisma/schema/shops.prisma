@@ -103,6 +103,9 @@ model Shop {
   @@index([status, categoryId])
   @@index([pincode, status])
   @@index([createdAt])
+  /// Admin shop search (`contains` = ILIKE '%…%'): trigram indexes, else a full scan (LIM-19).
+  @@index([name(ops: raw("gin_trgm_ops"))], type: Gin, map: "shops_name_trgm_idx")
+  @@index([slug(ops: raw("gin_trgm_ops"))], type: Gin, map: "shops_slug_trgm_idx")
   @@map("shops")
 }
 
@@ -169,6 +172,8 @@ model Item {
   orderItems OrderItem[]
 
   @@index([shopId, isHidden])
+  // Browse search: ILIKE '%q%' (audit PA-20).
+  @@index([name(ops: raw("gin_trgm_ops"))], type: Gin, map: "items_name_trgm_idx")
   @@map("items")
 }
 
@@ -229,6 +234,8 @@ model Offer {
 
   @@index([shopId, status])
   @@index([status, validTo])
+  // Browse search: ILIKE '%q%' (audit PA-20).
+  @@index([title(ops: raw("gin_trgm_ops"))], type: Gin, map: "offers_title_trgm_idx")
   @@map("offers")
 }
 

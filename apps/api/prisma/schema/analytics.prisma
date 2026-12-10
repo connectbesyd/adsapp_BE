@@ -58,6 +58,8 @@ model ShopDailyStats {
   shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
 
   @@id([shopId, date])
+  // The rollup recounts the rows already written for a day (LIM-13).
+  @@index([date])
   @@map("shop_daily_stats")
 }
 
@@ -75,5 +77,6 @@ model OfferDailyStats {
   offer Offer @relation(fields: [offerId], references: [id], onDelete: Cascade)
 
   @@id([offerId, date])
+  @@index([date])
   @@map("offer_daily_stats")
 }

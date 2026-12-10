@@ -17,8 +17,17 @@ const client = { ip: '1.2.3.4', userAgent: 'jest' };
 const activeUser = { id: 'u1', role: 'user' as const, status: 'active' as const };
 
 describe('TokenService', () => {
+  const session = {
+    create: jest.fn(),
+    findUnique: jest.fn(),
+    update: jest.fn(),
+    updateMany: jest.fn(),
+    count: jest.fn(),
+  };
+  const tx = { session, $queryRaw: jest.fn() };
   const prisma = {
-    session: { create: jest.fn(), findUnique: jest.fn(), updateMany: jest.fn() },
+    session,
+    $transaction: jest.fn((fn: (db: typeof tx) => unknown) => fn(tx)),
   };
   const jwt = new JwtService({ secret: 'test-access-secret' });
   const config = { get: (key: string) => CONFIG[key] } as unknown as ConfigService<Env, true>;
@@ -39,6 +48,7 @@ describe('TokenService', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     prisma.session.create.mockResolvedValue({ id: 's2' });
+    prisma.session.count.mockResolvedValue(1); // the family is still logged in
     service = new TokenService(prisma as unknown as PrismaService, jwt, config);
   });
 
@@ -66,15 +76,17 @@ describe('TokenService', () => {
   it('rotates: new session in the same family, old one revoked and linked', async () => {
     prisma.session.findUnique.mockResolvedValue(storedSession());
 
-    await service.rotate('old-token', 'user', client);
+    const tokens = await service.rotate('old-token', 'user', client);
 
+    expect(tx.$queryRaw).toHaveBeenCalled(); // row locked first (SEC-11)
     expect(argOf<{ data: unknown }>(prisma.session.create).data).toMatchObject({
       familyId: 'fam1',
     });
-    expect(prisma.session.updateMany).toHaveBeenCalledWith({
-      where: { id: 's1', revokedAt: null },
+    expect(prisma.session.update).toHaveBeenCalledWith({
+      where: { id: 's1' },
       data: { revokedAt: expect.any(Date) as Date, replacedById: 's2' },
     });
+    expect(tokens.refreshToken).toEqual(expect.any(String));
   });
 
   it('treats reuse of a rotated token as theft and revokes the whole family', async () => {
@@ -92,12 +104,27 @@ describe('TokenService', () => {
     expect(prisma.session.create).not.toHaveBeenCalled();
   });
 
-  it('allows a just-rotated token within the grace window (two tabs refreshing)', async () => {
+  it('within the grace window: an access token only, never a new session (SEC-11)', async () => {
     prisma.session.findUnique.mockResolvedValue(
       storedSession({ revokedAt: new Date(Date.now() - 2_000), replacedById: 's0' }),
     );
-    await expect(service.rotate('old-token', 'user', client)).resolves.toHaveProperty(
-      'accessToken',
+    const tokens = await service.rotate('old-token', 'user', client);
+    await expect(service.verifyAccess(tokens.accessToken)).resolves.toMatchObject({
+      sub: 'u1',
+      sid: 'fam1',
+    });
+    expect(tokens.refreshToken).toBeNull();
+    expect(prisma.session.create).not.toHaveBeenCalled();
+    expect(prisma.session.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('within the grace window, a family that logged out meanwhile is expired', async () => {
+    prisma.session.findUnique.mockResolvedValue(
+      storedSession({ revokedAt: new Date(Date.now() - 2_000), replacedById: 's0' }),
+    );
+    prisma.session.count.mockResolvedValue(0);
+    await expect(errorCode(service.rotate('old-token', 'user', client))).resolves.toBe(
+      ErrorCode.SESSION_EXPIRED,
     );
   });
 

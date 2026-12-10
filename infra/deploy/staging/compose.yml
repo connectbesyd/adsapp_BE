@@ -63,6 +63,8 @@ services:
     env_file: api.env
     environment:
       DB_POOL_MAX: 5
+      # Worker jobs read a lot; the API keeps 30 s (audit LIM-11).
+      DB_STATEMENT_TIMEOUT_MS: 300000
     command: ['node', 'dist/worker.js']
     stop_grace_period: 60s
     depends_on:

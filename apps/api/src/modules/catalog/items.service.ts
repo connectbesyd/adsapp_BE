@@ -1,6 +1,7 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import {
   ErrorCode,
+  ITEM_LIMITS,
   type importItemsSchema,
   type catalogUploadSchema,
   type Item,
@@ -12,6 +13,8 @@ import {
 } from '@adsapp/shared';
 import type { z } from 'zod';
 import { AppError } from '../../common/errors/app-error';
+import { SettingsService } from '../../common/settings/settings.service';
+import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { INCOMING_PREFIX } from '../media/media-keys';
 import { ShopMediaService, shopMediaPrefix } from '../shops/shop-media.service';
@@ -34,8 +37,9 @@ const itemRemoved = () =>
  * The shop's store items (S-06, S-07): add, edit, hide, bulk add. Only shops
  * that take orders can list items (ITEMS_NEED_ORDERS otherwise); when a shop
  * stops taking orders its items are kept but read-only and hidden from
- * customers. Items are unlimited, with or without an offer price: the plan
- * limits offer posts, not items.
+ * customers. The plan limits offer posts, not items; a shop has at most
+ * `maxItemsPerShop` items, an admin setting (ITEMS_LIMIT_REACHED, audit LIM-15), and the
+ * list comes a page at a time.
  */
 @Injectable()
 export class ItemsService {
@@ -43,21 +47,39 @@ export class ItemsService {
     private readonly prisma: PrismaService,
     private readonly limits: PlanLimitService,
     private readonly media: ShopMediaService,
+    private readonly settings: SettingsService,
   ) {}
 
-  /** Every item, hidden ones too; offer items first (S-07); and whether items are enabled. */
-  async list(shopId: string): Promise<ItemList> {
-    const [rows, access] = await Promise.all([
-      this.prisma.item.findMany({
-        where: { shopId },
-        orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }],
-      }),
+  /**
+   * One page of items, hidden ones too; offer items first (S-07), then the
+   * shop's order and name; and whether items are enabled.
+   */
+  async list(shopId: string, page = 1): Promise<ItemList> {
+    const size = ITEM_LIMITS.PAGE_SIZE;
+    const [ids, total, access, { maxItemsPerShop }] = await Promise.all([
+      this.prisma.$queryRaw<{ id: string }[]>`
+        SELECT id FROM items WHERE shop_id = ${shopId}::uuid
+        ORDER BY (offer_price IS NULL), sort_order, name, id
+        LIMIT ${size + 1} OFFSET ${(page - 1) * size}`,
+      this.prisma.item.count({ where: { shopId } }),
       this.limits.itemsAccess(this.prisma, shopId),
+      this.settings.get(),
     ]);
-    const items = rows
-      .map((r) => toItem(r, (k) => this.media.url(k)))
-      .sort((a, b) => Number(b.isOfferItem) - Number(a.isOfferItem));
-    return { items, itemsEnabled: access.enabled };
+    const pageIds = ids.slice(0, size).map((r) => r.id);
+    const rows = await this.prisma.item.findMany({ where: { id: { in: pageIds } } });
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    const items = pageIds.flatMap((id) => {
+      const row = byId.get(id);
+      return row ? [toItem(row, (k) => this.media.url(k))] : [];
+    });
+    return {
+      items,
+      page,
+      hasMore: ids.length > size,
+      total,
+      limit: maxItemsPerShop,
+      itemsEnabled: access.enabled,
+    };
   }
 
   /** Item photos need items to be enabled; offer photos (kind `poster`) don't. */
@@ -77,8 +99,10 @@ export class ItemsService {
   async create(shopId: string, input: ItemInput): Promise<Item> {
     if (input.photo)
       await this.media.assertKeys(shopId, ShopMediaKind.ITEM, [input.photo], 'photo');
+    const { maxItemsPerShop } = await this.settings.get();
     const row = await this.prisma.$transaction(async (tx) => {
       await this.limits.assertItemsAllowed(tx, shopId);
+      await assertRoomForItems(tx, shopId, 1, maxItemsPerShop);
       return tx.item.create({ data: { shopId, ...fields(input), photo: input.photo ?? null } });
     });
     return toItem(row, (k) => this.media.url(k));
@@ -106,13 +130,40 @@ export class ItemsService {
 
   /** Bulk add (S-06): rows parsed from a CSV by the web app; all or nothing. */
   async import(shopId: string, input: ImportInput): Promise<{ created: number }> {
+    const { maxItemsPerShop } = await this.settings.get();
     return this.prisma.$transaction(async (tx) => {
       await this.limits.assertItemsAllowed(tx, shopId);
+      await assertRoomForItems(tx, shopId, input.items.length, maxItemsPerShop);
       const { count } = await tx.item.createMany({
         data: input.items.map((i) => ({ shopId, ...fields(i) })),
       });
       return { created: count };
     });
+  }
+}
+
+/**
+ * ITEMS_LIMIT_REACHED when adding `adding` items would pass `limit` (the
+ * `maxItemsPerShop` setting). Locks the shop row, so two requests at once
+ * can't both pass the check.
+ */
+export async function assertRoomForItems(
+  tx: Prisma.TransactionClient,
+  shopId: string,
+  adding: number,
+  limit: number,
+): Promise<void> {
+  await tx.$queryRaw`SELECT 1 FROM shops WHERE id = ${shopId}::uuid FOR UPDATE`;
+  const count = await tx.item.count({ where: { shopId } });
+  if (count + adding > limit) {
+    throw new AppError(
+      ErrorCode.ITEMS_LIMIT_REACHED,
+      count >= limit
+        ? `A shop can have at most ${limit.toLocaleString('en-IN')} items. Remove some to add more.`
+        : `A shop can have at most ${limit.toLocaleString('en-IN')} items; you have ${count.toLocaleString('en-IN')}, so you can add ${limit - count} more.`,
+      HttpStatus.CONFLICT,
+      { limit, count },
+    );
   }
 }
 

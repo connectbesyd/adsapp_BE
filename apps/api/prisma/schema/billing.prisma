@@ -75,26 +75,24 @@ enum SubscriptionStatus {
   @@map("subscription_status")
 }
 
-/// What a subscription pays for. The Delivery add-on is its own monthly
-/// Razorpay subscription (its own mandate), next to the plan's.
+/// What a subscription pays for: only a package now. The old separately sold
+/// Delivery add-on was removed (OE-1, 10 Dec 2026).
 enum SubscriptionKind {
   plan
-  delivery_addon
 
   @@map("subscription_kind")
 }
 
-/// One row per Razorpay subscription (S-04, A-06): a shop's plan or its
-/// Delivery add-on. Rows are the source of truth; Shop.planCode and
-/// Shop.deliveryAddonUntil are derived from them by BillingSyncService.
-/// Free shops have no row. A row without razorpaySubscriptionId was granted
+/// One row per Razorpay subscription (S-04, A-06): a shop's package. Rows are
+/// the source of truth; Shop.planCode and Shop.deliveryAddonUntil are derived
+/// from them by BillingSyncService. Free shops have no row. A row without razorpaySubscriptionId was granted
 /// by a super admin (manual activation before Razorpay KYC, or a goodwill period).
 model Subscription {
   id                     String             @id @default(uuid(7)) @db.Uuid
   shopId                 String             @map("shop_id") @db.Uuid
   kind                   SubscriptionKind   @default(plan)
-  /// The plan level (kind = plan); null for the old Delivery add-on.
-  planId                 String?            @map("plan_id") @db.Uuid
+  /// The plan level.
+  planId                 String             @map("plan_id") @db.Uuid
   /// The package bought; null for rows made before packages.
   packageId              String?            @map("package_id") @db.Uuid
   status                 SubscriptionStatus @default(pending)
@@ -124,7 +122,7 @@ model Subscription {
   updatedAt              DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   shop     Shop      @relation(fields: [shopId], references: [id])
-  plan     Plan?     @relation(fields: [planId], references: [id], onDelete: Restrict)
+  plan     Plan      @relation(fields: [planId], references: [id], onDelete: Restrict)
   package  Package?  @relation(fields: [packageId], references: [id], onDelete: Restrict)
   payments Payment[]
 
@@ -135,7 +133,6 @@ model Subscription {
 
 enum PaymentPurpose {
   subscription
-  delivery_addon
   banner
   /// A paid event post (U-31), paid by its poster.
   event

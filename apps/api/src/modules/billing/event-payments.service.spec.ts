@@ -7,6 +7,7 @@ import type { LocalEventsService } from '../local-events/local-events.service';
 import type { NotifierService } from '../notifications/notifier.service';
 import { EventPaymentsService } from './event-payments.service';
 import type { InvoiceService } from './invoice.service';
+import { OrderPaymentsService } from './order-payments.service';
 import type { RazorpayClient, RazorpayPayment } from './razorpay.client';
 import type { SubscriptionEventsService } from './subscription-events.service';
 
@@ -61,6 +62,11 @@ describe('EventPaymentsService (U-31, rule 11)', () => {
   const service = new EventPaymentsService(
     prisma as unknown as PrismaService,
     razorpay as unknown as RazorpayClient,
+    new OrderPaymentsService(
+      prisma as unknown as PrismaService,
+      razorpay as unknown as RazorpayClient,
+      invoices as unknown as InvoiceService,
+    ),
     settings as unknown as SettingsService,
     invoices as unknown as InvoiceService,
     subscriptionEvents as unknown as SubscriptionEventsService,

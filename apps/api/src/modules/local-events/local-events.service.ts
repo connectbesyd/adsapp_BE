@@ -124,8 +124,9 @@ export class LocalEventsService {
     id: string,
     input: EventInput,
   ): Promise<MyEvent> {
-    await this.assertPhotos(user.id, input.images);
+    // Ownership first: someone else's event is 404, never a photo error (TEST-13).
     const current = await this.load(this.prisma, user.id, id);
+    await this.assertPhotos(user.id, input.images);
     if (current.status === 'removed') {
       throw stateInvalid('removed', 'Adsapp removed this event, so it can no longer be edited.');
     }

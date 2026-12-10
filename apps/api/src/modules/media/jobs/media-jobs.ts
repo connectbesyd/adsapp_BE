@@ -5,9 +5,19 @@ import type { ImageExtension } from '../media-keys';
 export const MediaJob = {
   /** Check and resize one confirmed upload (the API waits for the result). */
   PROCESS: 'media.process',
-  /** Daily: delete files no row points to, and abandoned uploads. */
+  /** Weekly (maintenance queue): delete files no row points to, and abandoned uploads. */
   SWEEP: 'media.sweep',
+  /** One owner's folder, an hour after its images were saved (maintenance queue, LIM-10). */
+  SWEEP_OWNER: 'media.sweep-owner',
 } as const;
+
+export interface SweepOwnerJobData {
+  /** `shops/<shopId>/`, `events/<userId>/` or `reports/<userId>/`. */
+  folder: string;
+}
+
+/** Owner sweeps wait this long, so the form that checked the images has saved them. */
+export const SWEEP_OWNER_DELAY_MS = 60 * 60_000;
 
 export interface ProcessJobData {
   /** `private/incoming/<key>.<ext>` */

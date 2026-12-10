@@ -49,12 +49,23 @@ export class BrowseService {
 
   async feed(q: FeedQuery, userId?: string): Promise<FeedPage> {
     const p = roundPoint(q.lat, q.lng);
-    const filters = { category: q.category, q: q.q?.toLowerCase(), type: q.type };
+    const filters = {
+      category: q.category,
+      q: q.q?.toLowerCase(),
+      openNow: q.openNow,
+      type: q.type,
+    };
     const page = await this.cache.nearbyPage(
       'feed',
       p,
       q.radiusKm,
-      { ...filters, open: q.openNow, sort: q.sort },
+      {
+        category: filters.category,
+        q: filters.q,
+        type: filters.type,
+        open: q.openNow,
+        sort: q.sort,
+      },
       q.page,
       async () => {
         const settings = await this.rankSettings();
@@ -67,6 +78,7 @@ export class BrowseService {
           ),
         );
         const now = new Date();
+        // The SQL already keeps open shops only (PA-24); this re-check costs nothing.
         const open = rows.filter((r) => !q.openNow || isOpenAt(timingsOf(r), now));
         const ranked =
           q.sort === 'popular'
@@ -111,18 +123,19 @@ export class BrowseService {
 
   async shops(q: BrowseQuery): Promise<ShopPage> {
     const p = roundPoint(q.lat, q.lng);
-    const filters = { category: q.category, q: q.q?.toLowerCase() };
+    const filters = { category: q.category, q: q.q?.toLowerCase(), openNow: q.openNow };
     return this.cache.nearbyPage(
       'shops',
       p,
       q.radiusKm,
-      { ...filters, open: q.openNow, sort: q.sort },
+      { category: filters.category, q: filters.q, open: q.openNow, sort: q.sort },
       q.page,
       async () => {
         const rows = await this.prisma.$queryRaw<ShopRow[]>(
           shopsQuery(p, q.radiusKm * 1000, filters, q.sort),
         );
         const now = new Date();
+        // The SQL already keeps open shops only (PA-24); this re-check costs nothing.
         const open = rows.filter((r) => !q.openNow || isOpenAt(timingsOf(r), now));
         return rank(open, q.sort, (r) => r.went_live_at).map((r) => this.shopCard(r, now));
       },

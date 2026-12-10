@@ -37,7 +37,6 @@ import { RemoteCancelService } from './remote-cancel.service';
 import { SubscriptionEventsService } from './subscription-events.service';
 
 type Verify = z.output<typeof verifyPaymentSchema>;
-type Kind = 'plan' | 'delivery_addon';
 
 /** Package with its level, for the billing screen. */
 const packageInclude = {
@@ -126,7 +125,7 @@ export class SubscriptionsService {
    * and/or Delivery); the browser opens Checkout with it.
    */
   async subscribe(shopId: string, code: string): Promise<Checkout> {
-    if (!this.razorpay.enabled) throw paymentsUnavailable();
+    // Bad input answers 4xx first; "payments off" (503) only for a valid request (TEST-14).
     await this.assertNotSuspended(shopId);
     const pkg = await this.prisma.package.findUnique({
       where: { code },
@@ -135,6 +134,7 @@ export class SubscriptionsService {
     if (!pkg?.isActive || pkg.plan.code === 'free' || pkg.priceMonthly <= 0) {
       throw planUnavailable(code);
     }
+    if (!this.razorpay.enabled) throw paymentsUnavailable();
 
     // One checkout at a time per shop: the decision below reads the current state (B1).
     return this.checkout.locked(shopId, async () => {
@@ -163,7 +163,7 @@ export class SubscriptionsService {
       }
 
       const razorpayPlanId = await this.checkout.razorpayPlanFor(pkg);
-      return this.checkout.start(shopId, 'plan', {
+      return this.checkout.start(shopId, {
         planId: pkg.planId,
         packageId: pkg.id,
         amount: withGst(pkg.priceMonthly),
@@ -231,21 +231,17 @@ export class SubscriptionsService {
   /**
    * Stops renewal: the package runs to the end of the paid month, then the
    * shop drops to Free. A package scheduled to start later is cancelled too
-   * (B4), so nothing more is charged. `delivery_addon` stops an old Delivery
-   * add-on row.
+   * (B4), so nothing more is charged.
    */
-  async cancel(shopId: string, kind: Kind): Promise<BillingOverview> {
-    const scheduled =
-      kind === 'plan'
-        ? await this.prisma.subscription.findMany({
-            where: { shopId, kind, status: 'pending', startsAt: { not: null } },
-            select: { id: true, razorpaySubscriptionId: true },
-          })
-        : [];
+  async cancel(shopId: string): Promise<BillingOverview> {
+    const scheduled = await this.prisma.subscription.findMany({
+      where: { shopId, kind: 'plan', status: 'pending', startsAt: { not: null } },
+      select: { id: true, razorpaySubscriptionId: true },
+    });
     const rows = await this.prisma.subscription.findMany({
       where: {
         shopId,
-        kind,
+        kind: 'plan',
         status: { in: ['active', 'past_due'] },
         cancelAtPeriodEnd: false,
         razorpaySubscriptionId: { not: null },
@@ -255,9 +251,7 @@ export class SubscriptionsService {
     if (rows.length === 0 && scheduled.length === 0) {
       throw new AppError(
         ErrorCode.NO_SUBSCRIPTION,
-        kind === 'plan'
-          ? 'There is no renewing package to cancel.'
-          : 'There is no renewing Delivery add-on to cancel.',
+        'There is no renewing package to cancel.',
         HttpStatus.CONFLICT,
       );
     }

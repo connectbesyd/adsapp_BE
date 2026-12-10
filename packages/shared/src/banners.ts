@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import type { PlanCode } from './plans';
-import { mediaKeySchema, mediaSchema } from './shops';
+import type { PlanCode } from './plans.js';
+import { mediaKeySchema, mediaSchema } from './shops.js';
 
 /**
  * Area banners (U-04, S-05): only for shops on a **Premium** package, at most

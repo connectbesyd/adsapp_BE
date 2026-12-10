@@ -47,7 +47,7 @@ export class RevenueService {
     const label = {
       day: group,
       month: group,
-      plan: Prisma.sql`CASE WHEN p.purpose = 'subscription' THEN COALESCE(pk.name, pl.name, 'Plan') WHEN p.purpose = 'delivery_addon' THEN 'Delivery add-on' WHEN p.purpose = 'whatsapp_recharge' THEN 'WhatsApp credits' WHEN p.purpose = 'event' THEN 'Event posts' ELSE 'Banner slots' END`,
+      plan: Prisma.sql`CASE WHEN p.purpose = 'subscription' THEN COALESCE(pk.name, pl.name, 'Plan') WHEN p.purpose = 'whatsapp_recharge' THEN 'WhatsApp credits' WHEN p.purpose = 'event' THEN 'Event posts' ELSE 'Banner slots' END`,
       district: Prisma.sql`COALESCE(pc.district || ', ' || pc.state, 'No pincode')`,
       state: Prisma.sql`COALESCE(pc.state, 'No pincode')`,
     }[q.groupBy];

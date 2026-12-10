@@ -3,8 +3,13 @@ import { PrismaService } from '../../../infra/prisma/prisma.service';
 
 /** This month and the next 3 always have a table, so inserts never find none. */
 export const MONTHS_AHEAD = 3;
-/** Raw events are kept at least this long; a month goes once all of it is older. */
-export const KEEP_DAYS = 90;
+/**
+ * Raw events are kept at least this long; a month goes once all of it is
+ * older, so 60 to ~91 days are kept (audit LIM-12; was 90, then 35; 60 chosen
+ * for the Kerala launch on 10 Dec 2026, look again before all-India). The rollup reads
+ * at most 7 days back and the charts read only the daily totals.
+ */
+export const KEEP_DAYS = 60;
 
 const DAY = 86_400_000;
 const NAME = /^shop_events_(\d{4})_(\d{2})$/;
@@ -29,8 +34,8 @@ export function partitionMonth(name: string): Date | null {
 /**
  * Raw analytics events live in one table per UTC month behind `shop_events`
  * (migration 20261127120000). `ensure` creates this month and the next three;
- * `dropOld` drops every month whose last moment is more than 90 days ago, so
- * 90 to ~120 days of raw events are kept. Dropping a month is instant and frees
+ * `dropOld` drops every month whose last moment is more than KEEP_DAYS (60)
+ * days ago, so 60 to ~91 days of raw events are kept. Dropping a month is instant and frees
  * the disk at once, unlike deleting rows. The charts read the daily totals,
  * which are never dropped.
  *

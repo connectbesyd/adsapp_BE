@@ -12,12 +12,11 @@ export const AnalyticsJob = {
   PARTITIONS: 'analytics.partitions',
 } as const;
 
-/** Worker side of the `analytics` queue. */
+/** Worker side of the `analytics` queue: the event flush and the event tables. */
 @Processor(QueueName.ANALYTICS)
 export class AnalyticsJobsProcessor extends WorkerHost {
   constructor(
     private readonly flusher: EventFlushService,
-    private readonly rollup: RollupService,
     private readonly partitions: EventPartitionsService,
   ) {
     super();
@@ -27,18 +26,33 @@ export class AnalyticsJobsProcessor extends WorkerHost {
     switch (job.name) {
       case AnalyticsJob.FLUSH:
         return this.flusher.flush();
-      case AnalyticsJob.ROLLUP:
-        // Write what is buffered first, so the rollup sees it.
-        await this.flusher.flush();
-        return this.rollup.run();
       case AnalyticsJob.PARTITIONS:
         return {
           created: await this.partitions.ensure(),
           dropped: await this.partitions.dropOld(),
         };
+      case AnalyticsJob.ROLLUP:
+        // Left over from before the rollup had its own queue (LIM-7): skip it.
+        return { skipped: 'the rollup runs on the rollup queue' };
       default:
         throw new Error(`Unknown job ${job.name} on queue ${QueueName.ANALYTICS}`);
     }
+  }
+}
+
+/**
+ * Worker side of the `rollup` queue: one rollup at a time, on its own queue so
+ * a slow rollup never stops the 10-second flush (audit LIM-7).
+ */
+@Processor(QueueName.ROLLUP)
+export class RollupJobsProcessor extends WorkerHost {
+  constructor(private readonly rollup: RollupService) {
+    super();
+  }
+
+  async process(job: Job): Promise<unknown> {
+    if (job.name === AnalyticsJob.ROLLUP) return this.rollup.run();
+    throw new Error(`Unknown job ${job.name} on queue ${QueueName.ROLLUP}`);
   }
 }
 
@@ -49,6 +63,7 @@ export class AnalyticsSchedules implements OnApplicationBootstrap {
 
   constructor(
     @InjectQueue(QueueName.ANALYTICS) private readonly queue: Queue,
+    @InjectQueue(QueueName.ROLLUP) private readonly rollupQueue: Queue,
     private readonly partitions: EventPartitionsService,
   ) {}
 
@@ -64,7 +79,9 @@ export class AnalyticsSchedules implements OnApplicationBootstrap {
       { every: 10_000 },
       { name: AnalyticsJob.FLUSH, opts: { ...keep, attempts: 1 } },
     );
-    await this.queue.upsertJobScheduler(
+    // The rollup used to share the flush's queue; that schedule is gone (LIM-7).
+    await this.queue.removeJobScheduler('analytics-rollup');
+    await this.rollupQueue.upsertJobScheduler(
       'analytics-rollup',
       { every: 15 * 60_000 },
       { name: AnalyticsJob.ROLLUP, opts: keep },

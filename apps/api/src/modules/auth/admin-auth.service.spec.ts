@@ -66,7 +66,7 @@ describe('AdminAuthService (A-01)', () => {
     id: 'a1',
     role: 'manager',
     status: 'active',
-    adminCredential: { passwordHash, failedAttempts: 0, lockedUntil: null, ...credential },
+    adminCredential: { passwordHash, ...credential },
     ...user,
   });
 

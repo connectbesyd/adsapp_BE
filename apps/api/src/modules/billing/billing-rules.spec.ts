@@ -108,30 +108,6 @@ describe('billing rules (S-04)', () => {
     expect(eff).toMatchObject({ planCode: 'premium', planSubscriptionId: 'p' });
   });
 
-  it('a lapsed plan drops to Free; the add-on is tracked on its own', () => {
-    const eff = effectiveBilling(
-      [
-        sub({ currentPeriodEnd: at(-5), razorpaySubscriptionId: null }),
-        sub({
-          id: 'a',
-          kind: 'delivery_addon',
-          planCode: null,
-          razorpaySubscriptionId: null,
-          currentPeriodEnd: at(4),
-        }),
-      ],
-      now,
-      3,
-    );
-    expect(eff).toEqual({
-      planCode: 'free',
-      planSubscriptionId: null,
-      packageId: null,
-      deliveryAddonUntil: at(4),
-      appointmentsUntil: null,
-    });
-  });
-
   it('GST invoice numbers are per Indian financial year, at most 16 characters', () => {
     expect(financialYear(new Date('2026-04-01T00:00:00+05:30'))).toBe('26-27');
     expect(financialYear(new Date('2026-03-31T23:59:00+05:30'))).toBe('25-26');

@@ -114,6 +114,31 @@ export class OtpService {
     return this.issue(target, false);
   }
 
+  /**
+   * Read-only check of this phone/email's limits (wrong-code lock, resend
+   * wait, 3 per 10 minutes, 10 a day). Callers run it before counting the
+   * per-IP limit, so a tap on "Resend" during the wait doesn't use up the
+   * IP's allowance. It writes nothing, so a request it refuses leaves no key
+   * behind and can't touch anyone's counters; `send` checks again atomically.
+   */
+  async assertCanSend(target: OtpTarget): Promise<void> {
+    if (this.isTestPhone(target)) return;
+    await this.assertNotLocked(target);
+    const wait = await this.redis.ttl(resendKey(target));
+    if (wait > 0) throw rateLimited(wait, `Wait ${wait} seconds before asking for a new code.`);
+    const scope = contactScope(target);
+    const [burst, day] = await Promise.all([
+      this.rateLimit.peek(`otp:send:${scope}`),
+      this.rateLimit.peek(`otp:send:day:${scope}`),
+    ]);
+    if (burst.count >= OTP.SENDS_PER_IDENTIFIER) {
+      throw rateLimited(burst.retryAfter, 'Too many codes requested. Try again in a few minutes.');
+    }
+    if (day.count >= OTP.SENDS_PER_DAY) {
+      throw rateLimited(day.retryAfter, "You've asked for too many codes today. Try again later.");
+    }
+  }
+
   private async issue(target: OtpTarget, deliver: boolean): Promise<OtpSent> {
     // A decoy never stores the known test code.
     if (deliver && this.isTestPhone(target)) {

@@ -26,13 +26,23 @@ export const OTP = {
 /**
  * Per-IP limits. Generous because Indian mobile carriers put many users
  * behind one IP (CGNAT); they stop code pumping and brute force, not people.
+ * Each also counts the whole IPv6 /48 (`perNetwork`, audit SEC-2).
  */
 export const IP_LIMITS = {
-  OTP_SEND: { limit: 20, windowSeconds: 10 * 60 },
-  OTP_VERIFY: { limit: 60, windowSeconds: 10 * 60 },
-  ADMIN_LOGIN: { limit: 20, windowSeconds: 10 * 60 },
-  STAFF_LOGIN: { limit: 30, windowSeconds: 10 * 60 },
+  OTP_SEND: { limit: 20, windowSeconds: 10 * 60, perNetwork: true },
+  /** Public code checks count only wrong codes (`limitFailuresPerIp`); admin login counts every try. */
+  OTP_VERIFY: { limit: 60, windowSeconds: 10 * 60, perNetwork: true },
+  ADMIN_LOGIN: { limit: 20, windowSeconds: 10 * 60, perNetwork: true },
+  STAFF_LOGIN: { limit: 30, windowSeconds: 10 * 60, perNetwork: true },
 } as const;
+
+/**
+ * Public code sends past IP_LIMITS.OTP_SEND aren't refused outright: each
+ * needs the "confirm you're human" check (Turnstile), up to this many times
+ * the limit more (OtpSendGate, audit SEC-2). So a college Wi-Fi or a busy
+ * carrier network keeps logging in while scripts stop.
+ */
+export const OTP_SEND_HUMAN_FACTOR = 10;
 
 /**
  * Admin password limits (audit S2), counted in Valkey by the typed email, so

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 /**
  * Image keys. A confirmed image is a folder `<prefix><uuid>` holding WebP
- * sizes; images saved before that are single files `<prefix><uuid>.<ext>`.
+ * sizes (`<key>/{sm,md,lg}.webp`).
  * Uploads wait privately at `private/incoming/<key>.<ext>` until confirmed;
  * originals are kept at `private/originals/<key>.<ext>`.
  */
@@ -52,20 +52,19 @@ export function parseIncomingKey(
   return match ? { key: match[1]!, ext: match[2] as ImageExtension } : null;
 }
 
-/** Whether a saved key is an image issued under `prefix` (confirmed folder, or an older file). */
+/** Whether a saved key is an image folder issued under `prefix`. */
 export function isImageKey(key: string, prefix: string): boolean {
-  return new RegExp(`^${escape(prefix)}${UUID}(?:\\.(?:jpg|png|webp))?$`).test(key);
+  return new RegExp(`^${escape(prefix)}${UUID}$`).test(key);
 }
 
 /**
- * The saved key a stored file belongs to: `<key>/md.webp` → `<key>`, an older
- * single file → itself, an original → its image key; null for anything else.
+ * The saved key a stored file belongs to: `<key>/md.webp` → `<key>`, an
+ * original → its image key; null for anything else.
  */
 export function ownerKeyOf(objectKey: string): string | null {
   if (objectKey.startsWith(ORIGINALS_PREFIX)) {
     return objectKey.slice(ORIGINALS_PREFIX.length).replace(/\.(?:jpg|png|webp)$/, '');
   }
   const variant = /^(.+)\/(?:sm|md|lg)\.webp$/.exec(objectKey);
-  if (variant) return variant[1]!;
-  return /\.(?:jpe?g|png|webp)$/i.test(objectKey) ? objectKey : null;
+  return variant ? variant[1]! : null;
 }

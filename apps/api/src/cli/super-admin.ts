@@ -78,8 +78,6 @@ export async function upsertSuperAdmin(
     const credential = {
       passwordHash,
       passwordChangedAt: now,
-      failedAttempts: 0,
-      lockedUntil: null,
       createdById: null,
     };
     const user = target

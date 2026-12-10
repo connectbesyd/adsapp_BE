@@ -13,15 +13,14 @@ import { packageRank, type PlanCode } from '@adsapp/shared';
  * A shop buys one package: a plan level plus Appointments and/or Delivery.
  * When two package rows overlap (just after a switch, or with a manual grant)
  * the higher package gives the plan level, and each of Delivery and
- * Appointments stays on while any paid row includes it. Rows of the old
- * Delivery add-on (kind delivery_addon) still give Delivery.
+ * Appointments stays on while any paid row includes it.
  */
 
 export type SubStatus = 'pending' | 'active' | 'past_due' | 'cancelled' | 'expired';
 
 export interface SubscriptionFacts {
   id: string;
-  kind: 'plan' | 'delivery_addon';
+  kind: 'plan';
   planCode: PlanCode | null;
   status: SubStatus;
   razorpaySubscriptionId: string | null;
@@ -36,7 +35,7 @@ export interface SubscriptionFacts {
 
 const DAY = 86_400_000;
 
-/** Until when this subscription gives its package or the add-on (null = not at all). */
+/** Until when this subscription gives its package (null = not at all). */
 export function grantEnd(sub: SubscriptionFacts, graceDays: number): Date | null {
   if (!sub.currentPeriodEnd) return null;
   switch (sub.status) {
@@ -83,10 +82,6 @@ export function effectiveBilling(
   for (const sub of subs) {
     const end = grantEnd(sub, graceDays);
     if (!end || end <= now) continue;
-    if (sub.kind === 'delivery_addon') {
-      deliveryUntil = later(deliveryUntil, end);
-      continue;
-    }
     const includesAppointments = sub.includesAppointments ?? false;
     const includesDelivery = sub.includesDelivery ?? false;
     if (includesDelivery) deliveryUntil = later(deliveryUntil, end);

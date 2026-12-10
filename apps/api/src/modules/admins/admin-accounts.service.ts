@@ -242,7 +242,7 @@ export class AdminAccountsService {
     await this.prisma.$transaction(async (tx) => {
       await tx.adminCredential.update({
         where: { userId: link.userId },
-        data: { passwordHash, passwordChangedAt: now, failedAttempts: 0, lockedUntil: null },
+        data: { passwordHash, passwordChangedAt: now },
       });
       // Opening the emailed link proves the address works.
       if (!user.emailVerifiedAt) {

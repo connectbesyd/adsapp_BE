@@ -47,13 +47,14 @@ export class CreatorSchedules implements OnApplicationBootstrap {
     );
     await this.queue.upsertJobScheduler(
       'videos-recheck',
-      { pattern: '0 4 * * *', tz: 'Asia/Kolkata' },
+      // Hourly; each run goes on until nothing is due or 45 minutes pass (LIM-14).
+      { pattern: '5 * * * *', tz: 'Asia/Kolkata' },
       { name: VIDEO_RECHECK, opts: KEEP },
     );
   }
 }
 
-/** Points and spike alerts, screenshot clean-up, the daily YouTube re-check; worker only. */
+/** Points and spike alerts, screenshot clean-up, the hourly YouTube re-check; worker only. */
 @Module({
   imports: [AlertsModule, NotifierModule, BullModule.registerQueue({ name: QueueName.CREATORS })],
   providers: [

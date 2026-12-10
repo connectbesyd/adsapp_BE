@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { emailSchema } from './auth';
+import { emailSchema } from './auth.js';
 
 /**
  * Admin accounts (A-02). Super admin (one, server script only) → admin →

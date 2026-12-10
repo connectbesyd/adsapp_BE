@@ -1,10 +1,10 @@
 import { z } from 'zod';
-import { subscriptionSummarySchema } from './billing';
-import { ShopStatus } from './enums';
-import { orderEventSchema, orderLineSchema, OrderStatus } from './orders';
-import { pincodeSchema, placeRefSchema } from './places';
-import { mediaSchema } from './shops';
-import { PLAN_CODES } from './plans';
+import { subscriptionSummarySchema } from './billing.js';
+import { ShopStatus } from './enums.js';
+import { orderEventSchema, orderLineSchema, OrderStatus } from './orders.js';
+import { pincodeSchema, placeRefSchema } from './places.js';
+import { mediaSchema } from './shops.js';
+import { PLAN_CODES } from './plans.js';
 
 /**
  * Admin panel views (A-03 – A-05, A-10, A-12, A-13). Contacts are masked for

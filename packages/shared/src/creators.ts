@@ -1,8 +1,8 @@
 import { z } from 'zod';
-import { pincodeSchema, placeRefSchema } from './places';
-import { IMAGE_CONTENT_TYPES, SHOP_LIMITS } from './shops';
-import { indiaClock } from './time';
-import { youtubeHandle } from './videos';
+import { pincodeSchema, placeRefSchema } from './places.js';
+import { IMAGE_CONTENT_TYPES, SHOP_LIMITS } from './shops.js';
+import { indiaClock } from './time.js';
+import { youtubeHandle } from './videos.js';
 
 /**
  * The creator programme (PRD §9a, CR-01 – CR-18). A creator is an approval on

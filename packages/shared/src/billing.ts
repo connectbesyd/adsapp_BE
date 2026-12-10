@@ -4,8 +4,8 @@ import {
   packageCodeSchema,
   packageFeatureSchema,
   publicPackageSchema,
-} from './packages';
-import { PLAN_CODES } from './plans';
+} from './packages.js';
+import { PLAN_CODES } from './plans.js';
 
 /**
  * Plans, subscriptions and payments (S-04, A-06, A-07, A-09).
@@ -13,8 +13,7 @@ import { PLAN_CODES } from './plans';
  * Prices in the Plan table are per month **excluding GST**; shops pay the
  * price plus 18% GST through a Razorpay subscription that renews every month.
  * A shop buys one package (packages.ts): a plan level plus Appointments and/or
- * Delivery, at one fixed monthly price. The old Delivery add-on subscription
- * (kind `delivery_addon`) is no longer sold; rows that exist still count.
+ * Delivery, at one fixed monthly price.
  * All amounts are integer paise.
  */
 
@@ -32,10 +31,6 @@ export function gstIncluded(totalPaise: number): number {
 
 /** Defaults for the admin-editable settings (A-09). */
 export const PLATFORM_SETTING_DEFAULTS = {
-  /** Delivery add-on per month, excl. GST (paise). 0 until the company sets it. */
-  deliveryAddonPrice: 0,
-  /** Extra banner slot (S-17, Phase 2), excl. GST (paise). */
-  bannerSlotPrice: 0,
   /** Days a shop keeps its plan after a failed renewal (S-04). */
   graceDays: 3,
   /** Follower notifications a shop can send per day (S-10). */
@@ -84,13 +79,18 @@ export const PLATFORM_SETTING_DEFAULTS = {
   placeMinShops: 10,
   /** Area banners show to users whose search circle comes within this distance (km) of the shop. */
   bannerReachKm: 10,
+
+  // Store items (S-06).
+  /**
+   * Items one shop can have, hidden ones too (audit LIM-15). Lowering it
+   * keeps a shop's items; it just can't add more until it is under the limit.
+   */
+  maxItemsPerShop: 2000,
 } as const;
 
 const paise = z.number().int().nonnegative().max(100_000_000);
 
 export const platformSettingsSchema = z.object({
-  deliveryAddonPrice: paise,
-  bannerSlotPrice: paise,
   graceDays: z.number().int().min(0).max(30),
   followerNotifyDailyCap: z.number().int().min(1).max(50),
   feedDistanceKm: z.number().min(0.5).max(30),
@@ -115,6 +115,8 @@ export const platformSettingsSchema = z.object({
   screenshotRetentionDays: z.number().int().min(1).max(365),
   placeMinShops: z.number().int().min(1).max(1000),
   bannerReachKm: z.number().min(1).max(30),
+  /** At most 10,000: lists are paged, but counting and the shop page slow down past that. */
+  maxItemsPerShop: z.number().int().min(1).max(10_000),
 });
 export type PlatformSettings = z.infer<typeof platformSettingsSchema>;
 
@@ -161,10 +163,10 @@ export type SubscriptionStatus = (typeof SubscriptionStatus)[keyof typeof Subscr
 
 export const subscriptionSummarySchema = z.object({
   id: z.string(),
-  kind: z.enum(['plan', 'delivery_addon']),
-  /** Null for the old Delivery add-on. */
+  kind: z.enum(['plan']),
+  /** Always set for rows made here (the column is nullable). */
   planCode: planCodeEnum.nullable(),
-  /** The package bought; null for older plan rows and the old Delivery add-on. */
+  /** The package bought; null for plan rows made before packages. */
   packageCode: z.string().nullable(),
   packageName: z.string().nullable(),
   status: z.enum(SubscriptionStatus),
@@ -248,7 +250,6 @@ export type PaymentStatus = (typeof PaymentStatus)[keyof typeof PaymentStatus];
 /** `event`: a paid event post (U-31), paid by its poster, not a shop. `whatsapp_recharge`: credits (S-25). */
 const paymentPurpose = z.enum([
   'subscription',
-  'delivery_addon',
   'banner',
   'event',
   /** A pack of WhatsApp alert credits (S-25). */
@@ -317,7 +318,7 @@ export const adminSubscriptionQuerySchema = z.object({
   /** expiring = renews or ends in the next 7 days; payment_failed = past due. */
   view: z.enum(['all', 'expiring', 'payment_failed']).default('all'),
   status: z.enum(SubscriptionStatus).optional(),
-  kind: z.enum(['plan', 'delivery_addon']).optional(),
+  kind: z.enum(['plan']).optional(),
   shopId: z.uuid().optional(),
   ...cursorLimit,
 });

@@ -1,5 +1,6 @@
 import type { PrismaService } from '../../infra/prisma/prisma.service';
 import type { InvoiceService } from '../billing/invoice.service';
+import { OrderPaymentsService } from '../billing/order-payments.service';
 import type { RazorpayClient, RazorpayPayment } from '../billing/razorpay.client';
 import type { NotifierService } from '../notifications/notifier.service';
 import * as credits from './whatsapp-credits';
@@ -37,6 +38,11 @@ describe('WhatsappRechargeService (S-25, rule 11)', () => {
   const service = new WhatsappRechargeService(
     prisma as unknown as PrismaService,
     razorpay as unknown as RazorpayClient,
+    new OrderPaymentsService(
+      prisma as unknown as PrismaService,
+      razorpay as unknown as RazorpayClient,
+      invoices as unknown as InvoiceService,
+    ),
     invoices as unknown as InvoiceService,
     notifier as unknown as NotifierService,
     {} as WhatsappSettingsService,

@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { RADII_KM, DEFAULT_RADIUS_KM, FEED_SORTS } from './browse';
-import { postPhotosSchema } from './catalog';
-import { IMAGE_CONTENT_TYPES, mediaSchema, SHOP_LIMITS } from './shops';
+import { RADII_KM, DEFAULT_RADIUS_KM, FEED_SORTS } from './browse.js';
+import { postPhotosSchema } from './catalog.js';
+import { IMAGE_CONTENT_TYPES, mediaSchema, SHOP_LIMITS } from './shops.js';
 
 /**
  * Paid local events (U-30 – U-33). Any logged-in end user or shop owner (not

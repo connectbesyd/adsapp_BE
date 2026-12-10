@@ -1,8 +1,8 @@
 import { z } from 'zod';
-import { DiscountType } from './catalog';
-import { publicDeliverySchema } from './delivery';
-import { placeRefSchema } from './places';
-import { mediaSchema, shopTimingsSchema } from './shops';
+import { DiscountType } from './catalog.js';
+import { publicDeliverySchema } from './delivery.js';
+import { placeRefSchema } from './places.js';
+import { mediaSchema, shopTimingsSchema } from './shops.js';
 
 /**
  * Public browsing (U-04 – U-10, U-19): no login needed. The browser sends a
@@ -137,6 +137,17 @@ export const publicItemSchema = z.object({
 });
 export type PublicItem = z.infer<typeof publicItemSchema>;
 
+/** `GET /browse/shops/:slug/items` (LIM-15): visible items, offer items first, 50 a page. */
+export const publicItemPageQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).max(100).default(1),
+});
+export const publicItemPageSchema = z.object({
+  items: z.array(publicItemSchema),
+  page: z.number().int(),
+  hasMore: z.boolean(),
+});
+export type PublicItemPage = z.infer<typeof publicItemPageSchema>;
+
 export const publicOfferSchema = offerCard.extend({
   /** Whether the caller liked this offer (U-29); null for guests. */
   liked: z.boolean().nullable(),
@@ -194,8 +205,12 @@ export const publicShopSchema = z.object({
   takesAppointments: z.boolean(),
   /** Live offers, newest first. */
   offers: z.array(publicOfferSchema),
-  /** Visible items, offer items first (U-09). */
+  /**
+   * The first page (50) of visible items, offer items first (U-09); empty
+   * when the shop doesn't take orders. More: GET /browse/shops/:slug/items?page=2.
+   */
   items: z.array(publicItemSchema),
+  itemsHasMore: z.boolean(),
   /** Live events the owner tagged to this shop, soonest first (U-30). */
   events: z.array(taggedEventSchema),
 });

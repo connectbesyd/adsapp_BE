@@ -14,6 +14,19 @@ export function ipKey(ip: string): string {
   return `${expandIpv6(bare).slice(0, 4).join(':')}::/64`;
 }
 
+/**
+ * The IPv6 /48 an address (or its `ipKey`) belongs to, or null for IPv4 and
+ * anything unparseable (audit SEC-2). A free IPv6 tunnel hands out a whole
+ * /48 = 65,536 /64s, so counting only per /64 lets one person get 65,536
+ * allowances; sensitive limits also count the /48. IPv4 has no such level:
+ * a /24 of carrier-NAT addresses holds far more real users than attackers.
+ */
+export function ipNetworkKey(ip: string): string | null {
+  const key = ipKey(ip);
+  if (!key.endsWith('::/64')) return null;
+  return `${key.split(':').slice(0, 3).join(':')}::/48`;
+}
+
 /** The 8 hextets of an IPv6 address, without leading zeros. */
 function expandIpv6(ip: string): string[] {
   const groups = (part: string): string[] => {

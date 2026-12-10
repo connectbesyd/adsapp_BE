@@ -4,6 +4,7 @@ import type { RateLimitService } from '../../common/rate-limit/rate-limit.servic
 import type { PrismaService } from '../../infra/prisma/prisma.service';
 import { argOf } from '../../testing/mock-args';
 import type { GoogleIdentityService } from './google/google-identity.service';
+import type { OtpSendGate } from './otp/otp-send-gate.service';
 import type { OtpService } from './otp/otp.service';
 import type { TokenService } from './tokens/token.service';
 import { UserAuthService } from './user-auth.service';
@@ -25,7 +26,12 @@ describe('UserAuthService (U-11)', () => {
     update: jest.fn(),
     create: jest.fn(),
   };
-  const otp = { send: jest.fn(), sendDecoy: jest.fn(), verify: jest.fn() };
+  const otp = {
+    send: jest.fn(),
+    sendDecoy: jest.fn(),
+    verify: jest.fn(),
+    assertCanSend: jest.fn(),
+  };
   const tokens = {
     issue: jest.fn().mockResolvedValue({
       accessToken: 'at',
@@ -35,7 +41,15 @@ describe('UserAuthService (U-11)', () => {
       userId: 'u1',
     }),
   };
-  const rateLimit = { consumePerIp: jest.fn() };
+  /** Runs the attempt like limitFailuresPerIp; counts calls only. */
+  const rateLimit = {
+    consumePerIp: jest.fn(),
+    limitFailuresPerIp: jest.fn(
+      (_action: string, _ip: string | null, _rule: unknown, attempt: () => Promise<unknown>) =>
+        attempt(),
+    ),
+  };
+  const sendGate = { pass: jest.fn() };
   const google = { verify: jest.fn() };
   let service: UserAuthService;
   const errorCode = (promise: Promise<unknown>) => promise.catch((e: AppError) => e.code);
@@ -68,6 +82,7 @@ describe('UserAuthService (U-11)', () => {
       tokens as unknown as TokenService,
       rateLimit as unknown as RateLimitService,
       google as unknown as GoogleIdentityService,
+      sendGate as unknown as OtpSendGate,
     );
   });
 
@@ -121,6 +136,37 @@ describe('UserAuthService (U-11)', () => {
       await service.sendOtp({ channel: 'email', email: 'new@gmail.com' }, client);
       expect(otp.send).toHaveBeenCalledTimes(2);
       expect(otp.sendDecoy).not.toHaveBeenCalled();
+    });
+
+    it("checks the contact's own limits before the IP's, so a tap during the wait isn't counted", async () => {
+      const order: string[] = [];
+      otp.assertCanSend.mockImplementationOnce(() => order.push('contact'));
+      sendGate.pass.mockImplementationOnce(() => order.push('ip'));
+      await service.sendOtp({ channel: 'whatsapp', phone: '+919000000005' }, client, 'tok');
+      expect(order).toEqual(['contact', 'ip']);
+      expect(otp.assertCanSend).toHaveBeenCalledWith({
+        purpose: 'login',
+        channel: 'whatsapp',
+        to: '+919000000005',
+      });
+      expect(sendGate.pass).toHaveBeenCalledWith(client, 'tok');
+
+      otp.assertCanSend.mockRejectedValueOnce(new Error('wait 30 seconds'));
+      await expect(
+        service.sendOtp({ channel: 'whatsapp', phone: '+919000000005' }, client),
+      ).rejects.toThrow('wait 30 seconds');
+      expect(sendGate.pass).toHaveBeenCalledTimes(1); // the refused tap never reached the IP limit
+    });
+
+    it('counts only wrong codes against the IP', async () => {
+      await service.verifyOtp({ channel: 'whatsapp', phone: '+919000000001' }, '123456', client);
+      expect(rateLimit.limitFailuresPerIp).toHaveBeenCalledWith(
+        'otp-verify',
+        client.ip,
+        expect.objectContaining({ limit: 60, perNetwork: true }),
+        expect.any(Function),
+      );
+      expect(rateLimit.consumePerIp).not.toHaveBeenCalled();
     });
 
     it('records consent at the first login of an account created by a shop owner (staff)', async () => {

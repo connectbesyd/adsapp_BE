@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { phoneSchema } from './auth';
-import { mediaSchema } from './shops';
+import { phoneSchema } from './auth.js';
+import { mediaSchema } from './shops.js';
 
 /**
  * Orders (U-16, U-17, S-11, S-12). Home delivery only, from shops that take
@@ -58,6 +58,13 @@ export const ORDER_LIMITS = {
   NOTE_MAX: 300,
   /** Orders a user can place per day (PRD §15: fake cash-on-delivery orders). */
   DAILY_PER_USER: 10,
+  /**
+   * Largest order total in paise (₹5,00,000), delivery fee included. A cash
+   * order above it is not plausible, and the `orders` money columns are
+   * 32-bit (max ≈ ₹2.1 crore), which 50 lines × 20 × ₹10 lakh would overflow
+   * (audit LIM-18).
+   */
+  MAX_TOTAL: 50_000_000,
 } as const;
 
 /** POST /orders. The cart is kept on the device; the server re-prices it. */

@@ -38,6 +38,7 @@ describe('OtpService', () => {
         retryAfter: windowSeconds,
       });
     }),
+    peek: jest.fn((key: string) => Promise.resolve({ count: counts[key] ?? 0, retryAfter: 120 })),
   };
   const sender = { assertAvailable: jest.fn(), deliver: jest.fn() };
   const settings: Record<string, unknown> = {
@@ -61,6 +62,7 @@ describe('OtpService', () => {
     multi.hset.mockReturnValue(multi);
     multi.expire.mockReturnValue(multi);
     redis.get.mockResolvedValue(null);
+    redis.ttl.mockResolvedValue(-2); // no key
     redis.set.mockResolvedValue('OK');
     redis.incr.mockResolvedValue(2);
     service = new OtpService(
@@ -190,6 +192,55 @@ describe('OtpService', () => {
       sender.deliver.mockRejectedValueOnce(new Error('smtp down'));
       await expect(service.send(target)).rejects.toThrow('smtp down');
       expect(redis.del).toHaveBeenCalledWith('otp:login:whatsapp:+919000000001', RESEND_KEY);
+    });
+  });
+
+  describe('assertCanSend (read-only, runs before the per-IP limit)', () => {
+    it('passes a contact within its limits, writing nothing', async () => {
+      await expect(service.assertCanSend(target)).resolves.toBeUndefined();
+      expect(rateLimit.hit).not.toHaveBeenCalled();
+      expect(redis.set).not.toHaveBeenCalled();
+      expect(redis.incr).not.toHaveBeenCalled();
+    });
+
+    it('refuses during the resend wait with the seconds left', async () => {
+      redis.ttl.mockResolvedValueOnce(17);
+      const error = await failure(service.assertCanSend(target));
+      expect(error?.code).toBe(ErrorCode.RATE_LIMITED);
+      expect(error?.details).toEqual({ retryAfter: 17 });
+      expect(redis.ttl).toHaveBeenCalledWith(RESEND_KEY);
+    });
+
+    it('refuses at 3 codes in 10 minutes and at 10 a day', async () => {
+      counts['otp:send:whatsapp:+919000000001'] = 3;
+      await expect(failure(service.assertCanSend(target))).resolves.toHaveProperty(
+        'code',
+        ErrorCode.RATE_LIMITED,
+      );
+      counts['otp:send:whatsapp:+919000000001'] = 0;
+      counts['otp:send:day:whatsapp:+919000000001'] = 10;
+      await expect(failure(service.assertCanSend(target))).resolves.toHaveProperty(
+        'code',
+        ErrorCode.RATE_LIMITED,
+      );
+      expect(rateLimit.hit).not.toHaveBeenCalled();
+    });
+
+    it('refuses a locked contact', async () => {
+      redis.get.mockImplementation((key: string) =>
+        Promise.resolve(key === FAIL_KEY ? String(OTP.MAX_FAILED_PER_CONTACT) : null),
+      );
+      redis.ttl.mockResolvedValueOnce(900);
+      await expect(failure(service.assertCanSend(target))).resolves.toHaveProperty(
+        'code',
+        ErrorCode.OTP_LOCKED,
+      );
+    });
+
+    it('lets test phones through without reading anything', async () => {
+      await service.assertCanSend({ ...target, to: '+919000000009' });
+      expect(redis.ttl).not.toHaveBeenCalled();
+      expect(rateLimit.peek).not.toHaveBeenCalled();
     });
   });
 

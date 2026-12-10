@@ -125,14 +125,12 @@ export function toShopPayment(p: PaymentRow): ShopPayment {
     id: p.id,
     purpose: p.purpose,
     description:
-      p.purpose === 'delivery_addon'
-        ? 'Delivery add-on'
-        : p.purpose === 'banner'
-          ? 'Banner slot'
-          : p.purpose === 'event'
-            ? 'Event post'
-            : p.purpose === 'whatsapp_recharge'
-              ? `WhatsApp alerts: ${p.whatsappCredits ?? 0} credits`
+      p.purpose === 'banner'
+        ? 'Banner slot'
+        : p.purpose === 'event'
+          ? 'Event post'
+          : p.purpose === 'whatsapp_recharge'
+            ? `WhatsApp alerts: ${p.whatsappCredits ?? 0} credits`
               : p.subscription?.package
                 ? p.subscription.package.name
                 : `${p.subscription?.plan?.name ?? 'Paid'} plan`,

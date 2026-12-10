@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { type Media, mediaKeySchema, ShopMediaKind } from './shops';
+import { type Media, mediaKeySchema, ShopMediaKind } from './shops.js';
 
 /**
  * Uploaded photos (shop images, item and offer photos, banners, events, reel
@@ -103,6 +103,13 @@ export const MEDIA_LIMITS = {
   UNUSED_GRACE_HOURS: 24,
   /** The web app shrinks photos to this longest side before uploading (speed only). */
   CLIENT_MAX_SIDE: 2560,
+  /**
+   * Days the private original of a processed photo is kept (bucket lifecycle
+   * rule). Nothing reads originals; they only allow remaking the sizes soon
+   * after an upload. Keeping them forever would be ~15 TB at India scale
+   * (audit OE-4).
+   */
+  ORIGINAL_KEEP_DAYS: 30,
 } as const;
 
 /** POST …/uploads/confirm: the `key` from the upload ticket, after the PUT succeeded. */

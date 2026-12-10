@@ -6,9 +6,11 @@ import {
   ErrorCode,
   isDeliveringAt,
   isOpenAt,
+  ITEM_LIMITS,
   type Media,
   type OfferPage,
   type PublicItem,
+  type PublicItemPage,
   type PublicOffer,
   type PublicDelivery,
   type PublicShop,
@@ -61,7 +63,6 @@ export class PublicShopService {
           orderBy: { publishedAt: 'desc' },
           include: offerInclude,
         },
-        items: { where: { isHidden: false }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] },
         appointmentSettings: { select: { enabled: true, schedule: true } },
       },
     });
@@ -81,24 +82,12 @@ export class PublicShopService {
       placeRefs(this.prisma, [shop.pincode]),
     ]);
     const timings = parseTimings(shop.timings);
-    // Items are shown only while the shop takes orders (S-06); otherwise they stay hidden.
+    // Items are shown only while the shop takes orders (S-06); otherwise they
+    // stay hidden and aren't even read. Only the first page comes with the shop (LIM-15).
     const itemsShown = this.takesOrders(shop);
-
-    const items: PublicItem[] = (itemsShown ? shop.items : [])
-      .map((i) => ({
-        id: i.id,
-        name: i.name,
-        description: i.description,
-        category: i.category,
-        photo: this.media(i.photo),
-        price: i.price,
-        offerPrice: i.offerPrice,
-        discountPercent: discountPercent(i.price, i.offerPrice),
-        isOfferItem: i.offerPrice !== null,
-        inStock: i.inStock,
-      }))
-      // U-09: items on offer first.
-      .sort((a, b) => Number(b.isOfferItem) - Number(a.isOfferItem));
+    const firstItems = itemsShown
+      ? await this.itemPage(shop.id, 1)
+      : { items: [], page: 1, hasMore: false };
 
     return {
       id: shop.id,
@@ -133,9 +122,55 @@ export class PublicShopService {
       offers: shop.offers.map((o) =>
         this.offer(o, now, userId ? claimed : null, liked, itemsShown),
       ),
-      items,
+      items: firstItems.items,
+      itemsHasMore: firstItems.hasMore,
       events,
     };
+  }
+
+  /** More items of a live shop that takes orders (LIM-15); none otherwise. */
+  async items(slug: string, page: number): Promise<PublicItemPage> {
+    const shop = await this.prisma.shop.findFirst({
+      where: { slug, status: 'live' },
+      select: { id: true, deliveryAddonUntil: true, deliveryEnabled: true },
+    });
+    if (!shop) throw notFound('This shop is not on Adsapp right now.');
+    if (!this.takesOrders(shop)) return { items: [], page, hasMore: false };
+    return this.itemPage(shop.id, page);
+  }
+
+  /** Visible items, offer items first (U-09), then the shop's order; 50 a page. */
+  private async itemPage(shopId: string, page: number): Promise<PublicItemPage> {
+    const size = ITEM_LIMITS.PAGE_SIZE;
+    const rows = await this.prisma.$queryRaw<
+      {
+        id: string;
+        name: string;
+        description: string | null;
+        category: string | null;
+        photo: string | null;
+        price: number;
+        offer_price: number | null;
+        in_stock: boolean;
+      }[]
+    >`
+      SELECT id, name, description, category, photo, price, offer_price, in_stock
+      FROM items WHERE shop_id = ${shopId}::uuid AND NOT is_hidden
+      ORDER BY (offer_price IS NULL), sort_order, name, id
+      LIMIT ${size + 1} OFFSET ${(page - 1) * size}`;
+    const items: PublicItem[] = rows.slice(0, size).map((i) => ({
+      id: i.id,
+      name: i.name,
+      description: i.description,
+      category: i.category,
+      photo: this.media(i.photo),
+      price: i.price,
+      offerPrice: i.offer_price,
+      discountPercent: discountPercent(i.price, i.offer_price),
+      isOfferItem: i.offer_price !== null,
+      inStock: i.in_stock,
+    }));
+    return { items, page, hasMore: rows.length > size };
   }
 
   /** Live events the owner tagged to this shop (U-30), soonest first. */

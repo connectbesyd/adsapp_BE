@@ -12,8 +12,7 @@ export const MAX_CANDIDATES = 1000;
 
 /** The order a list is shown in; `popular` carries the admin's score settings (A-09). */
 export type CandidateOrder =
-  | { sort: 'distance' | 'newest' }
-  | { sort: 'popular'; settings: FeedRankSettings };
+  { sort: 'distance' | 'newest' } | { sort: 'popular'; settings: FeedRankSettings };
 
 /** SQL expressions over the ranking query's own tables that the candidate order reads. */
 export interface RankColumns {
@@ -73,6 +72,8 @@ export interface Point {
 export interface Filters {
   category?: string;
   q?: string;
+  /** Only shops open now (U-07), filtered here before the candidate cut (audit PA-24). */
+  openNow?: boolean;
 }
 
 export interface ShopColumns {
@@ -137,7 +138,10 @@ const PRIORITY = Prisma.sql`COALESCE((SELECT pk.priority_ranking FROM packages p
 const LIVE_OFFER = Prisma.sql`o.status = 'active' AND o.valid_from <= now() AND o.valid_to > now()`;
 
 /**
- * Live shops in the circle, plus category and search filters. Search matches
+ * Live shops in the circle, plus category, open-now and search filters.
+ * Open now uses `shop_open_at` (migration 20261210120000, the same rule as
+ * `isOpenAt`), so in a dense area at night the 1,000 candidates are open
+ * shops, not the nearest shops of which most are closed. Search matches
  * the shop name, and either (feed) this offer's title or linked items, or
  * (shops list) any live offer or visible item of the shop (U-07). Item names
  * count only for shops that take orders, since only their items are public.
@@ -159,6 +163,7 @@ function shopFilters(p: Point, radiusM: number, f: Filters, scope: 'offer' | 'sh
     s.status = 'live' AND s.location IS NOT NULL
     AND ST_DWithin(s.location, ${point(p)}, ${radiusM})
     ${f.category ? Prisma.sql`AND cat.slug = ${f.category}` : Prisma.empty}
+    ${f.openNow ? Prisma.sql`AND shop_open_at(s.timings, now())` : Prisma.empty}
     ${search}`;
 }
 

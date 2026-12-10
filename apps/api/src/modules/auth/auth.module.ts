@@ -12,6 +12,7 @@ import { GoogleIdentityService } from './google/google-identity.service';
 import { AuthGuard } from './guards/auth.guard';
 import { RolesGuard } from './guards/roles.guard';
 import { ShopAccessGuard } from './guards/shop-access.guard';
+import { OtpSendGate } from './otp/otp-send-gate.service';
 import { OtpSender } from './otp/otp-sender.service';
 import { OtpService } from './otp/otp.service';
 import { OwnerSignupController } from './owner-signup.controller';
@@ -43,6 +44,7 @@ import { UserAuthService } from './user-auth.service';
   providers: [
     OtpService,
     OtpSender,
+    OtpSendGate,
     GoogleIdentityService,
     TokenService,
     AuthCookies,

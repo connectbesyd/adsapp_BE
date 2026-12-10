@@ -15,6 +15,7 @@ import { PrismaService } from '../../infra/prisma/prisma.service';
 import { authUserSelect, type LoginOutcome, toLoginOutcome } from './auth-result';
 import { IP_LIMITS } from './auth.constants';
 import { type GoogleIdentity, GoogleIdentityService } from './google/google-identity.service';
+import { OtpSendGate } from './otp/otp-send-gate.service';
 import { OtpService, type OtpTarget } from './otp/otp.service';
 import { TokenService } from './tokens/token.service';
 
@@ -40,11 +41,18 @@ export class UserAuthService {
     private readonly tokens: TokenService,
     private readonly rateLimit: RateLimitService,
     private readonly google: GoogleIdentityService,
+    private readonly sendGate: OtpSendGate,
   ) {}
 
-  async sendOtp(contact: Contact, client: ClientInfo): Promise<OtpSent> {
-    await this.rateLimit.consumePerIp('otp-send', client.ip, IP_LIMITS.OTP_SEND);
+  /**
+   * The phone/email's own limits are checked first (read-only), so a tap
+   * during the resend wait never uses up the IP's allowance; then the IP's
+   * (with the human check past it, OtpSendGate).
+   */
+  async sendOtp(contact: Contact, client: ClientInfo, captchaToken?: string): Promise<OtpSent> {
     const otpTarget = target(contact);
+    await this.otp.assertCanSend(otpTarget);
+    await this.sendGate.pass(client, captchaToken);
     if (await this.isAdminContact(contact)) {
       this.logger.warn(
         `Login code asked for an admin ${contact.channel === 'email' ? 'email' : 'phone'} (ip ${client.ip ?? '?'})`,
@@ -62,9 +70,11 @@ export class UserAuthService {
     return user !== null && isAdminRole(user.role);
   }
 
+  /** Only wrong codes count against the IP (limitFailuresPerIp). */
   async verifyOtp(contact: Contact, code: string, client: ClientInfo): Promise<LoginOutcome> {
-    await this.rateLimit.consumePerIp('otp-verify', client.ip, IP_LIMITS.OTP_VERIFY);
-    await this.otp.verify(target(contact), code);
+    await this.rateLimit.limitFailuresPerIp('otp-verify', client.ip, IP_LIMITS.OTP_VERIFY, () =>
+      this.otp.verify(target(contact), code),
+    );
 
     const { user, isNewUser } = await this.findOrCreate(contact);
     const tokens = await this.tokens.issue(user, client);

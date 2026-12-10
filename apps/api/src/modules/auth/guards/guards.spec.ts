@@ -1,7 +1,8 @@
 import type { ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
-import { ErrorCode, ShopPermission } from '@adsapp/shared';
+import { ErrorCode, ShopPermission, type UserRole } from '@adsapp/shared';
+import type Redis from 'ioredis';
 import type { AppError } from '../../../common/errors/app-error';
 import type { PrismaService } from '../../../infra/prisma/prisma.service';
 import {
@@ -13,6 +14,7 @@ import {
 } from '../decorators';
 import type { TokenService } from '../tokens/token.service';
 import { AuthGuard } from './auth.guard';
+import { forgetRole, roleKey } from './role-cache';
 import { RolesGuard } from './roles.guard';
 import { ShopAccessGuard } from './shop-access.guard';
 
@@ -119,6 +121,70 @@ describe('RolesGuard', () => {
     await expect(
       errorCode(guard.canActivate(context(req(), { [ROLES]: ['super_admin'] }))),
     ).resolves.toBe(ErrorCode.ACCOUNT_BLOCKED);
+  });
+});
+
+describe('RolesGuard role cache (LIM-16)', () => {
+  const findUnique = jest.fn();
+  const store = new Map<string, string>();
+  const cache = {
+    get: jest.fn((k: string) => Promise.resolve(store.get(k) ?? null)),
+    set: jest.fn((k: string, v: string) => {
+      store.set(k, v);
+      return Promise.resolve('OK');
+    }),
+    del: jest.fn((...keys: string[]) => {
+      keys.forEach((k) => store.delete(k));
+      return Promise.resolve(keys.length);
+    }),
+  };
+  const guard = new RolesGuard(
+    new Reflector(),
+    { user: { findUnique } } as unknown as PrismaService,
+    cache as unknown as Redis,
+  );
+  const as = (role: UserRole) => ({ user: { id: 'u1', role, sessionId: 'f1' } }) as AuthedRequest;
+  const run = (r: AuthedRequest, roles: UserRole[]) =>
+    guard.canActivate(context(r, { [ROLES]: roles }));
+
+  beforeEach(() => {
+    findUnique.mockReset();
+    store.clear();
+  });
+
+  it('reads an active owner from the database once a minute, not on every request', async () => {
+    findUnique.mockResolvedValue({ role: 'owner', status: 'active' });
+    await expect(run(as('owner'), ['owner'])).resolves.toBe(true);
+    await expect(run(as('owner'), ['owner'])).resolves.toBe(true);
+    expect(findUnique).toHaveBeenCalledTimes(1);
+    expect(cache.set).toHaveBeenCalledWith(roleKey('u1', 'owner'), 'owner', 'EX', 60);
+  });
+
+  it('never caches admins or accounts that are not active', async () => {
+    findUnique.mockResolvedValue({ role: 'admin', status: 'active' });
+    await run(as('admin'), ['admin']);
+    await run(as('admin'), ['admin']);
+    expect(findUnique).toHaveBeenCalledTimes(2);
+    findUnique.mockResolvedValue({ role: 'user', status: 'blocked' });
+    await expect(errorCode(run(as('user'), ['user']))).resolves.toBe(ErrorCode.ACCOUNT_BLOCKED);
+    await expect(errorCode(run(as('user'), ['user']))).resolves.toBe(ErrorCode.ACCOUNT_BLOCKED);
+    expect(store.size).toBe(0);
+  });
+
+  it('a new owner token reads the database, not the cached customer role', async () => {
+    findUnique.mockResolvedValue({ role: 'user', status: 'active' });
+    await run(as('user'), ['user']);
+    findUnique.mockResolvedValue({ role: 'owner', status: 'active' });
+    await expect(run(as('owner'), ['owner'])).resolves.toBe(true);
+    expect(findUnique).toHaveBeenCalledTimes(2);
+  });
+
+  it('forgetRole (on every session revoke) makes a block count at once', async () => {
+    findUnique.mockResolvedValue({ role: 'user', status: 'active' });
+    await run(as('user'), ['user']);
+    await forgetRole(cache as unknown as Redis, 'u1');
+    findUnique.mockResolvedValue({ role: 'user', status: 'blocked' });
+    await expect(errorCode(run(as('user'), ['user']))).resolves.toBe(ErrorCode.ACCOUNT_BLOCKED);
   });
 });
 

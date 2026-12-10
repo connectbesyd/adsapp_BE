@@ -1,12 +1,13 @@
 import { z } from 'zod';
-import { mediaKeySchema, mediaSchema } from './shops';
+import { mediaKeySchema, mediaSchema } from './shops.js';
 
 /**
  * Shop catalogue (S-05 – S-09): items, offers and the coupon attached to an
  * offer. Money is integer paise. Offers need a paid plan, and the plan caps
  * how many are live at a time (Basic 20, Premium 80); coupons are capped by
  * the plan too. Store items are only for shops that take orders
- * (`shopTakesOrders`) and are unlimited, with or without an offer price.
+ * (`shopTakesOrders`) and are not limited by the plan, with or without an
+ * offer price (only by the `maxItemsPerShop` setting).
  */
 
 /** Up to ₹10,00,000. */
@@ -16,6 +17,22 @@ const paise = z.number().int().positive().max(100_000_000);
 const dateTime = z.iso.datetime({ offset: true }).transform((v) => new Date(v));
 
 // ─── Items (S-06, S-07) ─────────────────────────────────────────────
+
+/**
+ * Items are not limited by the package, but a shop has at most the admin's
+ * `maxItemsPerShop` setting (default 2,000; audit LIM-15: a shop page must
+ * never load tens of thousands of rows; `ITEMS_LIMIT_REACHED { limit, count }`).
+ * Lists come a page at a time.
+ */
+export const ITEM_LIMITS = {
+  PAGE_SIZE: 50,
+} as const;
+
+/** Owner and staff lists (`GET /shop/items`, `GET /shop/offers`): one page, 1-based. */
+export const catalogListQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).max(1000).default(1),
+});
+export type CatalogListQuery = z.infer<typeof catalogListQuerySchema>;
 
 const itemFields = z.object({
   name: z.string().trim().min(1).max(100),
@@ -67,7 +84,14 @@ export const itemSchema = z.object({
 export type Item = z.infer<typeof itemSchema>;
 
 export const itemListSchema = z.object({
+  /** This page (ITEM_LIMITS.PAGE_SIZE), offer items first (S-07). */
   items: z.array(itemSchema),
+  page: z.number().int(),
+  hasMore: z.boolean(),
+  /** All the shop's items, hidden ones too. */
+  total: z.number().int(),
+  /** The `maxItemsPerShop` setting; `total` can be above it after the admin lowers it. */
+  limit: z.number().int(),
   /**
    * False when the shop doesn't take orders (no active Delivery add-on, or
    * delivery switched off): items can't be added or edited and are hidden
@@ -204,6 +228,18 @@ export const ownerOfferSchema = z.object({
   updatedAt: z.iso.datetime(),
 });
 export type OwnerOffer = z.infer<typeof ownerOfferSchema>;
+
+/**
+ * `GET /shop/offers`, a page (ITEM_LIMITS.PAGE_SIZE) at a time (LIM-15):
+ * drafts, live, scheduled and paused offers first, then ended and removed
+ * ones; newest first inside each.
+ */
+export const ownerOfferListSchema = z.object({
+  offers: z.array(ownerOfferSchema),
+  page: z.number().int(),
+  hasMore: z.boolean(),
+});
+export type OwnerOfferList = z.infer<typeof ownerOfferListSchema>;
 
 /** "20% off", "₹50 off", "Buy 2 get 1 free", "Free item". */
 export function discountLabel(o: {

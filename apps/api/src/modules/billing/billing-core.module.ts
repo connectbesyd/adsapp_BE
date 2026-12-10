@@ -5,6 +5,7 @@ import { NotifierModule } from '../notifications/notifier.module';
 import { BillingSyncService } from './billing-sync.service';
 import { InvoiceService } from './invoice.service';
 import { LatePaymentService } from './late-payment.service';
+import { OrderPaymentsService } from './order-payments.service';
 import { RazorpayClient } from './razorpay.client';
 import { RemoteCancelService } from './remote-cancel.service';
 import { SubscriptionEventsService } from './subscription-events.service';
@@ -23,6 +24,7 @@ import { SubscriptionEventsService } from './subscription-events.service';
     SubscriptionEventsService,
     RemoteCancelService,
     LatePaymentService,
+    OrderPaymentsService,
   ],
   exports: [
     RazorpayClient,
@@ -30,6 +32,7 @@ import { SubscriptionEventsService } from './subscription-events.service';
     InvoiceService,
     SubscriptionEventsService,
     RemoteCancelService,
+    OrderPaymentsService,
   ],
 })
 export class BillingCoreModule {}

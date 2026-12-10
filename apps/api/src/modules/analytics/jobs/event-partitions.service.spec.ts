@@ -61,31 +61,25 @@ describe('EventPartitionsService', () => {
     expect(prisma.$executeRawUnsafe).not.toHaveBeenCalled();
   });
 
-  it('drops a month only once all of it is more than 90 days old', async () => {
-    // 90 days before 27 Nov 2026 21:30 UTC is 29 Aug: July has fully passed, August hasn't.
+  it('drops a month only once all of it is more than 60 days old (LIM-12)', async () => {
+    // 60 days before 27 Nov 2026 21:30 UTC is 28 Sep: August has fully passed, September hasn't.
     tables(
-      'shop_events_2026_06',
-      'shop_events_2026_07',
       'shop_events_2026_08',
+      'shop_events_2026_09',
+      'shop_events_2026_10',
       'shop_events_2026_11',
       'shop_events_default',
     );
-    await expect(service.dropOld(now)).resolves.toEqual([
-      'shop_events_2026_06',
-      'shop_events_2026_07',
-    ]);
-    expect(sql()).toEqual([
-      'DROP TABLE IF EXISTS "shop_events_2026_06"',
-      'DROP TABLE IF EXISTS "shop_events_2026_07"',
-    ]);
+    await expect(service.dropOld(now)).resolves.toEqual(['shop_events_2026_08']);
+    expect(sql()).toEqual(['DROP TABLE IF EXISTS "shop_events_2026_08"']);
   });
 
-  it('drops August once 30 November has passed by 90 days', async () => {
-    tables('shop_events_2026_08', 'shop_events_2026_09');
-    // Aug ends 1 Sep 00:00 UTC; + 90 days = 30 Nov 00:00 UTC.
-    await expect(service.dropOld(new Date('2026-11-29T23:59:00Z'))).resolves.toEqual([]);
-    await expect(service.dropOld(new Date('2026-11-30T00:00:00Z'))).resolves.toEqual([
-      'shop_events_2026_08',
+  it('drops October once 31 December has come (60 days after it ended)', async () => {
+    tables('shop_events_2026_10', 'shop_events_2026_11');
+    // Oct ends 1 Nov 00:00 UTC; + 60 days = 31 Dec 00:00 UTC.
+    await expect(service.dropOld(new Date('2026-12-30T23:59:00Z'))).resolves.toEqual([]);
+    await expect(service.dropOld(new Date('2026-12-31T00:00:00Z'))).resolves.toEqual([
+      'shop_events_2026_10',
     ]);
   });
 });

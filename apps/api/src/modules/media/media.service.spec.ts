@@ -27,6 +27,7 @@ describe('MediaService (confirm and saved-key checks)', () => {
     rateLimit as never,
     {} as never,
     queue as never,
+    { add: jest.fn().mockResolvedValue({}) } as never,
   );
   // No Valkey in unit tests: stand in for QueueEvents.
   (service as unknown as { events: Promise<unknown> }).events = Promise.resolve({});
@@ -99,10 +100,12 @@ describe('MediaService (confirm and saved-key checks)', () => {
 
   it('saves only images of this prefix whose files are there', async () => {
     files.add(`${key}/md.webp`);
+    await expect(service.assertImages(PREFIX, [key], 'logo')).resolves.toBeUndefined();
+    // A key in the old single-file form is refused.
     files.add(`${PREFIX}${ID.replace('aa', 'bb')}.jpg`);
     await expect(
-      service.assertImages(PREFIX, [key, `${PREFIX}${ID.replace('aa', 'bb')}.jpg`], 'logo'),
-    ).resolves.toBeUndefined();
+      failure(service.assertImages(PREFIX, [`${PREFIX}${ID.replace('aa', 'bb')}.jpg`], 'logo')),
+    ).resolves.toMatchObject({ code: ErrorCode.MEDIA_INVALID });
     await expect(
       failure(service.assertImages(PREFIX, ['shops/s2/logo/x'], 'logo')),
     ).resolves.toEqual({

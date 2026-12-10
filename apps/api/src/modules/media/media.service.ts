@@ -14,9 +14,15 @@ import { AppError } from '../../common/errors/app-error';
 import { RateLimitService } from '../../common/rate-limit/rate-limit.service';
 import { type Env } from '../../config/env.schema';
 import { createRedisClient } from '../../infra/redis/redis.factory';
-import { imageVariantKey, isLegacyImageKey } from '../../infra/storage/media-url';
+import { imageVariantKey } from '../../infra/storage/media-url';
 import { StorageService } from '../../infra/storage/storage.module';
-import { MediaJob, type ProcessJobData, type ProcessJobResult } from './jobs/media-jobs';
+import {
+  MediaJob,
+  type ProcessJobData,
+  type ProcessJobResult,
+  SWEEP_OWNER_DELAY_MS,
+  type SweepOwnerJobData,
+} from './jobs/media-jobs';
 import {
   IMAGE_EXTENSIONS,
   incomingKey,
@@ -43,6 +49,7 @@ export class MediaService implements OnModuleDestroy {
     private readonly rateLimit: RateLimitService,
     private readonly config: ConfigService<Env, true>,
     @InjectQueue(QueueName.MEDIA) private readonly queue: Queue,
+    @InjectQueue(QueueName.MAINTENANCE) private readonly maintenance: Queue,
   ) {}
 
   /** A pre-signed PUT to the private holding area; send the returned key to confirm. */
@@ -106,7 +113,7 @@ export class MediaService implements OnModuleDestroy {
 
   /**
    * Throws MEDIA_INVALID unless every key is an image issued under `prefix`
-   * whose file is there (a confirmed WebP folder, or an image saved before).
+   * whose WebP sizes are there.
    */
   async assertImages(prefix: string, keys: readonly string[], field: string): Promise<void> {
     if (keys.some((key) => !isImageKey(key, prefix))) {
@@ -118,7 +125,7 @@ export class MediaService implements OnModuleDestroy {
     }
     const found = await Promise.all(
       [...new Set(keys)].map((key) =>
-        this.storage.exists(isLegacyImageKey(key) ? key : imageVariantKey(key, 'md')),
+        this.storage.exists(imageVariantKey(key, 'md')),
       ),
     );
     if (found.includes(false)) {
@@ -127,6 +134,36 @@ export class MediaService implements OnModuleDestroy {
         'missing',
         "This image didn't finish uploading. Please upload it again.",
       );
+    }
+    this.sweepLater(prefix);
+  }
+
+  /**
+   * Images of this owner are being saved, so older ones may have just been
+   * replaced: an hour from now, delete the owner's files no row points to
+   * (audit LIM-10; `MediaSweepService.sweepOwner`). At most one waits per
+   * owner. Best effort: the weekly sweep catches anything missed.
+   */
+  private sweepLater(prefix: string): void {
+    const [scope, owner] = prefix.split('/', 2);
+    if (!scope || !owner) return;
+    const folder = `${scope}/${owner}/`;
+    const data: SweepOwnerJobData = { folder };
+    const failed = (error: unknown) =>
+      this.logger.warn(`Could not queue the sweep of ${folder}: ${(error as Error).message}`);
+    try {
+      void this.maintenance
+        .add(MediaJob.SWEEP_OWNER, data, {
+          // One waiting job per folder (BullMQ ids can't contain ':').
+          jobId: `sweep-owner__${scope}__${owner}`,
+          delay: SWEEP_OWNER_DELAY_MS,
+          attempts: 2,
+          removeOnComplete: true,
+          removeOnFail: { count: 100 },
+        })
+        .catch(failed);
+    } catch (error) {
+      failed(error);
     }
   }
 

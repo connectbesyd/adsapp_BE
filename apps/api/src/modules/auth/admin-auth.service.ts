@@ -13,7 +13,7 @@ import { authUserSelect, type LoginOutcome, toLoginOutcome } from './auth-result
 import { ADMIN_CHALLENGE_TTL_SECONDS, ADMIN_LOCKOUT, IP_LIMITS } from './auth.constants';
 import { OtpService } from './otp/otp.service';
 import { TokenService } from './tokens/token.service';
-import { TurnstileService } from './turnstile.service';
+import { captchaRequired, TurnstileService } from './turnstile.service';
 
 interface Challenge {
   userId: string;
@@ -36,16 +36,6 @@ const accountLocked = (retryAfter: number) =>
     'Too many wrong passwords. Try again later.',
     HttpStatus.TOO_MANY_REQUESTS,
     { retryAfter },
-  );
-
-const captchaRequired = (siteKey: string | undefined, failed: boolean) =>
-  new AppError(
-    ErrorCode.CAPTCHA_REQUIRED,
-    failed
-      ? "The check didn't pass. Please confirm you're human again, then log in."
-      : "Please confirm you're human, then log in.",
-    HttpStatus.FORBIDDEN,
-    { siteKey },
   );
 
 /** Wrong-password counters for a typed email (ADMIN_LOCKOUT). */

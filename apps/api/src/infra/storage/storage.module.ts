@@ -1,5 +1,6 @@
 import {
   DeleteObjectCommand,
+  DeleteObjectsCommand,
   GetObjectCommand,
   HeadObjectCommand,
   ListObjectsV2Command,
@@ -130,6 +131,22 @@ export class StorageService implements OnApplicationShutdown {
 
   async delete(key: string): Promise<void> {
     await this.s3.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
+  }
+
+  /**
+   * Deletes up to 1,000 files in one request (S3 DeleteObjects; audit LIM-10).
+   * Returns the keys that could not be deleted.
+   */
+  async deleteMany(keys: readonly string[]): Promise<string[]> {
+    if (keys.length === 0) return [];
+    if (keys.length > 1000) throw new Error('deleteMany takes at most 1,000 keys');
+    const out = await this.s3.send(
+      new DeleteObjectsCommand({
+        Bucket: this.bucket,
+        Delete: { Objects: keys.map((Key) => ({ Key })), Quiet: true },
+      }),
+    );
+    return (out.Errors ?? []).flatMap((e) => (e.Key ? [e.Key] : []));
   }
 
   /** Size of a stored file, or null when there is none. */

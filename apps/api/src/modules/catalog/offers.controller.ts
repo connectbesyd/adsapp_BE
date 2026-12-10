@@ -8,6 +8,7 @@ import {
   ParseUUIDPipe,
   Post,
   Put,
+  Query,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
@@ -19,9 +20,15 @@ import {
   ApiTags,
   ApiUnprocessableEntityResponse,
 } from '@nestjs/swagger';
-import { type OwnerOffer, ShopPermission } from '@adsapp/shared';
+import { type OwnerOffer, type OwnerOfferList, ShopPermission } from '@adsapp/shared';
 import { CurrentShop, ShopAccess, type ShopAccessContext } from '../auth/decorators';
-import { CouponInputDto, OfferInputDto, OwnerOfferDto, OwnerOfferListDto } from './catalog.dto';
+import {
+  CatalogListQueryDto,
+  CouponInputDto,
+  OfferInputDto,
+  OwnerOfferDto,
+  OwnerOfferListDto,
+} from './catalog.dto';
 import { OffersService } from './offers.service';
 
 const id = () => new ParseUUIDPipe();
@@ -35,10 +42,17 @@ export class OffersController {
   constructor(private readonly offers: OffersService) {}
 
   @Get()
-  @ApiOperation({ summary: 'All offers, newest first, with their state and coupon' })
+  @ApiOperation({
+    summary: 'Offers with their state and coupon, 50 per page',
+    description:
+      'Drafts, live, scheduled and paused offers first, then ended and removed ones; newest first inside each (LIM-15).',
+  })
   @ApiOkResponse({ type: OwnerOfferListDto })
-  async list(@CurrentShop() shop: ShopAccessContext): Promise<{ offers: OwnerOffer[] }> {
-    return { offers: await this.offers.list(shop.shopId) };
+  list(
+    @CurrentShop() shop: ShopAccessContext,
+    @Query() query: CatalogListQueryDto,
+  ): Promise<OwnerOfferList> {
+    return this.offers.list(shop.shopId, query.page);
   }
 
   @Post()

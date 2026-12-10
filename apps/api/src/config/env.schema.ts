@@ -41,6 +41,12 @@ export const envSchema = z
     NODE_ENV: z.enum(['development', 'test', 'staging', 'production']).default('development'),
     PORT: z.coerce.number().int().positive().default(4001),
     CORS_ORIGINS: csv('http://localhost:3100,http://localhost:3101'),
+    /**
+     * Which of the allowed origins are the admin panel: only they may call
+     * /admin/* and /auth/admin/*, and they may call nothing else (SEC-9).
+     * Empty: the origin of ADMIN_APP_URL.
+     */
+    ADMIN_ORIGINS: csv(),
     /** Show /docs (Swagger). Unset: on in development and test, off in staging and production. */
     DOCS_ENABLED: z
       .enum(['true', 'false'])
@@ -77,6 +83,35 @@ export const envSchema = z
      * IPv6 (per /64) keeps the base limit. 1 = no difference.
      */
     IPV4_SHARED_FACTOR: z.coerce.number().int().min(1).max(100).default(5),
+    /**
+     * Sensitive per-IP limits (OTP, logins) also count the whole IPv6 /48 at
+     * this many times the limit (audit SEC-2): a free IPv6 tunnel gives one
+     * person 65,536 /64s. Generous because a mobile carrier can put thousands
+     * of phones in one /48. A warning is logged when a /48 reaches a limit;
+     * raise this if those turn out to be real users.
+     */
+    IPV6_NETWORK_FACTOR: z.coerce.number().int().min(1).max(1000).default(50),
+    /**
+     * Most analytics events kept waiting for the worker in the main Valkey
+     * (`events:buffer`, ~150 bytes each; 10 lakh ≈ 150 MB). Past it the oldest
+     * are dropped and Discord is told, so a stopped worker can never fill the
+     * `noeviction` instance that OTP, rate limits and queues need (audit LIM-6).
+     */
+    EVENT_BUFFER_MAX: z.coerce.number().int().min(10_000).default(1_000_000),
+
+    /**
+     * Worker only: which queues this worker process runs (`worker-queues.ts`).
+     * `all` (default), a list (`media`), or `all` minus some (`all,-media`), so
+     * photo processing or push can run on their own containers and scale apart
+     * (audit LIM-8, LIM-17). Every queue must be run by some worker.
+     */
+    WORKER_QUEUES: z.string().default('all'),
+    /** Images resized at once per worker process (`media` queue; ~1 per CPU, LIM-8). */
+    MEDIA_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(2),
+    /** Notification jobs (fan-out, push batches) at once per worker process (LIM-17). */
+    NOTIFY_CONCURRENCY: z.coerce.number().int().min(1).max(64).default(4),
+    /** Parallel requests to FCM inside one push job (LIM-17). */
+    PUSH_PARALLEL: z.coerce.number().int().min(1).max(200).default(20),
 
     /** S3 API endpoint the browser uploads to (pre-signed PUT), e.g. https://blr1.digitaloceanspaces.com. */
     S3_ENDPOINT: z.url(),

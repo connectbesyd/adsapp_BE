@@ -68,7 +68,6 @@ export class SubscriptionEventsService {
         select: {
           id: true,
           shopId: true,
-          kind: true,
           activatedAt: true,
           status: true,
           razorpaySubscriptionId: true,
@@ -76,7 +75,7 @@ export class SubscriptionEventsService {
       });
       if (sub.status === 'cancelled' || sub.status === 'expired') {
         const recorded = charge
-          ? await this.recordPaid(tx, sub.id, sub.shopId, sub.kind, charge, period, false)
+          ? await this.recordPaid(tx, sub.id, sub.shopId, charge, period, false)
           : null;
         return { late: sub, firstTime: !charge || recorded !== null } as const;
       }
@@ -91,11 +90,11 @@ export class SubscriptionEventsService {
         },
       });
       const paymentId = charge
-        ? await this.recordPaid(tx, sub.id, sub.shopId, sub.kind, charge, period)
+        ? await this.recordPaid(tx, sub.id, sub.shopId, charge, period)
         : null;
 
       let replaced: { id: string; razorpaySubscriptionId: string | null }[] = [];
-      if (sub.kind === 'plan' && !sub.activatedAt) {
+      if (!sub.activatedAt) {
         replaced = await tx.subscription.findMany({
           where: {
             shopId: sub.shopId,
@@ -144,26 +143,20 @@ export class SubscriptionEventsService {
     const result = await this.prisma.$transaction(async (tx) => {
       const sub = await tx.subscription.findUniqueOrThrow({
         where: { id: subscriptionId },
-        select: { id: true, shopId: true, kind: true, status: true, razorpaySubscriptionId: true },
+        select: { id: true, shopId: true, status: true, razorpaySubscriptionId: true },
       });
       if (sub.status === 'cancelled' || sub.status === 'expired') return { late: sub } as const;
       if (sub.status !== 'pending') return null;
       await tx.subscription.update({ where: { id: sub.id }, data: { startsAt } });
-      const others =
-        sub.kind === 'plan'
-          ? await tx.subscription.findMany({
-              where: {
-                shopId: sub.shopId,
-                kind: 'plan',
-                id: { not: sub.id },
-                OR: [
-                  { status: { in: ['active', 'past_due'] }, cancelAtPeriodEnd: false },
-                  scheduledWhere,
-                ],
-              },
-              select: { id: true, status: true, razorpaySubscriptionId: true },
-            })
-          : [];
+      const others = await tx.subscription.findMany({
+        where: {
+          shopId: sub.shopId,
+          kind: 'plan',
+          id: { not: sub.id },
+          OR: [{ status: { in: ['active', 'past_due'] }, cancelAtPeriodEnd: false }, scheduledWhere],
+        },
+        select: { id: true, status: true, razorpaySubscriptionId: true },
+      });
       const toEnd = others.filter((o) => o.status !== 'pending');
       const replaced = others.filter((o) => o.status === 'pending');
       if (toEnd.length > 0) {
@@ -208,7 +201,6 @@ export class SubscriptionEventsService {
       select: {
         shopId: true,
         status: true,
-        kind: true,
         currentPeriodEnd: true,
         graceUntil: true,
         shop: { select: { ownerId: true } },
@@ -222,14 +214,13 @@ export class SubscriptionEventsService {
       data: { status: 'past_due', graceUntil },
     });
     if (sub.status === 'active') {
-      const what = sub.kind === 'plan' ? 'your package' : 'the Delivery add-on';
       await this.notifier.notify([
         {
           userId: sub.shop.ownerId,
           type: 'system',
           shopId: sub.shopId,
           title: 'Payment failed',
-          body: `We couldn't renew ${what}. Update your payment method in Razorpay before ${graceUntil.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium' })} to keep it.`,
+          body: `We couldn't renew your package. Update your payment method in Razorpay before ${graceUntil.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium' })} to keep it.`,
           link: '/shop/billing',
         },
       ]);
@@ -270,7 +261,7 @@ export class SubscriptionEventsService {
   ): Promise<void> {
     const sub = await this.prisma.subscription.findUniqueOrThrow({
       where: { id: subscriptionId },
-      select: { shopId: true, kind: true },
+      select: { shopId: true },
     });
     const existing = await this.prisma.payment.findUnique({
       where: { razorpayPaymentId: charge.razorpayPaymentId },
@@ -283,7 +274,7 @@ export class SubscriptionEventsService {
       create: {
         shopId: sub.shopId,
         subscriptionId,
-        purpose: sub.kind === 'plan' ? 'subscription' : 'delivery_addon',
+        purpose: 'subscription',
         amount: charge.amount,
         gstAmount: gstIncluded(charge.amount),
         method: charge.method,
@@ -322,7 +313,6 @@ export class SubscriptionEventsService {
     tx: Tx,
     subscriptionId: string,
     shopId: string,
-    kind: 'plan' | 'delivery_addon',
     charge: PaidCharge,
     period: { start: Date | null; end: Date | null },
     /** false for a late payment that is refunded (B1): no GST invoice. */
@@ -352,7 +342,7 @@ export class SubscriptionEventsService {
             ...fields,
             shopId,
             subscriptionId,
-            purpose: kind === 'plan' ? 'subscription' : 'delivery_addon',
+            purpose: 'subscription',
             razorpayPaymentId: charge.razorpayPaymentId,
           },
           select: { id: true },

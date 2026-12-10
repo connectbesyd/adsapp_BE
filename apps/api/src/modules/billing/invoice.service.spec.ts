@@ -112,14 +112,6 @@ describe('InvoiceService: the buyer is frozen when the payment is paid', () => {
     expect(html).not.toContain('CGST');
   });
 
-  it('falls back to the shop as it is now for a payment without a stored buyer', async () => {
-    payment = paid({ buyerName: null, buyerContact: null, buyerAddress: null, placeOfSupply: null });
-    const html = await service.html('s1', 'p1');
-    expect(html).toContain('Ravi Mega Mart');
-    expect(html).toContain('Avinashi Road, Coimbatore, Coimbatore, 641001');
-    expect(html).toContain('IGST @ 18%');
-  });
-
   it('emails the frozen invoice to the owner', async () => {
     payment = paid();
     await service.email('p1');

@@ -1,4 +1,14 @@
-import { Body, Controller, Get, HttpCode, Param, ParseUUIDPipe, Post, Put } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Put,
+  Query,
+} from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiCreatedResponse,
@@ -19,6 +29,7 @@ import {
 import { CurrentShop, ShopAccess, type ShopAccessContext } from '../auth/decorators';
 import { MediaDto, UploadConfirmDto, UploadTicketDto } from '../shops/shops.dto';
 import {
+  CatalogListQueryDto,
   CatalogUploadDto,
   ImportItemsDto,
   ImportResultDto,
@@ -38,20 +49,23 @@ export class ItemsController {
 
   @Get('items')
   @ApiOperation({
-    summary: 'All items, hidden ones too; offer items first',
+    summary: 'Items, hidden ones too; offer items first; 50 per page',
     description:
-      'itemsEnabled is false unless the shop takes delivery orders (active Delivery add-on, delivery on): items are then read-only and hidden from customers.',
+      'itemsEnabled is false unless the shop takes delivery orders (active Delivery add-on, delivery on): items are then read-only and hidden from customers. total and limit: a shop has at most `limit` items, the admin setting maxItemsPerShop (default 2,000; LIM-15).',
   })
   @ApiOkResponse({ type: ItemListDto })
-  list(@CurrentShop() shop: ShopAccessContext): Promise<ItemList> {
-    return this.items.list(shop.shopId);
+  list(
+    @CurrentShop() shop: ShopAccessContext,
+    @Query() query: CatalogListQueryDto,
+  ): Promise<ItemList> {
+    return this.items.list(shop.shopId, query.page);
   }
 
   @Post('items')
   @ApiOperation({
     summary: 'Add an item (shops that take orders only)',
     description:
-      'ITEMS_NEED_ORDERS unless the shop takes delivery orders (active Delivery add-on, delivery on). Items are unlimited; an offer price lists the item first (S-07).',
+      'ITEMS_NEED_ORDERS unless the shop takes delivery orders (active Delivery add-on, delivery on). ITEMS_LIMIT_REACHED at the maxItemsPerShop setting (default 2,000). An offer price lists the item first (S-07).',
   })
   @ApiCreatedResponse({ type: ItemDto })
   @ApiForbiddenResponse({

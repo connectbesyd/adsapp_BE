@@ -2,9 +2,11 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import {
   type couponInputSchema,
   ErrorCode,
+  ITEM_LIMITS,
   OFFER_PHOTOS,
   type offerInputSchema,
   type OwnerOffer,
+  type OwnerOfferList,
   ShopMediaKind,
 } from '@adsapp/shared';
 import type { z } from 'zod';
@@ -60,13 +62,31 @@ export class OffersService {
     private readonly notifier: NotifierService,
   ) {}
 
-  async list(shopId: string): Promise<OwnerOffer[]> {
+  /**
+   * One page (ITEM_LIMITS.PAGE_SIZE): drafts, live, scheduled and paused
+   * offers first, then ended and removed ones (also those past their end
+   * date); newest first inside each (audit LIM-15: never every offer ever made).
+   */
+  async list(shopId: string, page = 1): Promise<OwnerOfferList> {
+    const size = ITEM_LIMITS.PAGE_SIZE;
+    const ids = await this.prisma.$queryRaw<{ id: string }[]>`
+      SELECT id FROM offers WHERE shop_id = ${shopId}::uuid
+      ORDER BY (status IN ('ended', 'removed') OR valid_to <= now()), created_at DESC, id
+      LIMIT ${size + 1} OFFSET ${(page - 1) * size}`;
+    const pageIds = ids.slice(0, size).map((r) => r.id);
     const rows = await this.prisma.offer.findMany({
-      where: { shopId },
-      orderBy: { createdAt: 'desc' },
+      where: { id: { in: pageIds } },
       include: ownerOfferInclude,
     });
-    return rows.map((r) => this.view(r));
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    return {
+      offers: pageIds.flatMap((id) => {
+        const row = byId.get(id);
+        return row ? [this.view(row)] : [];
+      }),
+      page,
+      hasMore: ids.length > size,
+    };
   }
 
   /**

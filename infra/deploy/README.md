@@ -7,7 +7,8 @@ steps (migrations, seed, `admin:create`); only the command differs.
 | Server | Runs | File |
 | --- | --- | --- |
 | Production app Droplet | Caddy, API (and later the web and admin apps) | `production/compose.app.yml` |
-| Production worker Droplet | Worker | `production/compose.worker.yml` |
+| Production worker Droplet | Worker (every queue, or all but `media`) | `production/compose.worker.yml` |
+| Production photo Droplet(s) | Worker for the `media` queue only, as many as needed | `production/compose.media.yml` |
 | Managed PostgreSQL + pool | Data (API and worker connect through the pool) | DigitalOcean |
 | Managed Valkey × 2 | Main (OTP, limits, queues) and cache (browse feed) | DigitalOcean |
 | Staging Droplet | All of the above in Docker, plus PgBouncer | `staging/compose.yml` |
@@ -23,8 +24,10 @@ Follow PRD §13.2 for the account, VPC, Droplets and firewall. On top of that:
 1. **PostgreSQL.**
    - `CREATE EXTENSION postgis;` in database `adsapp`, and an app user (not `doadmin`).
    - Create a connection pool: mode **transaction**, database `adsapp`, that user.
-     Pool size: at least `API_REPLICAS` × API `DB_POOL_MAX` + worker `WORKER_DB_POOL_MAX` + 2;
-     each API container has its own pool (2 × 10 + 5 + 2 = 27 with the defaults). A 1 GiB
+     Pool size: at least `API_REPLICAS` × API `DB_POOL_MAX` + worker `WORKER_DB_POOL_MAX`
+     (× `WORKER_REPLICAS`) + each photo Droplet's `MEDIA_DB_POOL_MAX` (2) + 2;
+     each API container has its own pool (2 × 10 + 5 + 2 = 27 with the defaults,
+     plus 2 per photo Droplet). A 1 GiB
      cluster allows about 22 connections in total: there, use `DB_POOL_MAX=7`
      (2 × 7 + 5 + 2 = 21) or take a larger cluster.
    - Download the cluster's **CA certificate**; it goes on both Droplets as
@@ -35,7 +38,10 @@ Follow PRD §13.2 for the account, VPC, Droplets and firewall. On top of that:
    Their `rediss://` private URLs go in `REDIS_URL` and `REDIS_CACHE_URL`.
 3. **Spaces.** Buckets `adsapp-media` (production) and `adsapp-staging-media`,
    CDN on, a key per environment. Private screenshots (`private/…`) must not be
-   public: see check 5 below.
+   public: see check 5 below. Then set the lifecycle rule once per bucket
+   (uploads never confirmed expire after a day, audit LIM-10), from any Droplet:
+   `docker compose -f compose.app.yml --profile tools run --rm seed node dist/cli/media-lifecycle.js`
+   (it prints the rules it set; `--show` only prints them).
 4. **Cloudflare.**
    - DNS for the web, API and admin domains (and the staging ones) → the
      Droplet, proxy on.
@@ -73,7 +79,22 @@ From `infra/deploy` on the server:
 ./deploy.sh staging <tag>                 # staging Droplet
 ./deploy.sh production-app <tag>          # app Droplet: migrates, then starts
 ./deploy.sh production-worker <tag>       # worker Droplet, after the app
+./deploy.sh production-media <tag>        # each photo Droplet, after the app
 ```
+
+**Scaling the workers (audit LIM-8, LIM-17).** `WORKER_QUEUES` (in the
+Droplet's `.env`) picks the queues a worker runs: `all`, a list (`media`) or
+all minus some (`all,-media`). Every queue must be run somewhere.
+- Photos: each photo Droplet (`compose.media.yml`) handles about 1 photo a
+  second per vCPU; set `MEDIA_CONCURRENCY` to its vCPU count. Once one runs,
+  set `WORKER_QUEUES=all,-media` on the main worker. Add Droplets before a
+  festival; uploads fail with `MEDIA_NOT_READY` when photos wait over 30 s.
+- Push: another Droplet with `compose.worker.yml` and
+  `WORKER_QUEUES=notifications`; `NOTIFY_CONCURRENCY` (jobs at once, default 4)
+  × `PUSH_PARALLEL` (FCM requests per job, default 20) per copy.
+- The worker's statements may run 5 minutes (`WORKER_DB_STATEMENT_TIMEOUT_MS`,
+  default 300000); the API keeps 30 s. A scheduled job that fails twice in a
+  row sends a Discord alert, and another when it works again (LIM-11).
 
 The script pulls the image, runs `prisma migrate deploy` (direct connection,
 `MIGRATE_DATABASE_URL`), starts the containers and waits for `/health`.
@@ -123,10 +144,7 @@ them in a later release).
    seconds (it needs the **worker** running), `sm`/`md`/`lg` WebP load from
    the CDN with `Cache-Control: … immutable`, and have no EXIF
    (`exiftool` shows no GPS).
-7. **Old images.** Once, after the first deploy with WebP sizes:
-   `MEDIA_BACKFILL_DRY_RUN=yes node dist/cli/media-backfill.js`, then without
-   the dry run. The daily sweep removes the old files a day later.
-8. **Load test** `/browse/feed` with about 2,000 seeded offers (staging).
+7. **Load test** `/browse/feed` with about 2,000 seeded offers (staging).
 
 ## 5. Not covered yet
 

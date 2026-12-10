@@ -7,6 +7,7 @@ import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import { cleanupOpenApiDoc } from 'nestjs-zod';
 import { AppModule } from './app.module';
+import { corsByRoute, originGuard } from './common/http/origin-policy';
 import { type Env } from './config/env.schema';
 
 async function bootstrap(): Promise<void> {
@@ -27,7 +28,13 @@ async function bootstrap(): Promise<void> {
   const docsOn = docsEnabled(config);
   app.use(helmet({ contentSecurityPolicy: docsOn ? false : undefined }));
   app.use(cookieParser());
-  app.enableCors({ origin: config.get('CORS_ORIGINS', { infer: true }), credentials: true });
+  // Admin routes only from the admin app, the rest only from the web app (SEC-9).
+  const listed = config.get('ADMIN_ORIGINS', { infer: true });
+  const adminOrigins = listed.length
+    ? listed
+    : [new URL(config.get('ADMIN_APP_URL', { infer: true })).origin];
+  app.enableCors(corsByRoute(config.get('CORS_ORIGINS', { infer: true }), adminOrigins));
+  app.use(originGuard(adminOrigins));
 
   if (docsOn) {
     const openApi = new DocumentBuilder()

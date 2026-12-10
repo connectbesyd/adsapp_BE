@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { RADII_KM, DEFAULT_RADIUS_KM } from './browse';
+import { RADII_KM, DEFAULT_RADIUS_KM } from './browse.js';
 
 /**
  * Videos (U-24 – U-27, S-20, A-11a). Adsapp never hosts video files: only

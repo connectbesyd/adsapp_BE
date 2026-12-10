@@ -36,7 +36,7 @@ const profileSelect = {
 } satisfies Prisma.UserSelect;
 
 /** Per-IP limit on contact-change and delete codes, on top of the OTP rules. */
-const SEND_LIMIT = { limit: 20, windowSeconds: 600 };
+const SEND_LIMIT = { limit: 20, windowSeconds: 600, perNetwork: true };
 /** One creator-code bonus per phone ever (CR-07); see CodeSignupsService.creditIfReady. */
 const PHONE_HASH_INDEX = 'code_signups_phone_hash_key';
 
@@ -93,8 +93,10 @@ export class ProfileService {
 
   /** Step 1 of adding or changing a phone/email: checks it is free, then sends a code to it. */
   async sendContactCode(userId: string, contact: Contact, ip: string | null): Promise<OtpSent> {
-    await this.rateLimit.consumePerIp('contact-otp', ip, SEND_LIMIT);
     const otpTarget = target('contact_change', contact);
+    // The contact's own limits first (read-only), so a tap during the resend wait doesn't count.
+    await this.otp.assertCanSend(otpTarget);
+    await this.rateLimit.consumePerIp('contact-otp', ip, SEND_LIMIT);
     if ((await this.checkContact(this.prisma, userId, contact)) === 'admin') {
       // "Code sent" with no code, so this form can't be used to find admin accounts.
       this.logger.warn(
@@ -154,9 +156,11 @@ export class ProfileService {
 
   /** Step 1 of deleting the account: a code to one of the user's own contacts. */
   async sendDeleteCode(userId: string, channel: Channel, ip: string | null): Promise<OtpSent> {
-    await this.rateLimit.consumePerIp('delete-otp', ip, SEND_LIMIT);
     const to = await this.deletableContact(userId, channel);
-    return this.otp.send({ purpose: 'account_delete', channel, to });
+    const otpTarget = { purpose: 'account_delete' as const, channel, to };
+    await this.otp.assertCanSend(otpTarget);
+    await this.rateLimit.consumePerIp('delete-otp', ip, SEND_LIMIT);
+    return this.otp.send(otpTarget);
   }
 
   /**

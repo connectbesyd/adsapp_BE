@@ -20,7 +20,7 @@ describe('media keys', () => {
 
   it('accepts confirmed folders and older single files of the prefix only', () => {
     expect(isImageKey(key, 'shops/s1/logo/')).toBe(true);
-    expect(isImageKey(`${key}.png`, 'shops/s1/logo/')).toBe(true);
+    expect(isImageKey(`${key}.png`, 'shops/s1/logo/')).toBe(false); // old single files are gone (OE-1)
     expect(isImageKey(`${key}.gif`, 'shops/s1/logo/')).toBe(false);
     expect(isImageKey(key, 'shops/s1/poster/')).toBe(false);
     expect(isImageKey(`private/incoming/${key}.jpg`, 'shops/s1/logo/')).toBe(false);
@@ -29,11 +29,11 @@ describe('media keys', () => {
   it('maps every stored file back to the key a row saves', () => {
     expect(ownerKeyOf(imageVariantKey(key, 'sm'))).toBe(key);
     expect(ownerKeyOf(originalKey(key, 'png'))).toBe(key);
-    expect(ownerKeyOf(`${key}.jpg`)).toBe(`${key}.jpg`);
+    expect(ownerKeyOf(`${key}.jpg`)).toBeNull();
     expect(ownerKeyOf('shops/s1/notes.txt')).toBeNull();
   });
 
-  it('gives every size of a new image, and the one file of an older one', () => {
+  it('gives every size of an image', () => {
     expect(mediaFromBase('https://cdn', key)).toEqual({
       key,
       url: `https://cdn/${key}/md.webp`,
@@ -43,24 +43,16 @@ describe('media keys', () => {
         lg: `https://cdn/${key}/lg.webp`,
       },
     });
-    const old = `${key}.jpg`;
-    const url = `https://cdn/${old}`;
-    expect(mediaFromBase('https://cdn', old)).toEqual({
-      key: old,
-      url,
-      sizes: { sm: url, md: url, lg: url },
-    });
   });
 
   it('knows the size rules of each key, for srcset and re-processing', () => {
     expect(profileOfImageKey(`shops/s1/area_banner/${ID}`)).toBe('area_banner');
-    expect(profileOfImageKey(`shops/s1/reel-requests/${ID}.jpg`)).toBe('reel_request');
+    expect(profileOfImageKey(`shops/s1/reel-requests/${ID}`)).toBe('reel_request');
     expect(profileOfImageKey(`events/u1/${ID}`)).toBe('event');
-    expect(profileOfImageKey(`reports/u1/${ID}.png`)).toBe('report');
+    expect(profileOfImageKey(`reports/u1/${ID}`)).toBe('report');
     expect(profileOfImageKey(`shops/s1/unknown/${ID}`)).toBeNull();
     expect(imageSrcSet(mediaFromBase('c', `shops/s1/area_banner/${ID}`))).toBe(
       `c/shops/s1/area_banner/${ID}/sm.webp 800w, c/shops/s1/area_banner/${ID}/md.webp 1600w, c/shops/s1/area_banner/${ID}/lg.webp 2400w`,
     );
-    expect(imageSrcSet(mediaFromBase('c', `${key}.jpg`))).toBeUndefined();
   });
 });

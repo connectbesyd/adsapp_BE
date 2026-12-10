@@ -1,8 +1,17 @@
 import { trackEventSchema } from '@adsapp/shared';
 import type Redis from 'ioredis';
+import type { ConfigService } from '@nestjs/config';
 import type { RateLimitService } from '../../common/rate-limit/rate-limit.service';
+import type { Env } from '../../config/env.schema';
+import type { AlertService } from '../../infra/alerts/alerts.module';
 import type { PrismaService } from '../../infra/prisma/prisma.service';
-import { actorKey, EVENT_BUFFER_KEY, EventsService, visitKeySeconds } from './events.service';
+import {
+  actorKey,
+  EVENT_BUFFER_KEY,
+  EventsService,
+  GUEST_VISITORS_PER_IP,
+  visitKeySeconds,
+} from './events.service';
 
 const SHOP = '0196f2a0-0000-7000-8000-000000000001';
 const OFFER = '0196f2a0-0000-7000-8000-000000000002';
@@ -12,19 +21,38 @@ describe('EventsService (rule 9)', () => {
   let shopLive: boolean;
   let offerOfShop: boolean;
   let allowed: boolean;
-  const redis = { set: jest.fn(), rpush: jest.fn() };
-  const cache = { set: jest.fn(() => Promise.resolve(firstVisitToday ? 'OK' : null)) };
+  let bufferLength: number;
+  let guestVisitorsFromIp: number;
+  const BUFFER_MAX = 50_000;
+  const redis = {
+    set: jest.fn(() => Promise.resolve<'OK' | null>('OK')),
+    rpush: jest.fn(() => Promise.resolve(bufferLength)),
+    ltrim: jest.fn(),
+  };
+  const cache = {
+    set: jest.fn(() => Promise.resolve(firstVisitToday ? 'OK' : null)),
+    incr: jest.fn(() => Promise.resolve(++guestVisitorsFromIp)),
+    expire: jest.fn(),
+  };
   const prisma = {
     shop: { findFirst: jest.fn(() => Promise.resolve(shopLive ? { id: SHOP } : null)) },
     offer: { findFirst: jest.fn(() => Promise.resolve(offerOfShop ? { id: OFFER } : null)) },
     item: { findFirst: jest.fn() },
   };
-  const rateLimit = { hitPerIp: jest.fn(() => Promise.resolve({ allowed })) };
+  const rateLimit = {
+    hitPerIp: jest.fn(() => Promise.resolve({ allowed })),
+    // IPv4 gets IPV4_SHARED_FACTOR (5 here) times the allowance.
+    limitForIp: jest.fn((ip: string, limit: number) => (ip.includes('.') ? limit * 5 : limit)),
+  };
+  const alerts = { send: jest.fn(() => Promise.resolve()) };
+  const config = { get: jest.fn(() => BUFFER_MAX) };
   const service = new EventsService(
     prisma as unknown as PrismaService,
     rateLimit as unknown as RateLimitService,
     redis as unknown as Redis,
     cache as unknown as Redis,
+    alerts as unknown as AlertService,
+    config as unknown as ConfigService<Env, true>,
   );
   const client = { ip: '1.2.3.4', userAgent: 'test' };
 
@@ -34,6 +62,8 @@ describe('EventsService (rule 9)', () => {
     shopLive = true;
     offerOfShop = true;
     allowed = true;
+    bufferLength = 1;
+    guestVisitorsFromIp = 0;
   });
 
   it('refuses share events: shares are not counted (U-19)', () => {
@@ -100,6 +130,73 @@ describe('EventsService (rule 9)', () => {
     await expect(
       service.record({ shopId: SHOP, type: 'claim', actorKey: 'u1' }),
     ).resolves.toBeUndefined();
+  });
+
+  it('guests: at most 20 new visitors per shop per day from one IPv6 /64 (SEC-3)', async () => {
+    const ipv6 = { ip: '2001:db8::1', userAgent: 'test' };
+    for (let i = 0; i < GUEST_VISITORS_PER_IP + 5; i += 1) {
+      await service.track(
+        { type: 'visit', shopId: SHOP, deviceId: `fake-device-${i}` },
+        undefined,
+        ipv6,
+      );
+    }
+    expect(redis.rpush).toHaveBeenCalledTimes(GUEST_VISITORS_PER_IP);
+    expect(cache.incr).toHaveBeenCalledWith(
+      expect.stringMatching(new RegExp(`^visitip:${SHOP}:2001:db8:0:0::/64:\\d{4}-\\d{2}-\\d{2}$`)),
+    );
+    expect(cache.expire).toHaveBeenCalledTimes(1);
+  });
+
+  it('guests: an IPv4 address (carrier NAT) gets the shared factor: 100 visitors', async () => {
+    for (let i = 0; i < 105; i += 1) {
+      await service.track(
+        { type: 'visit', shopId: SHOP, deviceId: `fake-device-${i}` },
+        undefined,
+        client,
+      );
+    }
+    expect(redis.rpush).toHaveBeenCalledTimes(100);
+  });
+
+  it('logged-in visitors are never capped per IP', async () => {
+    for (let i = 0; i < 30; i += 1) {
+      await service.track({ type: 'visit', shopId: SHOP }, `user-${i}`, {
+        ip: '2001:db8::1',
+        userAgent: null,
+      });
+    }
+    expect(cache.incr).not.toHaveBeenCalled();
+    expect(redis.rpush).toHaveBeenCalledTimes(30);
+  });
+
+  it('a repeat visit never uses up the guest cap', async () => {
+    firstVisitToday = false;
+    await service.track(
+      { type: 'visit', shopId: SHOP, deviceId: 'same-device' },
+      undefined,
+      client,
+    );
+    expect(cache.incr).not.toHaveBeenCalled();
+  });
+
+  it('the buffer keeps only the newest EVENT_BUFFER_MAX events (LIM-6)', async () => {
+    bufferLength = BUFFER_MAX;
+    await service.record({ shopId: SHOP, type: 'claim', actorKey: 'u1' });
+    expect(redis.ltrim).not.toHaveBeenCalled();
+    bufferLength = BUFFER_MAX + 1;
+    await service.record({ shopId: SHOP, type: 'claim', actorKey: 'u1' });
+    expect(redis.ltrim).toHaveBeenCalledWith(EVENT_BUFFER_KEY, -BUFFER_MAX, -1);
+  });
+
+  it('a full buffer alerts Discord at most once an hour', async () => {
+    bufferLength = BUFFER_MAX + 10;
+    redis.set.mockResolvedValueOnce('OK').mockResolvedValueOnce(null);
+    await service.record({ shopId: SHOP, type: 'claim', actorKey: 'u1' });
+    await service.record({ shopId: SHOP, type: 'claim', actorKey: 'u1' });
+    expect(redis.set).toHaveBeenCalledWith('alert:event-buffer-full', '1', 'EX', 3600, 'NX');
+    expect(alerts.send).toHaveBeenCalledTimes(1);
+    expect(redis.ltrim).toHaveBeenCalledTimes(2);
   });
 
   it('who counts: the account, else the device id, else a hash of IP and browser', () => {

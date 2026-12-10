@@ -3,6 +3,7 @@ import type Redis from 'ioredis';
 import type { AppError } from '../../common/errors/app-error';
 import type { RateLimitService } from '../../common/rate-limit/rate-limit.service';
 import type { PrismaService } from '../../infra/prisma/prisma.service';
+import type { OtpSendGate } from './otp/otp-send-gate.service';
 import type { OtpService } from './otp/otp.service';
 import { OwnerSignupService } from './owner-signup.service';
 import type { TokenService } from './tokens/token.service';
@@ -41,6 +42,7 @@ describe('OwnerSignupService (S-01, rule 2)', () => {
     send: jest.fn().mockResolvedValue(sent),
     sendDecoy: jest.fn().mockResolvedValue(sent),
     verify: jest.fn(),
+    assertCanSend: jest.fn(),
   };
   const tokens = {
     issue: jest.fn().mockResolvedValue({
@@ -51,7 +53,15 @@ describe('OwnerSignupService (S-01, rule 2)', () => {
       userId: 'u1',
     }),
   };
-  const rateLimit = { consumePerIp: jest.fn() };
+  /** Runs the attempt like limitFailuresPerIp; counts calls only. */
+  const rateLimit = {
+    consumePerIp: jest.fn(),
+    limitFailuresPerIp: jest.fn(
+      (_action: string, _ip: string | null, _rule: unknown, attempt: () => Promise<unknown>) =>
+        attempt(),
+    ),
+  };
+  const sendGate = { pass: jest.fn() };
   let service: OwnerSignupService;
   const errorCode = (promise: Promise<unknown>) => promise.catch((e: AppError) => e.code);
 
@@ -80,6 +90,7 @@ describe('OwnerSignupService (S-01, rule 2)', () => {
       otp as unknown as OtpService,
       tokens as unknown as TokenService,
       rateLimit as unknown as RateLimitService,
+      sendGate as unknown as OtpSendGate,
     );
   });
 
@@ -114,6 +125,19 @@ describe('OwnerSignupService (S-01, rule 2)', () => {
         channel: 'whatsapp',
         to: PHONE,
       });
+    });
+
+    it("checks the phone's own limits first, then the IP's with the captcha token", async () => {
+      await service.sendPhoneOtp(PHONE, client, 'tok');
+      expect(otp.assertCanSend).toHaveBeenCalledWith({
+        purpose: 'owner_signup',
+        channel: 'whatsapp',
+        to: PHONE,
+      });
+      expect(sendGate.pass).toHaveBeenCalledWith(client, 'tok');
+      otp.assertCanSend.mockRejectedValueOnce(new Error('wait'));
+      await expect(service.sendPhoneOtp(PHONE, client)).rejects.toThrow('wait');
+      expect(sendGate.pass).toHaveBeenCalledTimes(1);
     });
 
     it('stores the verified phone behind a sign-up token', async () => {
@@ -167,18 +191,26 @@ describe('OwnerSignupService (S-01, rule 2)', () => {
       expect(user.create).not.toHaveBeenCalled();
     });
 
-    it('returns EMAIL_IN_USE when the email belongs to another end user', async () => {
+    it("another end user's email gets a normal code: no EMAIL_IN_USE before it (SEC-10)", async () => {
       byEmail = { id: 'u9', role: 'user', phone: '+919999999999' };
-      await expect(errorCode(service.sendEmailOtp('t', EMAIL, client))).resolves.toBe(
-        ErrorCode.EMAIL_IN_USE,
-      );
+      await expect(service.sendEmailOtp('t', EMAIL, client)).resolves.toEqual(sent);
 
       // Email user without a phone, but the phone is already a different account.
       byEmail = { id: 'u9', role: 'user', phone: null };
       byPhone = { id: 'u1', role: 'user', phone: PHONE };
-      await expect(errorCode(service.sendEmailOtp('t', EMAIL, client))).resolves.toBe(
+      await expect(service.sendEmailOtp('t', EMAIL, client)).resolves.toEqual(sent);
+      expect(otp.send).toHaveBeenCalledTimes(2);
+    });
+
+    it('says EMAIL_IN_USE only after the email code is verified, and changes nothing', async () => {
+      byEmail = { id: 'u9', role: 'user', phone: '+919999999999' };
+      await expect(errorCode(service.verifyEmail('t', EMAIL, '123456', client))).resolves.toBe(
         ErrorCode.EMAIL_IN_USE,
       );
+      expect(otp.verify).toHaveBeenCalled();
+      expect(user.update).not.toHaveBeenCalled();
+      expect(user.create).not.toHaveBeenCalled();
+      expect(tokens.issue).not.toHaveBeenCalled();
     });
 
     it('accepts the email of the same end-user account as the phone', async () => {

@@ -5,7 +5,7 @@ import {
   PLAN_RANK,
   type PackageLimits,
   type PlanCode,
-} from './plans';
+} from './plans.js';
 
 /**
  * Packages: what a shop buys (S-04). A shop has exactly one package, paid as

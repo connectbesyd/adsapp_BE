@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { emailSchema, otpCodeSchema, phoneSchema } from './auth';
-import { mediaSchema } from './shops';
+import { emailSchema, otpCodeSchema, phoneSchema } from './auth.js';
+import { mediaSchema } from './shops.js';
 
 /**
  * The user's profile (U-18, U-20): details, contact changes by OTP, saved

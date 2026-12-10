@@ -67,6 +67,7 @@ describe('ProfileService (U-18, U-20)', () => {
     send: jest.fn().mockResolvedValue(sent),
     sendDecoy: jest.fn().mockResolvedValue(sent),
     verify: jest.fn(),
+    assertCanSend: jest.fn(),
   };
   const tokens = { revokeAllForUser: jest.fn() };
   const codeSignups = {

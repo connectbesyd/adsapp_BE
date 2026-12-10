@@ -1,6 +1,6 @@
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { ErrorCode, formatRupees, GST_PERCENT, type PlaceRef } from '@adsapp/shared';
+import { ErrorCode, formatRupees, GST_PERCENT } from '@adsapp/shared';
 import { AppError } from '../../common/errors/app-error';
 import { SettingsService } from '../../common/settings/settings.service';
 import { type Env } from '../../config/env.schema';
@@ -16,15 +16,8 @@ const invoiceInclude = {
   subscription: {
     select: { kind: true, plan: { select: { name: true } }, package: { select: { name: true } } },
   },
-  shop: {
-    select: {
-      name: true,
-      addressLine: true,
-      pincode: true,
-      owner: { select: { name: true, email: true, phone: true } },
-    },
-  },
-  user: { select: { name: true, email: true } },
+  shop: { select: { owner: { select: { email: true } } } },
+  user: { select: { email: true } },
   event: { select: { title: true } },
 } satisfies Prisma.PaymentInclude;
 
@@ -106,7 +99,7 @@ export class InvoiceService {
     if (!payment?.invoiceNumber) {
       throw new AppError(ErrorCode.NOT_FOUND, 'No invoice for this payment.', HttpStatus.NOT_FOUND);
     }
-    return await this.render(payment);
+    return this.render(payment);
   }
 
   /** The invoice page of a paid event payment of this poster (U-32). */
@@ -118,7 +111,7 @@ export class InvoiceService {
     if (!payment?.invoiceNumber) {
       throw new AppError(ErrorCode.NOT_FOUND, 'No invoice for this payment.', HttpStatus.NOT_FOUND);
     }
-    return await this.render(payment);
+    return this.render(payment);
   }
 
   /** Emails the invoice to the owner (or the poster). Never throws (the payment is already recorded). */
@@ -134,26 +127,27 @@ export class InvoiceService {
         to,
         subject: `Adsapp invoice ${payment.invoiceNumber}: ₹${formatRupees(payment.amount)} paid`,
         text: `Thank you. We received ₹${formatRupees(payment.amount)} (incl. GST) for ${describe(payment)}. Invoice ${payment.invoiceNumber} is attached below and in Plan & billing.`,
-        html: await this.render(payment),
+        html: this.render(payment),
       });
     } catch (error) {
       this.logger.warn(`Invoice email for payment ${paymentId} failed: ${String(error)}`);
     }
   }
 
-  /**
-   * The invoice HTML. Shop payments paid before the buyer was stored (none
-   * after the backfill migration) fall back to the shop's current details.
-   */
-  private async render(p: InvoiceRow): Promise<string> {
-    const live =
-      p.buyerName === null && p.purpose !== 'event' && p.shop?.pincode
-        ? (await placeRefs(this.prisma, [p.shop.pincode])).get(p.shop.pincode)
-        : undefined;
-    return this.page(p, billedTo(p, live ?? null));
+  /** The invoice HTML, billed to the buyer stored on the payment when it was paid. */
+  private render(p: InvoiceRow): string {
+    return this.page(p, {
+      name: p.buyerName ?? 'Adsapp customer',
+      contact: p.buyerContact ?? '',
+      address: p.buyerAddress ?? '',
+      state: p.placeOfSupply,
+    });
   }
 
-  private page(p: InvoiceRow, buyer: ReturnType<typeof billedTo>): string {
+  private page(
+    p: InvoiceRow,
+    buyer: { name: string; contact: string; address: string; state: string | null },
+  ): string {
     const taxable = p.amount - p.gstAmount;
     const shopState = buyer.state;
     const intraState = !!shopState && shopState.toLowerCase() === this.seller.state.toLowerCase();
@@ -195,42 +189,6 @@ ${p.refundedAmount > 0 ? `<p>Refunded: ${rupees(p.refundedAmount)}</p>` : ''}
   }
 }
 
-/** Who the invoice is billed to: the shop, or the person who paid for an event post. */
-function billedTo(
-  p: InvoiceRow,
-  place: PlaceRef | null,
-): {
-  name: string;
-  contact: string;
-  address: string;
-  state: string | null;
-} {
-  if (p.buyerName !== null) {
-    return {
-      name: p.buyerName,
-      contact: p.buyerContact ?? '',
-      address: p.buyerAddress ?? '',
-      state: p.placeOfSupply,
-    };
-  }
-  if (p.purpose === 'event' || !p.shop) {
-    return {
-      name: p.user?.name ?? 'Adsapp customer',
-      contact: '',
-      address: '',
-      state: p.placeOfSupply,
-    };
-  }
-  return {
-    name: p.shop.name,
-    contact: p.shop.owner.name ?? '',
-    address: [p.shop.addressLine, place?.name, place?.district, p.shop.pincode]
-      .filter(Boolean)
-      .join(', '),
-    state: place?.state ?? null,
-  };
-}
-
 function describe(p: {
   purpose: string;
   whatsappCredits?: number | null;
@@ -240,7 +198,6 @@ function describe(p: {
   if (p.purpose === 'event') {
     return p.event ? `Adsapp event post: ${p.event.title}` : 'Adsapp event post';
   }
-  if (p.purpose === 'delivery_addon') return 'Adsapp Delivery add-on (1 month)';
   if (p.purpose === 'banner') return 'Adsapp banner slot';
   if (p.purpose === 'whatsapp_recharge') {
     return `Adsapp WhatsApp order alerts: ${p.whatsappCredits ?? ''} credits`.replace(':  ', ': ');

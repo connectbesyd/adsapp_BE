@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { phoneSchema } from './auth';
-import { WEEKDAYS, type Weekday } from './shops';
-import { addDaysToDate, indiaClock, indiaDate, indiaDayStart } from './time';
+import { phoneSchema } from './auth.js';
+import { WEEKDAYS, type Weekday } from './shops.js';
+import { addDaysToDate, indiaClock, indiaDate, indiaDayStart } from './time.js';
 
 /**
  * Appointments: a token system for clinics, car washes, salons (U-35 – U-37,

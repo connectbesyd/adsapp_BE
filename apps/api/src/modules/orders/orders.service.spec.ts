@@ -237,6 +237,12 @@ describe('OrdersService (U-16, U-17, rule 6)', () => {
     await expect(errorCode(place({ expectedTotal: 30000 }))).resolves.toBe(ErrorCode.PRICE_CHANGED);
   });
 
+  it('refuses a total above ORDER_LIMITS.MAX_TOTAL instead of overflowing the column (LIM-18)', async () => {
+    items[0] = { ...items[0], price: 100_000_000, offerPrice: null }; // ₹10 lakh each
+    await expect(errorCode(place())).resolves.toBe(ErrorCode.ORDER_TOO_LARGE);
+    expect(db.order.create).not.toHaveBeenCalled();
+  });
+
   it('the customer can cancel only before the shop accepts', async () => {
     db.order.updateMany.mockResolvedValueOnce({ count: 0 });
     db.order.findFirst.mockResolvedValueOnce({ status: 'accepted' });

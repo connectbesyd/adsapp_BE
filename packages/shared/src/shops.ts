@@ -1,8 +1,8 @@
 import { z } from 'zod';
-import { phoneSchema } from './auth';
-import { ShopStatus } from './enums';
-import { pincodeSchema, placeRefSchema } from './places';
-import { PLAN_CODES } from './plans';
+import { phoneSchema } from './auth.js';
+import { ShopStatus } from './enums.js';
+import { pincodeSchema, placeRefSchema } from './places.js';
+import { PLAN_CODES } from './plans.js';
 
 /**
  * Shop registration wizard, status card, uploads and staff (S-02, S-03, S-18).

@@ -5,6 +5,7 @@
 #   ./deploy.sh staging <tag> [--seed]
 #   ./deploy.sh production-app <tag> [--seed]   migrates the database first
 #   ./deploy.sh production-worker <tag>         always after production-app
+#   ./deploy.sh production-media <tag>          photo Droplet(s), after production-app
 #
 # --seed (first deploy only, harmless later): categories, pilot area, plan
 # levels and the 10 packages; it never changes rows that exist.
@@ -13,7 +14,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 <staging|production-app|production-worker> <image-tag> [--seed]" >&2
+  echo "usage: $0 <staging|production-app|production-worker|production-media> <image-tag> [--seed]" >&2
   exit 2
 }
 
@@ -28,10 +29,13 @@ case $target in
   staging)           dir=$here/staging;    file=compose.yml;        migrate=yes ;;
   production-app)    dir=$here/production; file=compose.app.yml;    migrate=yes ;;
   production-worker) dir=$here/production; file=compose.worker.yml; migrate=no ;;
+  production-media)  dir=$here/production; file=compose.media.yml;  migrate=no ;;
   *) usage ;;
 esac
-if [[ $target == production-worker && -n $seed ]]; then
-  echo "--seed runs with production-app, not the worker" >&2
+worker=no
+[[ $target == production-worker || $target == production-media ]] && worker=yes
+if [[ $worker == yes && -n $seed ]]; then
+  echo "--seed runs with production-app, not a worker" >&2
   exit 2
 fi
 
@@ -62,7 +66,7 @@ fi
 echo "==> starting containers"
 dc up -d --remove-orphans
 
-if [[ $target != production-worker ]]; then
+if [[ $worker == no ]]; then
   echo -n "==> waiting for the API to be healthy"
   for _ in $(seq 1 30); do
     # Every API container (there may be several) must be healthy.

@@ -65,7 +65,7 @@ Still open:
 - [ ] **Text search** (never cached) about 26 a second on the same test; same as above.
 - [x] **Shop invoices were rendered from the shop's current details**, so they could change after they were issued. Fixed 7 Dec 2026: `InvoiceService.buyer` stores the shop's name, owner's name, address and pincode state on the payment (`buyerName`, `buyerContact`, `buyerAddress`, `placeOfSupply`) in the transaction that marks it paid (plans, add-on, WhatsApp packs); event payments store the poster's name. Migration `20261208120000_freeze_invoice_buyer` freezes invoices issued before it. Invoices render only the stored buyer (the live shop is a fallback for rows without one).
 - [ ] **Daily caps:** `WHATSAPP_CODE_DAILY_LIMIT` (2,000, phone codes) and `WHATSAPP_DAILY_LIMIT` (5,000, order alerts) are too low for Kerala- and India-wide launch; set real values in production.
-- [ ] `shop_daily_stats` gets one row per shop per day even without activity (about 1 million rows a day at India scale): add retention later.
+- [x] `shop_daily_stats` gets one row per shop per day even without activity (about 1 million rows a day at India scale). Fixed 10 Dec 2026: rows only for shops with activity that day, rewritten only when a number changed (LIM-13).
 
 ## 4. Billing, before online payment is switched on: code done 7 Dec 2026
 

@@ -1,4 +1,5 @@
-import { ErrorCode, ordersAccess } from '@adsapp/shared';
+import { ErrorCode, ITEM_LIMITS, ordersAccess } from '@adsapp/shared';
+import type { SettingsService } from '../../common/settings/settings.service';
 import type { AppError } from '../../common/errors/app-error';
 import type { PrismaService } from '../../infra/prisma/prisma.service';
 import type { ShopMediaService } from '../shops/shop-media.service';
@@ -32,7 +33,7 @@ describe('Store items only for shops that take delivery orders (S-06)', () => {
       createMany: jest.fn(),
       count: jest.fn().mockResolvedValue(0),
     },
-    $queryRaw: jest.fn(),
+    $queryRaw: jest.fn().mockResolvedValue([]),
   };
   const prisma = { ...db, $transaction: jest.fn((fn: (tx: typeof db) => unknown) => fn(db)) };
   const media = {
@@ -40,10 +41,13 @@ describe('Store items only for shops that take delivery orders (S-06)', () => {
     assertKeys: jest.fn(),
     createUpload: jest.fn().mockResolvedValue({}),
   };
+  let maxItemsPerShop = 2000;
+  const settings = { get: jest.fn(() => Promise.resolve({ maxItemsPerShop })) };
   const service = new ItemsService(
     prisma as unknown as PrismaService,
     new PlanLimitService(),
     media as unknown as ShopMediaService,
+    settings as unknown as SettingsService,
   );
   const error = (p: Promise<unknown>) =>
     p.then(() => 'ok').catch((e: AppError) => ({ code: e.code, details: e.details }));
@@ -51,6 +55,8 @@ describe('Store items only for shops that take delivery orders (S-06)', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    db.item.count.mockResolvedValue(0);
+    maxItemsPerShop = 2000;
     shop = { planCode: 'basic', deliveryAddonUntil: addonValid(), deliveryEnabled: true };
   });
 
@@ -67,8 +73,9 @@ describe('Store items only for shops that take delivery orders (S-06)', () => {
     const rows = Array.from({ length: 30 }, () => onOffer);
     db.item.createMany.mockResolvedValueOnce({ count: 30 });
     await expect(service.import('s1', { items: rows })).resolves.toEqual({ created: 30 });
-    expect(db.item.count).not.toHaveBeenCalled();
-    db.item.count.mockResolvedValue(0);
+    // Only the shop-wide cap counts items (all of them, LIM-15), never offer items.
+    for (const [args] of db.item.count.mock.calls)
+      expect(args).toEqual({ where: { shopId: 's1' } });
   });
 
   it('keeps an item a manager removed hidden; other edits still work (A-11)', async () => {
@@ -119,7 +126,14 @@ describe('Store items only for shops that take delivery orders (S-06)', () => {
 
   it('keeps old items listed for the owner (read-only), and posters still upload', async () => {
     shop = { planCode: 'basic', deliveryAddonUntil: null, deliveryEnabled: true };
-    await expect(service.list('s1')).resolves.toEqual({ items: [], itemsEnabled: false });
+    await expect(service.list('s1')).resolves.toEqual({
+      items: [],
+      page: 1,
+      hasMore: false,
+      total: 0,
+      limit: 2000,
+      itemsEnabled: false,
+    });
     await expect(
       error(service.createUpload('s1', { kind: 'poster', contentType: 'image/jpeg', size: 10 })),
     ).resolves.toBe('ok');
@@ -130,5 +144,44 @@ describe('Store items only for shops that take delivery orders (S-06)', () => {
     expect(ordersAccess(on)).toEqual({ takesOrders: true, reason: null });
     expect(ordersAccess({ ...on, deliveryAddonUntil: null }).reason).toBe('addon');
     expect(ordersAccess({ ...on, deliveryEnabled: false }).reason).toBe('delivery_off');
+  });
+
+  it('stops at the maxItemsPerShop setting (LIM-15)', async () => {
+    db.item.count.mockResolvedValueOnce(2000);
+    await expect(error(service.create('s1', item))).resolves.toEqual({
+      code: ErrorCode.ITEMS_LIMIT_REACHED,
+      details: { limit: 2000, count: 2000 },
+    });
+    // An import that would pass the cap is refused whole.
+    db.item.count.mockResolvedValueOnce(1999);
+    await expect(error(service.import('s1', { items: [item, item] }))).resolves.toMatchObject({
+      code: ErrorCode.ITEMS_LIMIT_REACHED,
+    });
+    expect(db.item.create).not.toHaveBeenCalled();
+    expect(db.item.createMany).not.toHaveBeenCalled();
+  });
+
+  it('follows the admin setting; a shop over a lowered limit keeps its items but adds none', async () => {
+    maxItemsPerShop = 500;
+    db.item.count.mockResolvedValueOnce(499);
+    await expect(error(service.create('s1', item))).resolves.toBe('ok');
+    db.item.count.mockResolvedValueOnce(800);
+    await expect(error(service.create('s1', item))).resolves.toEqual({
+      code: ErrorCode.ITEMS_LIMIT_REACHED,
+      details: { limit: 500, count: 800 },
+    });
+    db.item.count.mockResolvedValueOnce(800);
+    await expect(service.list('s1')).resolves.toMatchObject({ total: 800, limit: 500 });
+  });
+
+  it('lists a page at a time and says when there is more', async () => {
+    const ids = Array.from({ length: ITEM_LIMITS.PAGE_SIZE + 1 }, (_, i) => ({ id: `i${i}` }));
+    db.$queryRaw.mockResolvedValueOnce(ids);
+    db.item.count.mockResolvedValueOnce(120);
+    const page = await service.list('s1', 1);
+    expect(page).toMatchObject({ page: 1, hasMore: true, total: 120 });
+    expect(db.item.findMany).toHaveBeenCalledWith({
+      where: { id: { in: ids.slice(0, ITEM_LIMITS.PAGE_SIZE).map((r) => r.id) } },
+    });
   });
 });

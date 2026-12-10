@@ -96,17 +96,7 @@ export class BillingController {
   @ApiOkResponse({ type: BillingOverviewDto })
   @ApiConflictResponse({ description: 'NO_SUBSCRIPTION' })
   cancel(@CurrentShop() shop: ShopAccessContext): Promise<BillingOverview> {
-    return this.subscriptions.cancel(shop.shopId, 'plan');
-  }
-
-  @Post('delivery-addon/cancel')
-  @HttpCode(200)
-  @ApiOperation({
-    summary: 'Stop renewing an old Delivery add-on (bought before packages; no longer sold)',
-  })
-  @ApiOkResponse({ type: BillingOverviewDto })
-  cancelAddon(@CurrentShop() shop: ShopAccessContext): Promise<BillingOverview> {
-    return this.subscriptions.cancel(shop.shopId, 'delivery_addon');
+    return this.subscriptions.cancel(shop.shopId);
   }
 
   @Get('payments')

@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { ShopStatus } from './enums';
-import { IMAGE_CONTENT_TYPES, mediaKeySchema, mediaSchema, SHOP_LIMITS } from './shops';
+import { ShopStatus } from './enums.js';
+import { IMAGE_CONTENT_TYPES, mediaKeySchema, mediaSchema, SHOP_LIMITS } from './shops.js';
 
 /**
  * Reports (U-20a, U-33), the moderation queues (A-11 shops, A-11b events) and

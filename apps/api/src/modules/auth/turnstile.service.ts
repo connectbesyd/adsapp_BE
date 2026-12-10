@@ -1,5 +1,7 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { ErrorCode } from '@adsapp/shared';
+import { AppError } from '../../common/errors/app-error';
 import { type Env } from '../../config/env.schema';
 
 const SITEVERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
@@ -11,9 +13,25 @@ interface SiteverifyResponse {
 }
 
 /**
- * Cloudflare Turnstile, the "confirm you're human" check (audit S2). Used
- * only by the admin login, once an email has had many wrong passwords from
- * anywhere: the real admin passes the check and logs in, scripts can't.
+ * CAPTCHA_REQUIRED: the app shows the Turnstile widget with `siteKey` and
+ * sends the request again with `captchaToken`. `failed`: a token was sent
+ * but didn't pass.
+ */
+export const captchaRequired = (siteKey: string | undefined, failed: boolean) =>
+  new AppError(
+    ErrorCode.CAPTCHA_REQUIRED,
+    failed
+      ? "The check didn't pass. Please confirm you're human again."
+      : "Please confirm you're human to continue.",
+    HttpStatus.FORBIDDEN,
+    { siteKey },
+  );
+
+/**
+ * Cloudflare Turnstile, the "confirm you're human" check. Used by the admin
+ * login once an email has had many wrong passwords from anywhere (audit S2),
+ * and by public code sends once an IP or network has sent many codes
+ * (OtpSendGate, audit SEC-2): real people pass the check, scripts can't.
  * Off when TURNSTILE_SECRET_KEY is unset (development and tests only; the
  * env schema requires it in production).
  */

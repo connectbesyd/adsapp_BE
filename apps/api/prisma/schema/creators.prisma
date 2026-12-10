@@ -124,6 +124,7 @@ model CreatorProfile {
   approvedAt      DateTime      @map("approved_at") @db.Timestamptz(3)
   /// Credited code sign-ups in the last `pointsWindowDays` (worker, every 15 min).
   points          Int           @default(0)
+  /// When `points` last changed (the recount skips rows whose count is the same).
   pointsCountedAt DateTime?     @map("points_counted_at") @db.Timestamptz(3)
   createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)

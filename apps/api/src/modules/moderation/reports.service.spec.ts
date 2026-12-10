@@ -47,7 +47,13 @@ describe('ReportsService (U-20a)', () => {
     storage,
     notifier as unknown as NotifierService,
     { get: jest.fn().mockResolvedValue({}) } as unknown as SettingsService,
-    new MediaService(storage, { consume: jest.fn() } as never, {} as never, {} as never),
+    new MediaService(
+      storage,
+      { consume: jest.fn() } as never,
+      {} as never,
+      {} as never,
+      { add: () => Promise.resolve() } as never,
+    ),
   );
   const report = () =>
     service.create('u9', { targetType: 'shop', targetId: SHOP, reason: 'fake_shop' });

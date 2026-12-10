@@ -19,8 +19,9 @@ const KEYS = Object.keys(PLATFORM_SETTING_DEFAULTS) as (keyof PlatformSettings)[
 export const SETTINGS_CACHE_MS = 30_000;
 
 /**
- * Admin-editable platform settings (A-09): Delivery add-on and banner slot
- * prices, the renewal grace period and the daily follower-notification cap.
+ * Admin-editable platform settings (A-09): the renewal grace period, the
+ * daily follower-notification cap, feed ranking, prices and limits. A stored
+ * row whose key is no longer a setting is ignored.
  * Stored one row per key (`platform.<key>`); a missing or invalid row falls
  * back to the default, so the app works before anyone edits them.
  */

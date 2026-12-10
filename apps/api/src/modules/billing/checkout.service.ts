@@ -11,8 +11,6 @@ import { RazorpayClient } from './razorpay.client';
 import { RemoteCancelService } from './remote-cancel.service';
 import { SubscriptionEventsService } from './subscription-events.service';
 
-type Kind = 'plan' | 'delivery_addon';
-
 /** Monthly renewals before a subscription completes (10 years; renews until cancelled). */
 const TOTAL_CYCLES = 120;
 /** Longer than the Razorpay calls of one checkout (15 s timeout each). */
@@ -23,7 +21,7 @@ const RELEASE = `if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call
 const ENDED = new Set(['cancelled', 'completed', 'expired']);
 
 export interface StartInput {
-  planId: string | null;
+  planId: string;
   packageId: string | null;
   amount: number;
   razorpayPlanId: string;
@@ -73,12 +71,12 @@ export class CheckoutService {
   }
 
   /** Creates our row, then the Razorpay subscription carrying our id in its notes. Call inside `locked`. */
-  async start(shopId: string, kind: Kind, s: StartInput): Promise<Checkout> {
-    await this.dropUnfinished(shopId, kind);
+  async start(shopId: string, s: StartInput): Promise<Checkout> {
+    await this.dropUnfinished(shopId);
     const row = await this.prisma.subscription.create({
       data: {
         shopId,
-        kind,
+        kind: 'plan',
         planId: s.planId,
         packageId: s.packageId,
         amount: s.amount,
@@ -90,7 +88,7 @@ export class CheckoutService {
       const remote = await this.razorpay.createSubscription({
         planId: s.razorpayPlanId,
         totalCount: TOTAL_CYCLES,
-        notes: { shopId, subscriptionId: row.id, kind, ...s.notes },
+        notes: { shopId, subscriptionId: row.id, kind: 'plan', ...s.notes },
         startAt:
           s.startAt && s.startAt.getTime() > Date.now() + 60_000
             ? Math.floor(s.startAt.getTime() / 1000)
@@ -137,9 +135,9 @@ export class CheckoutService {
    * Razorpay is asked about each one first: a dropped checkout must not be
    * payable later through its link (B1).
    */
-  private async dropUnfinished(shopId: string, kind: Kind): Promise<void> {
+  private async dropUnfinished(shopId: string): Promise<void> {
     const pending = await this.prisma.subscription.findMany({
-      where: { shopId, kind, status: 'pending', startsAt: null },
+      where: { shopId, kind: 'plan', status: 'pending', startsAt: null },
       select: { id: true, razorpaySubscriptionId: true, package: { select: { code: true } } },
     });
     for (const p of pending) {

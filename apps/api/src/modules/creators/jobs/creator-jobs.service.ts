@@ -42,7 +42,11 @@ export class CreatorJobsService {
   ) {}
 
   async points(now = new Date()): Promise<{ updated: number; alerts: number }> {
-    const { pointsWindowDays } = await this.settings.get();
+    const { pointsWindowDays, creatorsEnabled } = await this.settings.get();
+    // Programme off (the launch default): nothing to count or watch, so no
+    // DB work every 15 minutes (audit OE-10). Screenshot deletion and the
+    // video re-check run either way: retention and every user's videos.
+    if (!creatorsEnabled) return { updated: 0, alerts: 0 };
     const since = new Date(now.getTime() - pointsWindowDays * DAY);
     const updated = await this.prisma.$executeRaw`
       UPDATE creator_profiles cp SET points = sub.n, points_counted_at = ${now}
@@ -53,7 +57,10 @@ export class CreatorJobsService {
           ON cs.creator_id = p.user_id AND cs.status = 'credited' AND cs.credited_at >= ${since}
         GROUP BY p.user_id
       ) sub
-      WHERE sub.user_id = cp.user_id`;
+      WHERE sub.user_id = cp.user_id
+        -- Only rows whose count changed: rewriting every creator every 15
+        -- minutes is dead-row churn for nothing (audit LIM-19).
+        AND cp.points IS DISTINCT FROM sub.n`;
     const alerts = await this.spikes(now);
     return { updated, alerts };
   }

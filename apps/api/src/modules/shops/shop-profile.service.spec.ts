@@ -8,7 +8,7 @@ import { ShopProfileService } from './shop-profile.service';
 import { MediaService } from '../media/media.service';
 
 const SHOP = '0195a1b2-0000-7000-8000-000000000001';
-const KEY = (kind: string) => `shops/${SHOP}/${kind}/3f2b8c1e-1d2a-4b5c-9d8e-7f6a5b4c3d2e.jpg`;
+const KEY = (kind: string) => `shops/${SHOP}/${kind}/3f2b8c1e-1d2a-4b5c-9d8e-7f6a5b4c3d2e`;
 
 describe('ShopProfileService (S-02)', () => {
   const shopRow = {
@@ -71,7 +71,13 @@ describe('ShopProfileService (S-02)', () => {
   const media = new ShopMediaService(
     storage as never,
     { consume: jest.fn() } as never,
-    new MediaService(storage as never, { consume: jest.fn() } as never, {} as never, {} as never),
+    new MediaService(
+      storage as never,
+      { consume: jest.fn() } as never,
+      {} as never,
+      {} as never,
+      { add: () => Promise.resolve() } as never,
+    ),
   );
   const service = new ShopProfileService(
     prisma as unknown as PrismaService,

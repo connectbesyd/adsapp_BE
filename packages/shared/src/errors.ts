@@ -92,6 +92,8 @@ export const ErrorCode = {
    * choose a package with Delivery; delivery_off = switch delivery on.
    */
   ITEMS_NEED_ORDERS: 'ITEMS_NEED_ORDERS',
+  /** The shop has `maxItemsPerShop` items (admin setting): details { limit, count } (audit LIM-15). */
+  ITEMS_LIMIT_REACHED: 'ITEMS_LIMIT_REACHED',
   /** The offer or coupon can't change now: details { reason } (e.g. a coupon was claimed). */
   OFFER_LOCKED: 'OFFER_LOCKED',
   /** This status change isn't allowed (e.g. publishing an ended offer). details: { status } */
@@ -194,6 +196,8 @@ export const ErrorCode = {
   OUTSIDE_DELIVERY_AREA: 'OUTSIDE_DELIVERY_AREA',
   /** details: { minOrderValue, subtotal } (paise) */
   BELOW_MIN_ORDER: 'BELOW_MIN_ORDER',
+  /** The total is above ORDER_LIMITS.MAX_TOTAL. details: { maxTotal, total } (paise) */
+  ORDER_TOO_LARGE: 'ORDER_TOO_LARGE',
   /** Some items are hidden, out of stock or not from this shop. details: { itemIds } */
   ITEM_UNAVAILABLE: 'ITEM_UNAVAILABLE',
   /** Prices changed since the cart was shown. details: { subtotal, deliveryFee, total } */
@@ -265,9 +269,13 @@ export const ErrorCode = {
   /** The user lost the report option after repeated dismissed reports. */
   REPORTING_DISABLED: 'REPORTING_DISABLED',
   /**
-   * Admin login: this email has had many wrong passwords, so the "confirm
-   * you're human" check (Cloudflare Turnstile) must be passed first. Also
-   * when the token sent was missing, used or invalid. details: { siteKey }
+   * The "confirm you're human" check (Cloudflare Turnstile) must be passed
+   * first: show the widget with `siteKey`, then send the same request again
+   * with `captchaToken`. Admin login: this email has had many wrong
+   * passwords. Code sends (/auth/otp/send, /auth/owner/signup/phone and
+   * /email): this IP or network has sent many codes in the last 10 minutes
+   * (audit SEC-2). Also when the token sent was missing, used or invalid.
+   * details: { siteKey }
    */
   CAPTCHA_REQUIRED: 'CAPTCHA_REQUIRED',
   /** The approval request was already approved or rejected. details: { status } */

@@ -37,7 +37,7 @@ describe('SubscriptionsService.cancel (S-04): the plan and the Delivery add-on a
 
   it('cancelling the plan leaves the Delivery add-on renewing', async () => {
     rows([], [{ id: 'p1', razorpaySubscriptionId: 'sub_plan' }]);
-    await expect(service.cancel('s1', 'plan')).resolves.toBe(overview);
+    await expect(service.cancel('s1')).resolves.toBe(overview);
     const [query] = prisma.subscription.findMany.mock.calls[1] as unknown[];
     expect(query).toMatchObject({ where: { shopId: 's1', kind: 'plan' } });
     expect(razorpay.cancelSubscription).toHaveBeenCalledTimes(1);
@@ -49,19 +49,9 @@ describe('SubscriptionsService.cancel (S-04): the plan and the Delivery add-on a
     expect(sync.sync).toHaveBeenCalledWith('s1');
   });
 
-  it('cancelling the add-on leaves the plan renewing', async () => {
-    prisma.subscription.findMany.mockResolvedValue([
-      { id: 'a1', razorpaySubscriptionId: 'sub_addon' },
-    ]);
-    await service.cancel('s1', 'delivery_addon');
-    const [query] = prisma.subscription.findMany.mock.calls[0] as unknown[];
-    expect(query).toMatchObject({ where: { kind: 'delivery_addon' } });
-    expect(razorpay.cancelSubscription).toHaveBeenCalledWith('sub_addon', true);
-  });
-
-  it('says so when there is nothing of that kind to cancel', async () => {
+  it('says so when there is nothing to cancel', async () => {
     rows([], []);
-    await expect(service.cancel('s1', 'plan').catch((e: AppError) => e.code)).resolves.toBe(
+    await expect(service.cancel('s1').catch((e: AppError) => e.code)).resolves.toBe(
       ErrorCode.NO_SUBSCRIPTION,
     );
     expect(razorpay.cancelSubscription).not.toHaveBeenCalled();
@@ -72,7 +62,7 @@ describe('SubscriptionsService.cancel (S-04): the plan and the Delivery add-on a
       [{ id: 'sch', razorpaySubscriptionId: 'sub_sch' }],
       [{ id: 'p1', razorpaySubscriptionId: 'sub_plan' }],
     );
-    await service.cancel('s1', 'plan');
+    await service.cancel('s1');
     const [query] = prisma.subscription.findMany.mock.calls[0] as unknown[];
     expect(query).toMatchObject({ where: { shopId: 's1', kind: 'plan', status: 'pending' } });
     expect(prisma.subscription.update).toHaveBeenCalledWith({
@@ -85,7 +75,7 @@ describe('SubscriptionsService.cancel (S-04): the plan and the Delivery add-on a
 
   it('a scheduled package alone (the current one already ending) can be cancelled', async () => {
     rows([{ id: 'sch', razorpaySubscriptionId: 'sub_sch' }], []);
-    await expect(service.cancel('s1', 'plan')).resolves.toBe(overview);
+    await expect(service.cancel('s1')).resolves.toBe(overview);
     expect(remoteCancel.cancel).toHaveBeenCalledWith('sub_sch', false);
   });
 });
@@ -139,7 +129,7 @@ describe('SubscriptionsService.subscribe (S-04): one package per shop', () => {
     {} as RemoteCancelService,
   );
   const code = (p: Promise<unknown>) => p.then(() => 'ok').catch((e: AppError) => e.code);
-  const startInput = () => (checkout.start.mock.calls[0] as unknown[])[2] as { startAt?: Date };
+  const startInput = () => (checkout.start.mock.calls[0] as unknown[])[1] as { startAt?: Date };
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -155,7 +145,6 @@ describe('SubscriptionsService.subscribe (S-04): one package per shop', () => {
     expect(checkout.locked).toHaveBeenCalledWith('s1', expect.any(Function));
     expect(checkout.start).toHaveBeenCalledWith(
       's1',
-      'plan',
       expect.objectContaining({
         planId: 'plan_basic',
         packageId: 'pkg_ba',
@@ -176,6 +165,20 @@ describe('SubscriptionsService.subscribe (S-04): one package per shop', () => {
     prisma.package.findUnique.mockResolvedValue(null);
     await expect(code(service.subscribe('s1', 'nope'))).resolves.toBe(ErrorCode.PLAN_UNAVAILABLE);
     expect(checkout.start).not.toHaveBeenCalled();
+  });
+
+  it('with payments off, a bad package is still PLAN_UNAVAILABLE; only a valid one is 503 (TEST-14)', async () => {
+    razorpay.enabled = false;
+    try {
+      prisma.package.findUnique.mockResolvedValue(null);
+      await expect(code(service.subscribe('s1', 'nope'))).resolves.toBe(ErrorCode.PLAN_UNAVAILABLE);
+      prisma.package.findUnique.mockResolvedValue(pkg());
+      await expect(code(service.subscribe('s1', 'basic'))).resolves.toBe(
+        ErrorCode.PAYMENTS_UNAVAILABLE,
+      );
+    } finally {
+      razorpay.enabled = true;
+    }
   });
 
   it('the same renewing package again is ALREADY_SUBSCRIBED', async () => {

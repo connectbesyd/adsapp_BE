@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { DEFAULT_RADIUS_KM, RADII_KM } from './browse';
-import { IMAGE_CONTENT_TYPES, mediaSchema, SHOP_LIMITS } from './shops';
+import { DEFAULT_RADIUS_KM, RADII_KM } from './browse.js';
+import { IMAGE_CONTENT_TYPES, mediaSchema, SHOP_LIMITS } from './shops.js';
 
 /**
  * Reel requests (CR-12 – CR-14). A shop owner (not staff) of a live shop asks

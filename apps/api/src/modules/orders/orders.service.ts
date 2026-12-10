@@ -176,6 +176,14 @@ export class OrdersService {
         ? 0
         : (shop.deliveryFee ?? 0);
     const total = subtotal + deliveryFee;
+    if (total > ORDER_LIMITS.MAX_TOTAL) {
+      throw fail(
+        ErrorCode.ORDER_TOO_LARGE,
+        `An order can be at most ₹${formatRupees(ORDER_LIMITS.MAX_TOTAL)}. Split it into smaller orders.`,
+        HttpStatus.UNPROCESSABLE_ENTITY,
+        { maxTotal: ORDER_LIMITS.MAX_TOTAL, total },
+      );
+    }
     if (input.expectedTotal != null && input.expectedTotal !== total) {
       throw fail(
         ErrorCode.PRICE_CHANGED,

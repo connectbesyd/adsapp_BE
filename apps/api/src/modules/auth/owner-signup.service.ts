@@ -10,6 +10,7 @@ import { PrismaService } from '../../infra/prisma/prisma.service';
 import { REDIS } from '../../infra/redis/redis.module';
 import { authUserSelect, type LoginOutcome, toLoginOutcome } from './auth-result';
 import { IP_LIMITS, SIGNUP_TOKEN_TTL_SECONDS } from './auth.constants';
+import { OtpSendGate } from './otp/otp-send-gate.service';
 import { OtpService, type OtpTarget } from './otp/otp.service';
 import { TokenService } from './tokens/token.service';
 
@@ -20,6 +21,8 @@ interface SignupTicket {
 type Db = Pick<PrismaService, 'user'>;
 /** 'admin' = answered as if free, with no code sent, so sign-up never reveals an admin account. */
 type ContactCheck = 'free' | 'admin';
+/** `in_use`: the email is another end user's; said only after its code is verified (SEC-10). */
+type EmailCheck = ContactCheck | 'in_use';
 
 const alreadyRegistered = (what: 'phone' | 'email') =>
   new AppError(
@@ -64,19 +67,24 @@ export class OwnerSignupService {
     private readonly otp: OtpService,
     private readonly tokens: TokenService,
     private readonly rateLimit: RateLimitService,
+    private readonly sendGate: OtpSendGate,
   ) {}
 
-  async sendPhoneOtp(phone: string, client: ClientInfo): Promise<OtpSent> {
-    await this.rateLimit.consumePerIp('otp-send', client.ip, IP_LIMITS.OTP_SEND);
+  /** The phone's own limits first (read-only), then the IP's with the human check (OtpSendGate). */
+  async sendPhoneOtp(phone: string, client: ClientInfo, captchaToken?: string): Promise<OtpSent> {
     const target: OtpTarget = { purpose: 'owner_signup', channel: 'whatsapp', to: phone };
+    await this.otp.assertCanSend(target);
+    await this.sendGate.pass(client, captchaToken);
     if ((await this.checkPhone(this.prisma, phone)) === 'admin') return this.decoy(target, client);
     return this.otp.send(target);
   }
 
   /** Returns a sign-up token proving the phone was verified. */
   async verifyPhone(phone: string, code: string, client: ClientInfo): Promise<string> {
-    await this.rateLimit.consumePerIp('otp-verify', client.ip, IP_LIMITS.OTP_VERIFY);
-    await this.otp.verify({ purpose: 'owner_signup', channel: 'whatsapp', to: phone }, code);
+    // Only wrong codes count against the IP.
+    await this.rateLimit.limitFailuresPerIp('otp-verify', client.ip, IP_LIMITS.OTP_VERIFY, () =>
+      this.otp.verify({ purpose: 'owner_signup', channel: 'whatsapp', to: phone }, code),
+    );
 
     const token = randomBytes(24).toString('base64url');
     const ticket: SignupTicket = { phone };
@@ -84,10 +92,19 @@ export class OwnerSignupService {
     return token;
   }
 
-  async sendEmailOtp(signupToken: string, email: string, client: ClientInfo): Promise<OtpSent> {
-    await this.rateLimit.consumePerIp('otp-send', client.ip, IP_LIMITS.OTP_SEND);
+  async sendEmailOtp(
+    signupToken: string,
+    email: string,
+    client: ClientInfo,
+    captchaToken?: string,
+  ): Promise<OtpSent> {
     const { phone } = await this.ticket(signupToken);
     const target: OtpTarget = { purpose: 'owner_signup', channel: 'email', to: email };
+    await this.otp.assertCanSend(target);
+    await this.sendGate.pass(client, captchaToken);
+    // An email that is another end user's gets a real code too: saying
+    // EMAIL_IN_USE here would let anyone check who uses Adsapp by email
+    // without a code (SEC-10). It is said after the code is verified.
     if ((await this.checkEmail(this.prisma, phone, email)) === 'admin') {
       return this.decoy(target, client);
     }
@@ -101,9 +118,17 @@ export class OwnerSignupService {
     code: string,
     client: ClientInfo,
   ): Promise<LoginOutcome> {
-    await this.rateLimit.consumePerIp('otp-verify', client.ip, IP_LIMITS.OTP_VERIFY);
-    const { phone } = await this.ticket(signupToken);
-    await this.otp.verify({ purpose: 'owner_signup', channel: 'email', to: email }, code);
+    // Only a bad sign-up token or a wrong code counts against the IP.
+    const { phone } = await this.rateLimit.limitFailuresPerIp(
+      'otp-verify',
+      client.ip,
+      IP_LIMITS.OTP_VERIFY,
+      async () => {
+        const ticket = await this.ticket(signupToken);
+        await this.otp.verify({ purpose: 'owner_signup', channel: 'email', to: email }, code);
+        return ticket;
+      },
+    );
 
     const { user, isNewUser } = await this.createOwner(phone, email);
     await this.redis.del(ticketKey(signupToken));
@@ -125,12 +150,12 @@ export class OwnerSignupService {
       return await this.prisma.$transaction(async (tx) => {
         // Re-check: the state may have changed since the codes were sent. An
         // admin contact can't get here (its code was never sent); refuse anyway.
-        if (
-          (await this.checkPhone(tx, phone)) === 'admin' ||
-          (await this.checkEmail(tx, phone, email)) === 'admin'
-        ) {
+        const emailCheck = await this.checkEmail(tx, phone, email);
+        if ((await this.checkPhone(tx, phone)) === 'admin' || emailCheck === 'admin') {
           throw alreadyRegistered('email');
         }
+        // Only now, after the email's code: the person has shown it is theirs.
+        if (emailCheck === 'in_use') throw emailInUse();
 
         const existing =
           (await tx.user.findUnique({ where: { phone }, select })) ??
@@ -184,9 +209,10 @@ export class OwnerSignupService {
   /**
    * The email must be unused, or belong to the same end-user account as the
    * phone, or to an end user with no phone (that account gets the phone). An
-   * admin's email is answered as if free (no code sent).
+   * admin's email is answered as if free (no code sent). Another end user's
+   * email is `in_use`, which callers say only after the code (SEC-10).
    */
-  private async checkEmail(db: Db, phone: string, email: string): Promise<ContactCheck> {
+  private async checkEmail(db: Db, phone: string, email: string): Promise<EmailCheck> {
     const owner = await db.user.findUnique({
       where: { email },
       select: { id: true, role: true, phone: true },
@@ -194,11 +220,11 @@ export class OwnerSignupService {
     if (!owner) return 'free';
     if (isAdminRole(owner.role)) return 'admin';
     if (owner.role !== 'user') throw alreadyRegistered('email');
-    if (owner.phone !== null && owner.phone !== phone) throw emailInUse();
+    if (owner.phone !== null && owner.phone !== phone) return 'in_use';
     if (owner.phone === null) {
       // The phone may already belong to a different end-user account.
       const phoneUser = await db.user.findUnique({ where: { phone }, select: { id: true } });
-      if (phoneUser) throw emailInUse();
+      if (phoneUser) return 'in_use';
     }
     return 'free';
   }

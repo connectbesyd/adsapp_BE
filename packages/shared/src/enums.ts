@@ -10,8 +10,10 @@ export const QueueName = {
   SHOPS: 'shops',
   /** Follower fan-out (S-10) and browser push (FCM). */
   NOTIFICATIONS: 'notifications',
-  /** Event buffer flush and the 15-minute insights rollup (S-14, S-15). */
+  /** Event buffer flush (every 10 s) and the monthly event tables. */
   ANALYTICS: 'analytics',
+  /** The 15-minute insights rollup (S-14, S-15), apart so it never holds up the flush (LIM-7). */
+  ROLLUP: 'rollup',
   /** Plan expiry after a lapsed renewal (S-04). */
   BILLING: 'billing',
   /** Housekeeping: activity log kept 1 year, expired sessions. */

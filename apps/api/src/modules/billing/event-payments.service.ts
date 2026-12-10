@@ -4,7 +4,6 @@ import {
   type EventCheckout,
   type EventPricing,
   formatRupees,
-  gstIncluded,
   type MyEvent,
   type verifyEventPaymentSchema,
   withGst,
@@ -19,13 +18,11 @@ import { eventState } from '../places/places.service';
 import { LocalEventsService } from '../local-events/local-events.service';
 import { NotifierService } from '../notifications/notifier.service';
 import { InvoiceService } from './invoice.service';
+import { OrderPaymentsService } from './order-payments.service';
 import { paymentsUnavailable, RazorpayClient, type RazorpayPayment } from './razorpay.client';
 import { SubscriptionEventsService } from './subscription-events.service';
 
 type Verify = z.output<typeof verifyEventPaymentSchema>;
-
-/** An unpaid order is reused for this long, so retrying Checkout doesn't pile up orders. */
-const REUSE_ORDER_MS = 30 * 60_000;
 
 const notFound = () => new AppError(ErrorCode.NOT_FOUND, 'Event not found.', HttpStatus.NOT_FOUND);
 const invalid = () =>
@@ -36,15 +33,12 @@ const invalid = () =>
   );
 
 /**
- * Paying for an event post (U-31, rule 11). The server sets the amount (the
- * admin's event price + GST) and creates a Razorpay one-time order; Checkout
- * pays it; the signature is checked and the payment read back from Razorpay,
- * never trusting the browser. The `payment.captured` / `order.paid` webhook
- * does the same if the browser never comes back. Settling locks the payment
- * row, so it happens once: the payment is marked paid with its GST invoice,
- * and the event goes live if it still can (a draft, not ended, poster's
- * account active and allowed to post). If it can't, the money is refunded
- * automatically.
+ * Paying for an event post (U-31, rule 11) through a one-time Razorpay order
+ * (`OrderPaymentsService`: the amount is the admin's event price + GST, read
+ * now; signature checked, payment read back, settled once under a row lock,
+ * by verify or the webhook). When paid, the event goes live if it still can
+ * (a draft, not ended, poster's account active and allowed to post). If it
+ * can't, the money is refunded automatically.
  */
 @Injectable()
 export class EventPaymentsService {
@@ -53,6 +47,7 @@ export class EventPaymentsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly razorpay: RazorpayClient,
+    private readonly orders: OrderPaymentsService,
     private readonly settings: SettingsService,
     private readonly invoices: InvoiceService,
     private readonly subscriptionEvents: SubscriptionEventsService,
@@ -72,9 +67,6 @@ export class EventPaymentsService {
   }
 
   async checkout(userId: string, eventId: string, now = new Date()): Promise<EventCheckout> {
-    if (!this.razorpay.enabled) {
-      throw paymentsUnavailable("Online payment isn't available yet, so events can't be posted.");
-    }
     const event = await this.prisma.localEvent.findFirst({
       where: { id: eventId, userId },
       select: { id: true, title: true, status: true, endsAt: true },
@@ -94,103 +86,42 @@ export class EventPaymentsService {
     await this.events.assertDates(event.endsAt, now);
     const { eventPrice } = await this.settings.get();
     if (eventPrice <= 0) throw paymentsUnavailable("Posting events isn't open yet.");
-    const amount = withGst(eventPrice);
-    const description = `Event post: ${event.title}`;
-
-    const open = await this.prisma.payment.findFirst({
-      where: {
-        eventId,
-        userId,
-        purpose: 'event',
-        status: 'created',
-        amount,
-        razorpayOrderId: { not: null },
-        createdAt: { gt: new Date(now.getTime() - REUSE_ORDER_MS) },
-      },
-      orderBy: { createdAt: 'desc' },
-      select: { id: true, razorpayOrderId: true },
-    });
-    if (open?.razorpayOrderId) {
-      return this.ticket(open.id, open.razorpayOrderId, amount, description);
+    // Last, so a wrong event or a blocked poster gets its own answer first (TEST-14).
+    if (!this.razorpay.enabled) {
+      throw paymentsUnavailable("Online payment isn't available yet, so events can't be posted.");
     }
-
-    const payment = await this.prisma.payment.create({
-      data: {
-        userId,
-        eventId,
-        purpose: 'event',
-        amount,
-        gstAmount: gstIncluded(amount),
-        status: 'created',
+    return this.orders.open(
+      'event',
+      {
+        amount: withGst(eventPrice),
+        description: `Event post: ${event.title}`,
+        fields: { userId, eventId },
+        notes: { eventId, userId },
       },
-      select: { id: true },
-    });
-    try {
-      const order = await this.razorpay.createOrder({
-        amount,
-        receipt: payment.id,
-        notes: { kind: 'event', paymentId: payment.id, eventId, userId },
-      });
-      await this.prisma.payment.update({
-        where: { id: payment.id },
-        data: { razorpayOrderId: order.id },
-      });
-      return this.ticket(payment.id, order.id, amount, description);
-    } catch (error) {
-      await this.prisma.payment.update({
-        where: { id: payment.id },
-        data: { status: 'failed', failureReason: 'The payment order could not be created.' },
-      });
-      throw error;
-    }
+      now,
+    );
   }
 
   /** Checkout finished in the browser (U-31). */
   async verify(userId: string, eventId: string, input: Verify): Promise<MyEvent> {
-    if (!this.razorpay.enabled) throw paymentsUnavailable();
-    if (
-      !this.razorpay.verifyOrderCheckout(
-        input.razorpayOrderId,
-        input.razorpayPaymentId,
-        input.razorpaySignature,
-      )
-    ) {
-      throw invalid();
-    }
-    const payment = await this.prisma.payment.findFirst({
-      where: { razorpayOrderId: input.razorpayOrderId, userId, eventId, purpose: 'event' },
-      select: { id: true },
-    });
-    if (!payment) throw notFound();
-    const remote = await this.razorpay.fetchPayment(input.razorpayPaymentId);
-    if (remote.order_id !== input.razorpayOrderId) throw invalid();
-    // "authorized" is captured by Razorpay shortly; the webhook then settles it.
-    if (remote.status === 'captured') await this.settle(payment.id, remote);
+    await this.orders.verify(
+      'event',
+      input,
+      { userId, eventId },
+      (id, remote) => this.settle(id, remote),
+      { invalid, notFound },
+    );
     return this.events.get(userId, eventId);
   }
 
   /** Webhook payment.captured / order.paid. False when it isn't an event order. */
-  async onCaptured(remote: RazorpayPayment): Promise<boolean> {
-    const payment = await this.byOrder(remote.order_id);
-    if (!payment) return false;
-    if (remote.status === 'captured') await this.settle(payment.id, remote);
-    return true;
+  onCaptured(remote: RazorpayPayment): Promise<boolean> {
+    return this.orders.onCaptured('event', remote, (id, r) => this.settle(id, r));
   }
 
   /** Webhook payment.failed. False when it isn't an event order. */
-  async onFailed(remote: RazorpayPayment): Promise<boolean> {
-    const payment = await this.byOrder(remote.order_id);
-    if (!payment) return false;
-    // Only a still-open payment: a retry on the same order may have succeeded already.
-    await this.prisma.payment.updateMany({
-      where: { id: payment.id, status: 'created' },
-      data: {
-        status: 'failed',
-        method: remote.method,
-        failureReason: remote.error_description ?? 'Payment failed',
-      },
-    });
-    return true;
+  onFailed(remote: RazorpayPayment): Promise<boolean> {
+    return this.orders.onFailed('event', remote);
   }
 
   /**
@@ -198,21 +129,10 @@ export class EventPaymentsService {
    * otherwise refunds it. Safe to call again (verify and the webhook both do).
    */
   async settle(paymentId: string, remote: RazorpayPayment, now = new Date()): Promise<void> {
-    const outcome = await this.prisma.$transaction(async (tx) => {
-      // Row lock: a parallel verify/webhook waits here, then sees it paid.
-      const [row] = await tx.$queryRaw<
-        { status: string; amount: number; event_id: string | null; user_id: string | null }[]
-      >`SELECT status::text AS status, amount, event_id, user_id
-        FROM payments WHERE id = ${paymentId}::uuid FOR UPDATE`;
-      if (!row || (row.status !== 'created' && row.status !== 'failed')) return null;
-      if (remote.amount !== row.amount) {
-        throw new Error(
-          `Event payment ${paymentId}: paid ${remote.amount}, expected ${row.amount}`,
-        );
-      }
-      const event = row.event_id
+    const outcome = await this.orders.settle(paymentId, remote, async (tx, row) => {
+      const event = row.eventId
         ? await tx.localEvent.findUnique({
-            where: { id: row.event_id },
+            where: { id: row.eventId },
             select: {
               id: true,
               title: true,
@@ -222,20 +142,6 @@ export class EventPaymentsService {
             },
           })
         : null;
-      const paidAt = new Date(remote.created_at * 1000);
-      await tx.payment.update({
-        where: { id: paymentId },
-        data: {
-          status: 'paid',
-          razorpayPaymentId: remote.id,
-          method: remote.method,
-          paidAt,
-          failureReason: null,
-          placeOfSupply: event ? await eventState(tx, event.id) : null,
-          buyerName: await posterName(tx, row.user_id),
-          invoiceNumber: await this.invoices.nextNumber(tx, paidAt),
-        },
-      });
       let live = false;
       if (
         event &&
@@ -250,7 +156,18 @@ export class EventPaymentsService {
         });
         live = count > 0;
       }
-      return { live, title: event?.title ?? null, eventId: event?.id ?? null, userId: row.user_id };
+      return {
+        buyer: {
+          buyerName: await posterName(tx, row.userId),
+          placeOfSupply: event ? await eventState(tx, event.id) : null,
+        },
+        result: {
+          live,
+          title: event?.title ?? null,
+          eventId: event?.id ?? null,
+          userId: row.userId,
+        },
+      };
     });
     if (!outcome) return;
 
@@ -300,30 +217,6 @@ export class EventPaymentsService {
         `Event payment ${paymentId} (${remote.id}) needs a manual refund: the event could not go live and the automatic refund failed.`,
       );
     }
-  }
-
-  private byOrder(orderId: string | null | undefined) {
-    if (!orderId) return Promise.resolve(null);
-    return this.prisma.payment.findFirst({
-      where: { razorpayOrderId: orderId, purpose: 'event' },
-      select: { id: true },
-    });
-  }
-
-  private ticket(
-    paymentId: string,
-    orderId: string,
-    amount: number,
-    description: string,
-  ): EventCheckout {
-    return {
-      paymentId,
-      razorpayOrderId: orderId,
-      keyId: this.razorpay.keyId!,
-      amount,
-      currency: 'INR',
-      description,
-    };
   }
 }
 
