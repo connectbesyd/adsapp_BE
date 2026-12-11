@@ -57,15 +57,18 @@ export class OffersController {
 
   @Post()
   @ApiOperation({
-    summary: 'Create an offer (as a draft). Needs a paid plan',
+    summary: 'Create an offer or a coupon-only post (as a draft). Needs a paid plan',
     description:
-      "Needs 1 to 3 photos: upload each with POST /shop/catalog/uploads (kind poster) and send the keys in `images`, cover first. A draft doesn't count against the plan's live offers; publishing does.",
+      "kind offer (default): needs 1 to 3 photos: upload each with POST /shop/catalog/uploads (kind poster) and send the keys in `images`, cover first. A draft doesn't count against the plan's live offers; publishing does. kind coupon: no photos, needs a package with coupons; then PUT /shop/offers/:id/coupon sets how many, and publishing takes a coupon slot only.",
   })
   @ApiCreatedResponse({ type: OwnerOfferDto })
   @ApiUnprocessableEntityResponse({
     description: 'OFFER_IMAGE_REQUIRED: no photo; MEDIA_INVALID: a key not uploaded for this shop',
   })
-  @ApiForbiddenResponse({ description: 'PLAN_LIMIT_REACHED { resource: offer, limit: 0 } on Free' })
+  @ApiForbiddenResponse({
+    description:
+      'PLAN_LIMIT_REACHED { resource: offer | coupon, limit: 0 } when the package has none',
+  })
   create(@CurrentShop() shop: ShopAccessContext, @Body() body: OfferInputDto): Promise<OwnerOffer> {
     return this.offers.create(shop.shopId, body);
   }
@@ -91,8 +94,9 @@ export class OffersController {
   @ApiOperation({
     summary: 'Publish (draft or paused → active)',
     description:
-      "Takes one of the package's live-offer slots (Package.maxOffers, set by the admin per package; defaults 5-post 5, Basic 10, Premium 80). Live = published and not past its end date; drafts, paused and ended offers don't count.",
+      "Takes one of the package's live-offer slots (Package.maxOffers, set by the admin per package; defaults 5-post 5, Basic 10, Premium 80). Live = published and not past its end date; drafts, paused and ended offers don't count. A coupon-only post takes no offer slot: it needs its coupon on (COUPON_REQUIRED) and a coupon slot.",
   })
+  @ApiUnprocessableEntityResponse({ description: 'OFFER_IMAGE_REQUIRED or COUPON_REQUIRED' })
   @ApiOkResponse({ type: OwnerOfferDto })
   @ApiForbiddenResponse({ description: 'PLAN_LIMIT_REACHED { resource: offer | coupon, limit }' })
   publish(

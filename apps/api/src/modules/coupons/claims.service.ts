@@ -28,6 +28,8 @@ const walletInclude = {
       offer: {
         select: {
           id: true,
+          kind: true,
+          couponDesign: true,
           title: true,
           discountType: true,
           discountValue: true,
@@ -221,6 +223,8 @@ export class ClaimsService {
       redeemedAt: row.redeemedAt?.toISOString() ?? null,
       offer: {
         id: offer.id,
+        kind: offer.kind,
+        couponDesign: offer.couponDesign,
         title: offer.title,
         discountLabel: discountLabel(offer),
         terms: offer.terms,

@@ -1,3 +1,4 @@
+import type { CouponDesign } from '@adsapp/shared';
 import { Prisma } from '../../generated/prisma/client';
 import type { FeedRankSettings } from './browse-ranking';
 
@@ -74,6 +75,10 @@ export interface Filters {
   q?: string;
   /** Only shops open now (U-07), filtered here before the candidate cut (audit PA-24). */
   openNow?: boolean;
+  /** Only shops taking token bookings now (`TAKES_APPOINTMENTS`). */
+  appointments?: boolean;
+  /** Only shops taking delivery orders now (`DELIVERS`). */
+  delivery?: boolean;
 }
 
 export interface ShopColumns {
@@ -95,6 +100,8 @@ export interface ShopColumns {
 
 export interface OfferRow extends ShopColumns {
   offer_id: string;
+  kind: 'offer' | 'coupon';
+  coupon_design: CouponDesign;
   title: string;
   images: string[] | null;
   like_count: number;
@@ -117,6 +124,8 @@ export interface ShopRow extends ShopColumns {
   went_live_at: Date | null;
   live_offers: number;
   live_coupons: number;
+  takes_appointments: boolean;
+  delivers: boolean;
 }
 
 export const point = (p: Point) =>
@@ -138,6 +147,17 @@ const PRIORITY = Prisma.sql`COALESCE((SELECT pk.priority_ranking FROM packages p
 const LIVE_OFFER = Prisma.sql`o.status = 'active' AND o.valid_from <= now() AND o.valid_to > now()`;
 
 /**
+ * A post of table alias `a` worth showing: an offer post always; a
+ * coupon-only post only while its coupon can be claimed (it has nothing else
+ * to show). `LIVE_OFFER`-style checks still apply on top.
+ */
+export function postShown(a: string): Prisma.Sql {
+  const t = Prisma.raw(a);
+  return Prisma.sql`(${t}.kind = 'offer' OR EXISTS (SELECT 1 FROM coupons pc WHERE pc.offer_id = ${t}.id
+    AND pc.is_active AND pc.expires_at > now() AND pc.claimed_count < pc.total_limit))`;
+}
+
+/**
  * Live shops in the circle, plus category, open-now and search filters.
  * Open now uses `shop_open_at` (migration 20261210120000, the same rule as
  * `isOpenAt`), so in a dense area at night the 1,000 candidates are open
@@ -146,6 +166,20 @@ const LIVE_OFFER = Prisma.sql`o.status = 'active' AND o.valid_from <= now() AND 
  * (shops list) any live offer or visible item of the shop (U-07). Item names
  * count only for shops that take orders, since only their items are public.
  */
+/**
+ * The shop takes token bookings: the same rule as `appointmentsAccess` (shop
+ * live is checked by the caller): Appointments paid, bookings switched on and
+ * at least one session in the weekly schedule.
+ */
+const TAKES_APPOINTMENTS = Prisma.sql`(s.appointments_until > now() AND EXISTS (
+  SELECT 1 FROM appointment_settings a WHERE a.shop_id = s.id AND a.enabled
+    AND jsonb_typeof(a.schedule) = 'object'
+    AND EXISTS (SELECT 1 FROM jsonb_each(a.schedule) d
+                WHERE jsonb_typeof(d.value) = 'array' AND jsonb_array_length(d.value) > 0)))`;
+
+/** The shop takes delivery orders: `shopTakesOrders` (Delivery paid and switched on). */
+const DELIVERS = Prisma.sql`(s.delivery_addon_until > now() AND s.delivery_enabled)`;
+
 function shopFilters(p: Point, radiusM: number, f: Filters, scope: 'offer' | 'shop'): Prisma.Sql {
   const pattern = f.q ? `%${escapeLike(f.q)}%` : null;
   const search = !pattern
@@ -156,7 +190,8 @@ function shopFilters(p: Point, radiusM: number, f: Filters, scope: 'offer' | 'sh
                      WHERE oi.offer_id = o.id AND NOT i.is_hidden AND i.name ILIKE ${pattern})))`
       : Prisma.sql`AND (s.name ILIKE ${pattern}
           OR EXISTS (SELECT 1 FROM offers so WHERE so.shop_id = s.id AND so.status = 'active'
-                     AND so.valid_from <= now() AND so.valid_to > now() AND so.title ILIKE ${pattern})
+                     AND so.valid_from <= now() AND so.valid_to > now() AND so.title ILIKE ${pattern}
+                     AND ${postShown('so')})
           OR (${ITEMS_SHOWN} AND EXISTS (SELECT 1 FROM items i WHERE i.shop_id = s.id
                      AND NOT i.is_hidden AND i.name ILIKE ${pattern})))`;
   return Prisma.sql`
@@ -164,6 +199,8 @@ function shopFilters(p: Point, radiusM: number, f: Filters, scope: 'offer' | 'sh
     AND ST_DWithin(s.location, ${point(p)}, ${radiusM})
     ${f.category ? Prisma.sql`AND cat.slug = ${f.category}` : Prisma.empty}
     ${f.openNow ? Prisma.sql`AND shop_open_at(s.timings, now())` : Prisma.empty}
+    ${f.appointments ? Prisma.sql`AND ${TAKES_APPOINTMENTS}` : Prisma.empty}
+    ${f.delivery ? Prisma.sql`AND ${DELIVERS}` : Prisma.empty}
     ${search}`;
 }
 
@@ -174,7 +211,10 @@ const shopColumns = (p: Point) => Prisma.sql`
   ST_Y(s.location::geometry) AS lat, ST_X(s.location::geometry) AS lng,
   ST_Distance(s.location, ${point(p)}) AS distance_m`;
 
-/** Live offers of live shops in the circle (U-05). */
+/**
+ * Live offers of live shops in the circle (U-05). Coupon-only posts show only
+ * while their coupon can be claimed, so they are never in `type=offers`.
+ */
 export function feedQuery(
   p: Point,
   radiusM: number,
@@ -195,7 +235,8 @@ export function feedQuery(
       LEFT JOIN categories cat ON cat.id = s.category_id
       LEFT JOIN coupons c ON c.offer_id = o.id
       LEFT JOIN packages pk ON pk.id = s.package_id
-      WHERE ${LIVE_OFFER} AND ${shopFilters(p, radiusM, f, 'offer')} ${typeFilter}`,
+      WHERE ${LIVE_OFFER} AND (o.kind = 'offer' OR (c.id IS NOT NULL AND ${LIVE_COUPON}))
+        AND ${shopFilters(p, radiusM, f, 'offer')} ${typeFilter}`,
     order,
     {
       distance: Prisma.sql`ST_Distance(s.location, ${point(p)})`,
@@ -208,7 +249,7 @@ export function feedQuery(
   return Prisma.sql`
     WITH ranked AS (${ranked})
     SELECT ${shopColumns(p)},
-      o.id AS offer_id, o.title, o.images, o.like_count, o.discount_type::text AS discount_type,
+      o.id AS offer_id, o.kind::text AS kind, o.coupon_design::text AS coupon_design, o.title, o.images, o.like_count, o.discount_type::text AS discount_type,
       o.discount_value, o.buy_qty, o.get_qty, o.valid_to, o.published_at,
       GREATEST(o.valid_from, COALESCE(o.published_at, o.valid_from)) AS live_at,
       CASE WHEN c.id IS NOT NULL AND ${LIVE_COUPON} THEN c.id END AS coupon_id,
@@ -221,7 +262,10 @@ export function feedQuery(
     LEFT JOIN coupons c ON c.offer_id = o.id`;
 }
 
-/** Live shops in the circle with their live offer and coupon counts (U-06). */
+/**
+ * Live shops in the circle with their live offer and coupon counts (U-06).
+ * Live offers = offer posts; live coupons = claimable coupons of any post.
+ */
 export function shopsQuery(
   p: Point,
   radiusM: number,
@@ -235,11 +279,12 @@ export function shopsQuery(
   // The counts are worked out only for the shops that make the list.
   return Prisma.sql`
     SELECT t.*,
-      (SELECT count(*)::int FROM offers o WHERE o.shop_id = t.shop_id AND ${LIVE_OFFER}) AS live_offers,
+      (SELECT count(*)::int FROM offers o WHERE o.shop_id = t.shop_id AND o.kind = 'offer' AND ${LIVE_OFFER}) AS live_offers,
       (SELECT count(*)::int FROM offers o JOIN coupons c ON c.offer_id = o.id
         WHERE o.shop_id = t.shop_id AND ${LIVE_OFFER} AND ${LIVE_COUPON}) AS live_coupons
     FROM (
-      SELECT ${shopColumns(p)}, s.signboard_photo, s.follower_count, s.went_live_at
+      SELECT ${shopColumns(p)}, s.signboard_photo, s.follower_count, s.went_live_at,
+        ${TAKES_APPOINTMENTS} AS takes_appointments, ${DELIVERS} AS delivers
       FROM shops s
       LEFT JOIN categories cat ON cat.id = s.category_id
       WHERE ${shopFilters(p, radiusM, f, 'shop')}
@@ -286,7 +331,7 @@ export function bannersQuery(p: Point, radiusM: number, reachM: number): Prisma.
     LEFT JOIN offers o ON o.id = b.offer_id
     WHERE b.status = 'active' AND b.starts_at <= now() AND b.ends_at > now()
       AND s.status = 'live' AND s.plan_code = 'premium' AND pk.max_banners > 0
-      AND (b.offer_id IS NULL OR (${LIVE_OFFER}))
+      AND (b.offer_id IS NULL OR (${LIVE_OFFER} AND ${postShown('o')}))
       AND s.location IS NOT NULL
       AND ST_DWithin(s.location, ${point(p)}, ${reachM + radiusM})
     ORDER BY b.sort_order, b.created_at

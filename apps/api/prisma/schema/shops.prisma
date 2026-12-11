@@ -186,6 +186,26 @@ enum DiscountType {
   @@map("discount_type")
 }
 
+/// An offer post (photos + optional coupon), or a coupon-only post: no photos,
+/// the app draws the coupon card, and it shows only while its coupon can be claimed.
+enum OfferKind {
+  offer
+  coupon
+
+  @@map("offer_kind")
+}
+
+/// How the app draws the coupon (5 templates in the web app); the owner picks one.
+enum CouponDesign {
+  classic
+  festive
+  paper
+  gold
+  neon
+
+  @@map("coupon_design")
+}
+
 enum OfferStatus {
   draft
   active
@@ -201,6 +221,12 @@ enum OfferStatus {
 model Offer {
   id            String       @id @default(uuid(7)) @db.Uuid
   shopId        String       @map("shop_id") @db.Uuid
+  /// `coupon` = a coupon-only post (no photos; DB check offers_coupon_no_images_chk).
+  /// It takes a coupon slot, never an offer slot.
+  kind          OfferKind    @default(offer)
+  /// The coupon card template the owner picked (coupon-only posts, and the
+  /// scratch card of an offer's coupon). Cosmetic: can change after a claim.
+  couponDesign  CouponDesign @default(classic) @map("coupon_design")
   title         String
   /// 1 to 3 photo keys in display order; the first is the cover (S-08). The
   /// API requires at least one; the DB checks at most 3 (offers_images_max_chk),

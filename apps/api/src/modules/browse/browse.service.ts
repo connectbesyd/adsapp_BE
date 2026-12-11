@@ -123,12 +123,25 @@ export class BrowseService {
 
   async shops(q: BrowseQuery): Promise<ShopPage> {
     const p = roundPoint(q.lat, q.lng);
-    const filters = { category: q.category, q: q.q?.toLowerCase(), openNow: q.openNow };
+    const filters = {
+      category: q.category,
+      q: q.q?.toLowerCase(),
+      openNow: q.openNow,
+      appointments: q.appointments,
+      delivery: q.delivery,
+    };
     return this.cache.nearbyPage(
       'shops',
       p,
       q.radiusKm,
-      { category: filters.category, q: filters.q, open: q.openNow, sort: q.sort },
+      {
+        category: filters.category,
+        q: filters.q,
+        open: q.openNow,
+        appts: q.appointments,
+        delivery: q.delivery,
+        sort: q.sort,
+      },
       q.page,
       async () => {
         const rows = await this.prisma.$queryRaw<ShopRow[]>(
@@ -190,6 +203,8 @@ export class BrowseService {
     return {
       offer: {
         id: r.offer_id,
+        kind: r.kind,
+        couponDesign: r.coupon_design,
         title: r.title,
         poster: this.media(r.images?.[0] ?? null),
         images: (r.images ?? []).map((k) => this.media(k)!),
@@ -223,6 +238,8 @@ export class BrowseService {
       signboardPhoto: this.media(r.signboard_photo),
       liveOffers: r.live_offers,
       liveCoupons: r.live_coupons,
+      takesAppointments: r.takes_appointments === true,
+      delivers: r.delivers === true,
       followerCount: r.follower_count,
     };
   }

@@ -102,6 +102,8 @@ export const ErrorCode = {
   BANNER_STATE_INVALID: 'BANNER_STATE_INVALID',
   /** An offer needs at least one photo (S-08): on create, on every edit and before publishing. */
   OFFER_IMAGE_REQUIRED: 'OFFER_IMAGE_REQUIRED',
+  /** A coupon-only post can't be published without a coupon that is switched on and not expired. */
+  COUPON_REQUIRED: 'COUPON_REQUIRED',
   /** An event needs 1 to 3 photos (U-31). */
   EVENT_IMAGE_REQUIRED: 'EVENT_IMAGE_REQUIRED',
   /** The event is paid for: its date, time and place can't change (U-32). details: { fields } */

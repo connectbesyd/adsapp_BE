@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { DiscountType } from './catalog.js';
+import { COUPON_DESIGNS, DiscountType, OfferKind } from './catalog.js';
 import { publicDeliverySchema } from './delivery.js';
 import { placeRefSchema } from './places.js';
 import { mediaSchema, shopTimingsSchema } from './shops.js';
@@ -28,6 +28,10 @@ export const browseQuerySchema = z.object({
   /** Category slug. */
   category: z.string().trim().max(60).optional(),
   openNow: queryBool.optional(),
+  /** Only shops that take token bookings now (U-35): Appointments paid, bookings on, a session set. */
+  appointments: queryBool.optional(),
+  /** Only shops that take home-delivery orders now (Delivery paid and switched on). */
+  delivery: queryBool.optional(),
   /** Search shop names, item names and offer titles. */
   q: z.string().trim().min(2).max(60).optional(),
   sort: z.enum(['distance', 'newest']).default('distance'),
@@ -44,7 +48,7 @@ export const FEED_SORTS = ['popular', 'distance', 'newest'] as const;
 export type FeedSort = (typeof FEED_SORTS)[number];
 
 export const feedQuerySchema = browseQuerySchema.extend({
-  /** offers = offers without a claimable coupon; coupons = offers with one (U-07). */
+  /** offers = offer posts without a claimable coupon; coupons = posts with one, coupon-only posts included (U-07). */
   type: z.enum(['all', 'offers', 'coupons']).default('all'),
   sort: z.enum(FEED_SORTS).default('popular'),
 });
@@ -72,8 +76,12 @@ export type ShopSummary = z.infer<typeof shopSummarySchema>;
 
 const offerCard = z.object({
   id: z.string(),
+  /** `coupon` = a coupon-only post: no photos; the app draws the coupon card. */
+  kind: z.enum(OfferKind),
+  /** The coupon card template the owner picked; older cached items may lack it (draw `classic`). */
+  couponDesign: z.enum(COUPON_DESIGNS).optional(),
   title: z.string(),
-  /** The cover: the first of `images`. */
+  /** The cover: the first of `images`; null for a coupon-only post. */
   poster: mediaSchema.nullable(),
   /** 1 to 3 photos, swiped on the card (U-05). */
   images: z.array(mediaSchema),
@@ -113,6 +121,10 @@ export const shopCardSchema = shopSummarySchema.extend({
   liveOffers: z.number().int(),
   liveCoupons: z.number().int(),
   followerCount: z.number().int(),
+  /** Customers can book a token (optional: older cached lists don't carry it). */
+  takesAppointments: z.boolean().optional(),
+  /** Customers can order for home delivery. */
+  delivers: z.boolean().optional(),
 });
 export type ShopCard = z.infer<typeof shopCardSchema>;
 

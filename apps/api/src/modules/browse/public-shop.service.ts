@@ -33,6 +33,20 @@ const liveOfferWhere = (now: Date): Prisma.OfferWhereInput => ({
   validTo: { gt: now },
 });
 
+/** Whether a coupon can still be claimed now. */
+function couponLive(c: OfferRow['coupon'], now: Date): boolean {
+  return !!c && c.isActive && c.expiresAt > now && c.claimedCount < c.totalLimit;
+}
+
+/**
+ * An offer post always shows; a coupon-only post only while its coupon can be
+ * claimed, or to someone who already claimed it (so they can open it again).
+ */
+function postShown(o: OfferRow, now: Date, claimed: Set<string>): boolean {
+  if (o.kind === 'offer') return true;
+  return couponLive(o.coupon, now) || (!!o.coupon && claimed.has(o.coupon.id));
+}
+
 const offerInclude = {
   coupon: true,
   items: { select: { item: { select: { id: true, name: true, isHidden: true } } } },
@@ -119,9 +133,9 @@ export class PublicShopService {
         },
         now,
       ).open,
-      offers: shop.offers.map((o) =>
-        this.offer(o, now, userId ? claimed : null, liked, itemsShown),
-      ),
+      offers: shop.offers
+        .filter((o) => postShown(o, now, claimed))
+        .map((o) => this.offer(o, now, userId ? claimed : null, liked, itemsShown)),
       items: firstItems.items,
       itemsHasMore: firstItems.hasMore,
       events,
@@ -228,6 +242,9 @@ export class PublicShopService {
       this.claimedCoupons(userId, [offer]),
       this.likedOffers(userId, [offer]),
     ]);
+    if (!postShown(offer, now, claimed)) {
+      throw notFound('This coupon has ended or is not available.');
+    }
     return {
       ...this.offer(offer, now, userId ? claimed : null, liked, itemsShown),
       shop: {
@@ -250,9 +267,11 @@ export class PublicShopService {
     itemsShown: boolean,
   ): PublicOffer {
     const c = o.coupon;
-    const couponLive = c && c.isActive && c.expiresAt > now && c.claimedCount < c.totalLimit;
+    const live = couponLive(c, now);
     return {
       id: o.id,
+      kind: o.kind,
+      couponDesign: o.couponDesign,
       title: o.title,
       poster: this.media(o.images?.[0] ?? null),
       images: (o.images ?? []).map((k) => this.media(k)!),
@@ -268,7 +287,7 @@ export class PublicShopService {
         .filter((i) => !i.item.isHidden)
         .map(({ item }) => ({ id: item.id, name: item.name })),
       coupon:
-        c && (couponLive || claimed?.has(c.id))
+        c && (live || claimed?.has(c.id))
           ? {
               id: c.id,
               remaining: Math.max(0, c.totalLimit - c.claimedCount),

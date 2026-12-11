@@ -59,6 +59,8 @@ export function toOwnerOffer(row: OwnerOfferRow, url: Url, now = new Date()): Ow
   const c = row.coupon;
   return {
     id: row.id,
+    kind: row.kind,
+    couponDesign: row.couponDesign,
     title: row.title,
     poster: media(row.images?.[0] ?? null, url),
     images: (row.images ?? []).map((k) => url(k)),

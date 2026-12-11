@@ -11,6 +11,8 @@ const day = 86_400_000;
 const now = Date.now();
 const photo = 'shops/s1/poster/0195a1b2-0000-7000-8000-0000000000aa.jpg';
 const input = {
+  kind: 'offer' as 'offer' | 'coupon',
+  couponDesign: 'classic' as 'classic' | 'festive' | 'paper' | 'gold' | 'neon',
   title: 'Diwali sale',
   images: [photo],
   discountType: 'percent' as const,
@@ -37,7 +39,11 @@ describe('OffersService (S-08, S-09)', () => {
     $queryRaw: jest.fn(),
   };
   const prisma = { ...db, $transaction: jest.fn((fn: (tx: typeof db) => unknown) => fn(db)) };
-  const limits = { assertCanAdd: jest.fn(), assertOffersAllowed: jest.fn() };
+  const limits = {
+    assertCanAdd: jest.fn(),
+    assertOffersAllowed: jest.fn(),
+    assertCouponsAllowed: jest.fn(),
+  };
   const notifier = { announceOffer: jest.fn() };
   const service = new OffersService(
     prisma as unknown as PrismaService,
@@ -261,6 +267,65 @@ describe('OffersService (S-08, S-09)', () => {
     await expect(errorCode(service.replace('s1', 'o1', input))).resolves.toBe(
       ErrorCode.OFFER_STATE_INVALID,
     );
+  });
+
+  describe('coupon-only posts (decided 10 Dec 2026)', () => {
+    const couponInput = { ...input, kind: 'coupon' as const, images: [] };
+
+    it('saves without photos and needs a package with coupons, not offers', async () => {
+      db.offer.create.mockResolvedValue(row({ kind: 'coupon', images: [] }));
+      const view = await service.create('s1', couponInput);
+      expect(view.kind).toBe('coupon');
+      expect(view.poster).toBeNull();
+      expect(limits.assertCouponsAllowed).toHaveBeenCalledWith(db, 's1');
+      expect(limits.assertOffersAllowed).not.toHaveBeenCalled();
+      const [created] = db.offer.create.mock.calls[0] as unknown as [
+        { data: { kind: string; images: string[] } },
+      ];
+      expect(created.data).toMatchObject({ kind: 'coupon', images: [] });
+    });
+
+    it('keeps the picked design, and it can change even after a claim (cosmetic)', async () => {
+      db.offer.create.mockResolvedValue(row({ kind: 'coupon', images: [], couponDesign: 'gold' }));
+      const view = await service.create('s1', { ...couponInput, couponDesign: 'gold' });
+      expect(view.couponDesign).toBe('gold');
+      const [created] = db.offer.create.mock.calls[0] as unknown as [
+        { data: { couponDesign: string } },
+      ];
+      expect(created.data.couponDesign).toBe('gold');
+
+      offer = row({ kind: 'coupon', images: [], status: 'active', coupon: coupon() });
+      await service.replace('s1', 'o1', { ...couponInput, couponDesign: 'neon' });
+      expect(db.offer.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ couponDesign: 'neon' }) as unknown,
+        }),
+      );
+    });
+
+    it("can't change kind on edit", async () => {
+      offer = row({ kind: 'coupon', images: [] });
+      await expect(errorCode(service.replace('s1', 'o1', input))).resolves.toBe(
+        ErrorCode.VALIDATION_FAILED,
+      );
+      expect(db.offer.update).not.toHaveBeenCalled();
+    });
+
+    it("isn't published without its coupon switched on (COUPON_REQUIRED)", async () => {
+      offer = row({ kind: 'coupon', images: [] });
+      await expect(errorCode(service.publish('s1', 'o1'))).resolves.toBe(ErrorCode.COUPON_REQUIRED);
+      offer = row({ kind: 'coupon', images: [], coupon: coupon({ isActive: false }) });
+      await expect(errorCode(service.publish('s1', 'o1'))).resolves.toBe(ErrorCode.COUPON_REQUIRED);
+      expect(db.offer.update).not.toHaveBeenCalled();
+    });
+
+    it('takes a coupon slot only, never an offer slot, and followers hear about it', async () => {
+      offer = row({ kind: 'coupon', images: [], coupon: coupon({ lockedAt: null }) });
+      await service.publish('s1', 'o1');
+      expect(limits.assertCanAdd).toHaveBeenCalledTimes(1);
+      expect(limits.assertCanAdd).toHaveBeenCalledWith(db, 's1', 'coupon', { excludeId: 'c1' });
+      expect(notifier.announceOffer).toHaveBeenCalledWith('o1', 'offer', input.validFrom);
+    });
   });
 
   it("can't touch another shop's offer", async () => {

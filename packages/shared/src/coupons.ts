@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { COUPON_DESIGNS, OfferKind } from './catalog.js';
 import { mediaSchema, shopTimingsSchema } from './shops.js';
 
 /**
@@ -37,6 +38,10 @@ export const walletCouponSchema = z.object({
   redeemedAt: z.iso.datetime().nullable(),
   offer: z.object({
     id: z.string(),
+    /** `coupon` = from a coupon-only post (no poster; the app draws the card). */
+    kind: z.enum(OfferKind),
+    /** The coupon card template the owner picked. */
+    couponDesign: z.enum(COUPON_DESIGNS),
     title: z.string(),
     discountLabel: z.string(),
     terms: z.string().nullable(),

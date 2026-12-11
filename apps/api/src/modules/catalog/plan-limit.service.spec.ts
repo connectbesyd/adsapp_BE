@@ -45,6 +45,19 @@ describe('PlanLimitService (rule 4, S-05)', () => {
     }
   });
 
+  it('coupon-only posts need a package with coupons; they never take an offer slot', async () => {
+    pkg = 'starter_delivery';
+    await expect(outcome(service.assertCouponsAllowed(db, 's1'))).resolves.toMatchObject({
+      details: { resource: 'coupon', limit: 0 },
+    });
+    pkg = 'basic';
+    await expect(outcome(service.assertCouponsAllowed(db, 's1'))).resolves.toBe('ok');
+    await check('offer');
+    expect(tx.offer.count).toHaveBeenCalledWith({
+      where: expect.objectContaining({ kind: 'offer', status: 'active' }) as unknown,
+    });
+  });
+
   it('a 5-post package allows 5 live offers and no coupons', async () => {
     pkg = 'starter_delivery';
     used = 4;
@@ -144,7 +157,12 @@ describe('PlanLimitService (rule 4, S-05)', () => {
     pkg = 'premium';
     await check('offer');
     expect(tx.offer.count).toHaveBeenCalledWith({
-      where: { shopId: 's1', status: 'active', validTo: { gt: expect.any(Date) as unknown } },
+      where: {
+        shopId: 's1',
+        kind: 'offer',
+        status: 'active',
+        validTo: { gt: expect.any(Date) as unknown },
+      },
     });
     await check('coupon');
     expect(tx.coupon.count).toHaveBeenCalledWith({

@@ -62,12 +62,18 @@ export function shopVideoSlotsWhere(shopId: string) {
 }
 
 /**
- * The offers that take one of the plan's offer slots: published (`active`)
- * and not past their end date. Drafts, paused, ended and removed offers don't
+ * The offer posts that take one of the plan's offer slots: published
+ * (`active`) and not past their end date. Coupon-only posts take a coupon
+ * slot instead. Drafts, paused, ended and removed offers don't
  * count; nothing marks an expired offer `ended`, hence the date.
  */
 export function offerSlotsWhere(shopId: string, now = new Date()) {
-  return { shopId, status: 'active', validTo: { gt: now } } satisfies Prisma.OfferWhereInput;
+  return {
+    shopId,
+    kind: 'offer',
+    status: 'active',
+    validTo: { gt: now },
+  } satisfies Prisma.OfferWhereInput;
 }
 
 /**
@@ -134,6 +140,15 @@ export class PlanLimitService {
     if (!planAllowsOffers(pkg.planCode) || pkg.maxOffers === 0) {
       throw planLimitReached('offer', 0, pkg);
     }
+  }
+
+  /**
+   * Coupon-only posts need a package with coupons (Package.maxCoupons > 0).
+   * Saving a draft takes no slot: switching the coupon on and publishing do.
+   */
+  async assertCouponsAllowed(db: Tx, shopId: string): Promise<void> {
+    const pkg = await this.limits(db, shopId);
+    if (pkg.maxCoupons === 0) throw planLimitReached('coupon', 0, pkg);
   }
 
   /** The shop's package: its limits and flags (A-09). */

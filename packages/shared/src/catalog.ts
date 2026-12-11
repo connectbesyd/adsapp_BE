@@ -111,6 +111,27 @@ export const DiscountType = {
 } as const;
 export type DiscountType = (typeof DiscountType)[keyof typeof DiscountType];
 
+/**
+ * `offer` = an offer post with 1 to 3 photos and an optional coupon (S-08, S-09).
+ * `coupon` = a coupon-only post (decided 10 Dec 2026): no photos (the app draws
+ * the coupon card), takes a coupon slot of the package and never an offer
+ * slot, and shows only while its coupon can be claimed. The kind is set on
+ * create and never changes.
+ */
+export const OfferKind = {
+  OFFER: 'offer',
+  COUPON: 'coupon',
+} as const;
+export type OfferKind = (typeof OfferKind)[keyof typeof OfferKind];
+
+/**
+ * Coupon card templates the web app draws (decided 11 Dec 2026). The owner
+ * picks one; it shows on a coupon-only post and on the scratch card of any
+ * coupon. Cosmetic, so it can change even after the first claim.
+ */
+export const COUPON_DESIGNS = ['classic', 'festive', 'paper', 'gold', 'neon'] as const;
+export type CouponDesign = (typeof COUPON_DESIGNS)[number];
+
 /** Photos per offer post (S-08): at least one, at most three; the first is the cover. */
 export const OFFER_PHOTOS = { MIN: 1, MAX: 3 } as const;
 
@@ -127,9 +148,13 @@ export const postPhotosSchema = z
 /** Body of POST /shop/offers and PUT /shop/offers/:id. */
 export const offerInputSchema = z
   .object({
+    /** Set on create; an edit must send the post's own kind. */
+    kind: z.enum(OfferKind).default('offer'),
+    /** The coupon card template (COUPON_DESIGNS). */
+    couponDesign: z.enum(COUPON_DESIGNS).default('classic'),
     title: z.string().trim().min(3).max(100),
-    /** 1 to 3 photos (S-08); an offer can't be saved without one. */
-    images: postPhotosSchema,
+    /** Offer: 1 to 3 photos (S-08), it can't be saved without one. Coupon-only: none. */
+    images: postPhotosSchema.default([]),
     discountType: z.enum(DiscountType),
     /** percent: 1–100; flat: paise off. Not used for buy-X-get-Y or free item. */
     discountValue: z.number().int().positive().nullish(),
@@ -156,6 +181,9 @@ export const offerInputSchema = z
     }
     if (o.discountType === 'buy_x_get_y' && (o.buyQty == null || o.getQty == null)) {
       need('buyQty', 'Enter how many to buy and how many free');
+    }
+    if (o.kind === 'coupon' && o.images.length > 0) {
+      need('images', 'A coupon has no photos: the app designs the coupon card');
     }
     if (o.validTo <= o.validFrom) need('validTo', 'The end must be after the start');
     if (o.validTo.getTime() - o.validFrom.getTime() > 366 * 86_400_000) {
@@ -201,6 +229,9 @@ export type CouponSummary = z.infer<typeof couponSummarySchema>;
 
 export const ownerOfferSchema = z.object({
   id: z.string(),
+  /** `coupon` = a coupon-only post: no photos, takes a coupon slot only. */
+  kind: z.enum(OfferKind),
+  couponDesign: z.enum(COUPON_DESIGNS),
   title: z.string(),
   /** The cover: the first of `images` (kept for older clients). */
   poster: mediaSchema.nullable(),
