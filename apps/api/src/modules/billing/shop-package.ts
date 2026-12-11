@@ -26,6 +26,7 @@ export const shopPackageSelect = {
   maxBanners: true,
   maxStaff: true,
   maxShopVideos: true,
+  maxAppointmentQueues: true,
   priorityRanking: true,
   notifyFollowers: true,
   allInsights: true,

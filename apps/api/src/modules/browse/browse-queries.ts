@@ -169,13 +169,17 @@ export function postShown(a: string): Prisma.Sql {
 /**
  * The shop takes token bookings: the same rule as `appointmentsAccess` (shop
  * live is checked by the caller): Appointments paid, bookings switched on and
- * at least one session in the weekly schedule.
+ * a bookable queue (on, within the package limit, not deleted) with at least
+ * one session in its weekly schedule.
  */
-const TAKES_APPOINTMENTS = Prisma.sql`(s.appointments_until > now() AND EXISTS (
-  SELECT 1 FROM appointment_settings a WHERE a.shop_id = s.id AND a.enabled
-    AND jsonb_typeof(a.schedule) = 'object'
-    AND EXISTS (SELECT 1 FROM jsonb_each(a.schedule) d
-                WHERE jsonb_typeof(d.value) = 'array' AND jsonb_array_length(d.value) > 0)))`;
+const TAKES_APPOINTMENTS = Prisma.sql`(s.appointments_until > now()
+  AND EXISTS (SELECT 1 FROM appointment_settings a WHERE a.shop_id = s.id AND a.enabled)
+  AND EXISTS (
+    SELECT 1 FROM appointment_queues q
+    WHERE q.shop_id = s.id AND q.active AND q.disabled_at IS NULL AND q.archived_at IS NULL
+      AND jsonb_typeof(q.schedule) = 'object'
+      AND EXISTS (SELECT 1 FROM jsonb_each(q.schedule) d
+                  WHERE jsonb_typeof(d.value) = 'array' AND jsonb_array_length(d.value) > 0)))`;
 
 /** The shop takes delivery orders: `shopTakesOrders` (Delivery paid and switched on). */
 const DELIVERS = Prisma.sql`(s.delivery_addon_until > now() AND s.delivery_enabled)`;

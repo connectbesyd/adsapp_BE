@@ -43,6 +43,7 @@ export function toPublicPackage(p: PackageRow): PublicPackage {
     maxBanners: p.maxBanners,
     maxStaff: p.maxStaff,
     maxShopVideos: p.maxShopVideos,
+    maxAppointmentQueues: p.maxAppointmentQueues,
     priorityRanking: p.priorityRanking,
     notifyFollowers: p.notifyFollowers,
     allInsights: p.allInsights,

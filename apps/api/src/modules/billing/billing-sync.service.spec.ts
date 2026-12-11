@@ -39,6 +39,7 @@ describe('BillingSyncService (S-04, S-18)', () => {
       ),
     },
     shopStaff: { findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn() },
+    appointmentQueue: { findMany: jest.fn().mockResolvedValue([]), updateMany: jest.fn() },
     activityLog: { create: jest.fn() },
   };
   const prisma = { ...db, $transaction: jest.fn((fn: (tx: typeof db) => unknown) => fn(db)) };
@@ -179,6 +180,7 @@ describe('BillingSyncService (S-04, S-18)', () => {
       }),
     );
     expect(db.shopStaff.findMany).toHaveBeenCalled(); // the new package's staff limit applies
+    expect(db.appointmentQueue.findMany).toHaveBeenCalled(); // and its appointment-queue limit
     expect(db.offer.updateMany).not.toHaveBeenCalled(); // same level: offers untouched
     expect(db.activityLog.create).toHaveBeenCalledWith(
       expect.objectContaining({

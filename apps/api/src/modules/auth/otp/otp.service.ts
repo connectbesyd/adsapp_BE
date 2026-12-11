@@ -1,5 +1,5 @@
 import { createHmac, randomInt } from 'node:crypto';
-import { HttpStatus, Inject, Injectable } from '@nestjs/common';
+import { HttpStatus, Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { ErrorCode, indiaDate, type OtpSent } from '@adsapp/shared';
 import type Redis from 'ioredis';
@@ -80,6 +80,7 @@ return { 1, max - attempts }
  */
 @Injectable()
 export class OtpService {
+  private readonly logger = new Logger(OtpService.name);
   private readonly secret: string;
   /** OTP_TEST_PHONES → OTP_TEST_CODE (never set in production; see env.schema). */
   private readonly testPhones: ReadonlySet<string>;
@@ -143,6 +144,11 @@ export class OtpService {
     // A decoy never stores the known test code.
     if (deliver && this.isTestPhone(target)) {
       await this.store(target, this.testCode);
+      // Nothing is sent to a test phone; say so in the log, like the
+      // "[WhatsApp disabled]" line real numbers get in development.
+      this.logger.warn(
+        `[OTP test phone] ${target.purpose} code for ${target.to}: ${this.testCode}`,
+      );
       return { expiresIn: OTP.TTL_SECONDS, resendIn: OTP.RESEND_WAIT_SECONDS[0] };
     }
 

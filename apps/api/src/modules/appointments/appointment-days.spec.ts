@@ -11,6 +11,7 @@ const schedule = {
 const session = {
   id: 'sess',
   shopId: 's1',
+  queueId: 'q1',
   date: new Date(`${DATE}T00:00:00Z`),
   startsAt: indiaDateTime(DATE, '09:00'),
   endsAt: indiaDateTime(DATE, '09:30'),
@@ -25,22 +26,27 @@ const session = {
 describe('issueToken (no double tokens)', () => {
   let held: { tokenNumber: number; isExtra: boolean }[];
   let row: typeof session;
+  let queueRow: { active: boolean; disabled_at: Date | null }[];
+  let sessionLock: { id: string }[];
   const tx = {
     appointmentSession: {
-      count: jest.fn().mockResolvedValue(1),
+      // The day is already saved unless a test says otherwise.
+      findMany: jest.fn().mockResolvedValue([{ date: new Date(`${DATE}T00:00:00Z`) }]),
       createMany: jest.fn(),
       findUniqueOrThrow: jest.fn(() => Promise.resolve(row)),
     },
     appointment: { findMany: jest.fn(() => Promise.resolve(held)) },
-    $queryRaw: jest.fn().mockResolvedValue([{ id: 'sess' }]),
+    // The queue row (FOR SHARE), then the session row (FOR UPDATE).
+    $queryRaw: jest.fn((sql: TemplateStringsArray) =>
+      Promise.resolve(sql.join('?').includes('appointment_queues') ? queueRow : sessionLock),
+    ),
   };
   const early = indiaDateTime(DATE, '08:00');
   const issue = (over: Partial<Parameters<typeof issueToken>[1]> = {}) =>
     issueToken(tx as unknown as Prisma.TransactionClient, {
-      shopId: 's1',
+      queue: { id: 'q1', shopId: 's1', schedule },
       date: DATE,
       sessionStart: '09:00',
-      schedule,
       now: early,
       allowExtra: false,
       shopSide: false,
@@ -53,6 +59,8 @@ describe('issueToken (no double tokens)', () => {
     jest.clearAllMocks();
     held = [];
     row = { ...session };
+    queueRow = [{ active: true, disabled_at: null }];
+    sessionLock = [{ id: 'sess' }];
   });
 
   it('locks the session row and gives the lowest free number', async () => {
@@ -61,7 +69,7 @@ describe('issueToken (no double tokens)', () => {
       { tokenNumber: 3, isExtra: false },
     ];
     const t = await issue();
-    expect(tx.$queryRaw).toHaveBeenCalled(); // SELECT … FOR UPDATE
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(2); // queue FOR SHARE, session FOR UPDATE
     expect(t).toMatchObject({ tokenNumber: 2, isExtra: false });
     expect(t.expectedAt).toEqual(indiaDateTime(DATE, '09:06'));
   });
@@ -84,11 +92,31 @@ describe('issueToken (no double tokens)', () => {
   });
 
   it('saves the day from the schedule the first time', async () => {
-    tx.appointmentSession.count.mockResolvedValueOnce(0);
+    tx.appointmentSession.findMany.mockResolvedValueOnce([]);
     await issue();
-    expect(tx.appointmentSession.createMany).toHaveBeenCalledWith(
-      expect.objectContaining({ skipDuplicates: true }),
-    );
+    expect(tx.appointmentSession.createMany).toHaveBeenCalledWith({
+      data: [expect.objectContaining({ shopId: 's1', queueId: 'q1', firstToken: 1, tokenCount: 5 })],
+      skipDuplicates: true,
+    });
+  });
+
+  it('a queue switched off takes walk-ins only; over the package limit or deleted, nothing', async () => {
+    queueRow = [{ active: false, disabled_at: null }];
+    await expect(failure(issue())).resolves.toEqual({
+      code: ErrorCode.SESSION_UNAVAILABLE,
+      details: { reason: 'queue_unavailable' },
+    });
+    await expect(issue({ shopSide: true })).resolves.toMatchObject({ tokenNumber: 1 });
+    queueRow = [{ active: true, disabled_at: early }];
+    await expect(failure(issue({ shopSide: true }))).resolves.toEqual({
+      code: ErrorCode.SESSION_UNAVAILABLE,
+      details: { reason: 'queue_unavailable' },
+    });
+    queueRow = [];
+    await expect(failure(issue({ shopSide: true }))).resolves.toEqual({
+      code: ErrorCode.SESSION_UNAVAILABLE,
+      details: { reason: 'queue_unavailable' },
+    });
   });
 
   it('full: SESSION_FULL, and the shop side may add an extra', async () => {
@@ -127,7 +155,7 @@ describe('issueToken (no double tokens)', () => {
       code: ErrorCode.SESSION_UNAVAILABLE,
       details: { reason: 'closed' },
     });
-    tx.$queryRaw.mockResolvedValueOnce([]);
+    sessionLock = [];
     await expect(failure(issue({ sessionStart: '12:00' }))).resolves.toEqual({
       code: ErrorCode.SESSION_UNAVAILABLE,
       details: { reason: 'no_session' },

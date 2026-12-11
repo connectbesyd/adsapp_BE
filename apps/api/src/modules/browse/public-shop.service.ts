@@ -77,7 +77,11 @@ export class PublicShopService {
           orderBy: { publishedAt: 'desc' },
           include: offerInclude,
         },
-        appointmentSettings: { select: { enabled: true, schedule: true } },
+        appointmentSettings: { select: { enabled: true } },
+        appointmentQueues: {
+          where: { active: true, disabledAt: null, archivedAt: null },
+          select: { schedule: true },
+        },
       },
     });
     if (!shop) throw notFound('This shop is not on Adsapp right now.');
@@ -127,10 +131,8 @@ export class PublicShopService {
       delivery: this.delivery(shop, itemsShown, timings, now),
       takesAppointments: appointmentsAccess(
         shop,
-        shop.appointmentSettings && {
-          enabled: shop.appointmentSettings.enabled,
-          schedule: readSchedule(shop.appointmentSettings.schedule),
-        },
+        shop.appointmentSettings,
+        shop.appointmentQueues.map((q) => ({ schedule: readSchedule(q.schedule) })),
         now,
       ).open,
       offers: shop.offers

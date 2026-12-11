@@ -34,7 +34,8 @@ enum AppointmentActor {
   @@map("appointment_actor")
 }
 
-/// One row per shop, made the first time the settings or sessions are saved.
+/// One row per shop, made the first time the settings are saved. The weekly
+/// sessions are per queue (AppointmentQueue.schedule).
 model AppointmentSettings {
   shopId      String                @id @map("shop_id") @db.Uuid
   enabled     Boolean               @default(false)
@@ -42,9 +43,6 @@ model AppointmentSettings {
   autoApprove Boolean               @default(true) @map("auto_approve")
   windowMode  AppointmentWindowMode @default(days) @map("window_mode")
   daysAhead   Int                   @default(7) @map("days_ahead")
-  /// Sessions per weekday: { mon: [{ start: "09:00", end: "11:00", minutes: 6 }], … }
-  /// (appointmentScheduleSchema).
-  schedule    Json
   updatedAt   DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
@@ -52,12 +50,60 @@ model AppointmentSettings {
   @@map("appointment_settings")
 }
 
-/// One session on one day, saved from the weekly schedule when the day's first
-/// token is given out (or a session is closed): from then on that day keeps
-/// these times and numbers, whatever the schedule says later.
+/// A queue inside a shop with its own sessions and token numbers: a doctor of
+/// a clinic ("Dr. Meera · ENT"), a salon chair, a car-wash bay. A shop with one
+/// queue works like a single counter. At most Package.maxAppointmentQueues
+/// (admin-set); the newest over the limit get `disabledAt` (no new bookings,
+/// tokens already given stay valid), like staff logins.
+model AppointmentQueue {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  shopId     String    @map("shop_id") @db.Uuid
+  name       String
+  /// e.g. the doctor's specialty or qualification.
+  subtitle   String?
+  /// Sessions per weekday: { mon: [{ start: "09:00", end: "11:00", minutes: 6 }], … }
+  /// (appointmentScheduleSchema).
+  schedule   Json
+  sortOrder  Int       @default(0) @map("sort_order")
+  /// Switched off by the owner: hidden from customers, no new bookings.
+  active     Boolean   @default(true)
+  /// Over the package's queue limit (set by applyQueuePlanLimit only).
+  disabledAt DateTime? @map("disabled_at") @db.Timestamptz(3)
+  /// Deleted by the owner but it has past tokens: hidden everywhere, kept for history.
+  archivedAt DateTime? @map("archived_at") @db.Timestamptz(3)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  shop     Shop                    @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  sessions AppointmentSession[]
+  staff    AppointmentQueueStaff[]
+
+  @@index([shopId])
+  @@map("appointment_queues")
+}
+
+/// Staff who handle a queue (a doctor's own login). A staff login with no row
+/// here handles every queue of the shop (a receptionist).
+model AppointmentQueueStaff {
+  queueId String @map("queue_id") @db.Uuid
+  /// ShopStaff.id
+  staffId String @map("staff_id") @db.Uuid
+
+  queue AppointmentQueue @relation(fields: [queueId], references: [id], onDelete: Cascade)
+  staff ShopStaff        @relation(fields: [staffId], references: [id], onDelete: Cascade)
+
+  @@id([queueId, staffId])
+  @@index([staffId])
+  @@map("appointment_queue_staff")
+}
+
+/// One session of one queue on one day, saved from the queue's weekly schedule
+/// when the day's first token is given out (or a session is closed): from then
+/// on that day keeps these times and numbers, whatever the schedule says later.
 model AppointmentSession {
   id           String    @id @default(uuid(7)) @db.Uuid
   shopId       String    @map("shop_id") @db.Uuid
+  queueId      String    @map("queue_id") @db.Uuid
   /// India calendar day.
   date         DateTime  @db.Date
   startsAt     DateTime  @map("starts_at") @db.Timestamptz(3)
@@ -69,11 +115,13 @@ model AppointmentSession {
   closedReason String?   @map("closed_reason")
   createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  shop         Shop          @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  shop         Shop             @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  queue        AppointmentQueue @relation(fields: [queueId], references: [id], onDelete: Cascade)
   appointments Appointment[]
 
-  @@unique([shopId, startsAt])
+  @@unique([queueId, startsAt])
   @@index([shopId, date])
+  @@index([queueId, date])
   @@map("appointment_sessions")
 }
 

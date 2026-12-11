@@ -26,6 +26,7 @@ import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { ApprovalRequestsService } from '../approvals/approval-requests.service';
 import type { RequestUser } from '../auth/decorators';
+import { applyPackageQueueLimit } from '../appointments/appointment-queues';
 import { applyPackageStaffLimit } from '../shops/staff.service';
 import { BillingSyncService } from './billing-sync.service';
 import { grantEnd } from './billing-rules';
@@ -155,6 +156,21 @@ export class BillingAdminService {
           },
         );
       }
+      if (!before.includesAppointments && (input.maxAppointmentQueues ?? 0) > 0) {
+        throw new AppError(
+          ErrorCode.VALIDATION_FAILED,
+          'Appointment queues are only for packages with Appointments.',
+          HttpStatus.BAD_REQUEST,
+          {
+            issues: [
+              {
+                path: 'maxAppointmentQueues',
+                message: 'Only packages with Appointments take bookings',
+              },
+            ],
+          },
+        );
+      }
       const priceChanged =
         input.priceMonthly !== undefined && input.priceMonthly !== before.priceMonthly;
       const after = await tx.package.update({
@@ -165,6 +181,12 @@ export class BillingAdminService {
       if (input.maxStaff !== undefined && input.maxStaff !== before.maxStaff) {
         // Every shop on the package in one statement, not a query per shop.
         await applyPackageStaffLimit(tx, before.id);
+      }
+      if (
+        input.maxAppointmentQueues !== undefined &&
+        input.maxAppointmentQueues !== before.maxAppointmentQueues
+      ) {
+        await applyPackageQueueLimit(tx, before.id);
       }
       await logActivity(tx, {
         actorId,

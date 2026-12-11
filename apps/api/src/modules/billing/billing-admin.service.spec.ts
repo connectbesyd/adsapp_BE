@@ -7,9 +7,11 @@ import type { RequestUser } from '../auth/decorators';
 import { BillingAdminService } from './billing-admin.service';
 import type { BillingSyncService } from './billing-sync.service';
 import type { RazorpayClient } from './razorpay.client';
+import { applyPackageQueueLimit } from '../appointments/appointment-queues';
 import { applyPackageStaffLimit } from '../shops/staff.service';
 
 jest.mock('../shops/staff.service', () => ({ applyPackageStaffLimit: jest.fn() }));
+jest.mock('../appointments/appointment-queues', () => ({ applyPackageQueueLimit: jest.fn() }));
 
 const superAdmin: RequestUser = { id: 'sa', role: 'super_admin', sessionId: 'x' };
 const manager: RequestUser = { id: 'm1', role: 'manager', sessionId: 'x' };
@@ -146,6 +148,7 @@ describe('BillingAdminService (A-06, A-07, A-09, A-15)', () => {
     maxBanners: 0,
     maxStaff: 1,
     maxShopVideos: 3,
+    maxAppointmentQueues: 0,
     priorityRanking: false,
     notifyFollowers: true,
     allInsights: true,
@@ -197,8 +200,30 @@ describe('BillingAdminService (A-06, A-07, A-09, A-15)', () => {
     );
     expect(out).toMatchObject({ maxOffers: 15, maxCoupons: 5 });
     expect(db.activityLog.create).toHaveBeenCalled();
-    // Staff limit unchanged: no shop is touched.
+    // Staff and queue limits unchanged: no shop is touched.
     expect(applyPackageStaffLimit).not.toHaveBeenCalled();
+    expect(applyPackageQueueLimit).not.toHaveBeenCalled();
+  });
+
+  it('appointment queues only in packages with Appointments; a new limit applies to every shop', async () => {
+    db.package.findUnique.mockResolvedValue(packageRow());
+    await expect(
+      errorCode(service.updatePackage('sa', 'basic', { maxAppointmentQueues: 2 }, null)),
+    ).resolves.toBe(ErrorCode.VALIDATION_FAILED);
+    expect(db.package.update).not.toHaveBeenCalled();
+
+    const appt = { code: 'basic_appointments', includesAppointments: true, maxAppointmentQueues: 3 };
+    db.package.findUnique.mockResolvedValue(packageRow(appt));
+    db.package.update.mockResolvedValue(packageRow({ ...appt, maxAppointmentQueues: 1 }));
+    const out = await service.updatePackage(
+      'sa',
+      'basic_appointments',
+      { maxAppointmentQueues: 1 },
+      null,
+    );
+    expect(out.maxAppointmentQueues).toBe(1);
+    // One statement for all its shops: the newest queues over the limit stop taking bookings.
+    expect(applyPackageQueueLimit).toHaveBeenCalledWith(db, 'pk1');
   });
 
   it('a new staff limit pauses or brings back staff of every shop on the package', async () => {

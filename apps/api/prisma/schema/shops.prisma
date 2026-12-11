@@ -92,6 +92,7 @@ model Shop {
 
   appointmentSettings AppointmentSettings?
   appointmentSessions AppointmentSession[]
+  appointmentQueues   AppointmentQueue[]
   appointments        Appointment[]
   videos              CreatorVideo[]
   reelRequests        ReelRequest[]
@@ -141,9 +142,11 @@ model ShopStaff {
   disabledAt         DateTime? @map("disabled_at") @db.Timestamptz(3)
   createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  shop    Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
-  user    User @relation("StaffMember", fields: [userId], references: [id], onDelete: Cascade)
-  addedBy User @relation("StaffAddedBy", fields: [addedById], references: [id])
+  shop    Shop                    @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  user    User                    @relation("StaffMember", fields: [userId], references: [id], onDelete: Cascade)
+  addedBy User                    @relation("StaffAddedBy", fields: [addedById], references: [id])
+  /// Appointment queues this login handles; none = all of them.
+  queues  AppointmentQueueStaff[]
 
   @@index([shopId])
   @@map("shop_staff")

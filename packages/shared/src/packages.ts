@@ -7,6 +7,9 @@ import {
   type PlanCode,
 } from './plans.js';
 
+/** The most appointment queues any package can allow (A-09 editor cap). */
+export const APPOINTMENT_QUEUE_HARD_MAX = 20;
+
 /**
  * Packages: what a shop buys (S-04). A shop has exactly one package, paid as
  * one monthly Razorpay subscription at the package's fixed price. A package
@@ -53,6 +56,7 @@ const STARTER: PackageLimits = {
   maxBanners: 0,
   maxStaff: 0,
   maxShopVideos: 1,
+  maxAppointmentQueues: 0, // set per package below
   priorityRanking: false,
   notifyFollowers: true,
   allInsights: false,
@@ -63,6 +67,7 @@ const BASIC: PackageLimits = {
   maxBanners: 0,
   maxStaff: 1,
   maxShopVideos: 3,
+  maxAppointmentQueues: 0, // set per package below
   priorityRanking: false,
   notifyFollowers: true,
   allInsights: true,
@@ -73,6 +78,7 @@ const PREMIUM: PackageLimits = {
   maxBanners: 3,
   maxStaff: 1,
   maxShopVideos: 10,
+  maxAppointmentQueues: 0, // set per package below
   priorityRanking: true,
   notifyFollowers: true,
   allInsights: true,
@@ -179,9 +185,18 @@ const PACKAGE_ROWS: readonly Omit<PackageDefault, 'whatsappCreditsMonthly'>[] = 
   },
 ];
 
+/** Default appointment queues (doctors, chairs, bays) per level, in packages with Appointments. */
+export const DEFAULT_APPOINTMENT_QUEUES: Readonly<Record<PlanCode, number>> = {
+  free: 0,
+  starter: 1,
+  basic: 3,
+  premium: 5,
+};
+
 export const PACKAGE_DEFAULTS: readonly PackageDefault[] = PACKAGE_ROWS.map((p) => ({
   ...p,
   whatsappCreditsMonthly: p.includesDelivery ? DEFAULT_WHATSAPP_CREDITS_MONTHLY : 0,
+  maxAppointmentQueues: p.includesAppointments ? DEFAULT_APPOINTMENT_QUEUES[p.planCode] : 0,
 }));
 
 /**
@@ -212,6 +227,8 @@ export const packageLimitsSchema = z.object({
   maxStaff: count,
   /** Live shop videos (S-20). */
   maxShopVideos: count,
+  /** Appointment queues: doctors, chairs, bays (0 without Appointments). */
+  maxAppointmentQueues: count,
   priorityRanking: z.boolean(),
   notifyFollowers: z.boolean(),
   allInsights: z.boolean(),
@@ -266,6 +283,8 @@ export const updatePackageSchema = z
     maxBanners: limit,
     maxStaff: z.number().int().min(0).max(20),
     maxShopVideos: limit,
+    /** Appointment queues (doctors, chairs, bays); only for packages with Appointments. */
+    maxAppointmentQueues: z.number().int().min(0).max(APPOINTMENT_QUEUE_HARD_MAX),
     /** WhatsApp order alerts a month (S-25); only for packages with Delivery. */
     whatsappCreditsMonthly: z.number().int().min(0).max(100_000),
     priorityRanking: z.boolean(),

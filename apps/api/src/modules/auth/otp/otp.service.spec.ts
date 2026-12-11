@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import { ErrorCode } from '@adsapp/shared';
 import type Redis from 'ioredis';
@@ -295,6 +296,13 @@ describe('OtpService', () => {
       await service.verify(testTarget, '424242');
       expect(argOf<string>(redis.eval, 0, 4)).toBe(stored);
       expect(argOf<number>(redis.eval, 0, 6)).toBe(0);
+    });
+
+    it('logs the fixed code, since no message goes out', async () => {
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+      await service.send(testTarget);
+      expect(warn).toHaveBeenCalledWith('[OTP test phone] login code for +919000000009: 424242');
+      warn.mockRestore();
     });
 
     it('treats other numbers normally', async () => {

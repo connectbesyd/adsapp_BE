@@ -43,7 +43,6 @@ import {
   shopAppointmentDaySchema,
   shopAppointmentSchema,
   ShopPermission,
-  updateAppointmentScheduleSchema,
   updateAppointmentSettingsSchema,
   updateAppointmentStatusSchema,
 } from '@adsapp/shared';
@@ -59,6 +58,7 @@ import {
   ShopAccess,
   type ShopAccessContext,
 } from '../auth/decorators';
+import { type QueueViewer } from './appointment-queues';
 import { AppointmentSettingsService } from './appointment-settings.service';
 import { AppointmentsService } from './appointments.service';
 import { ShopAppointmentsService } from './shop-appointments.service';
@@ -73,7 +73,6 @@ class CustomerAppointmentPageDto extends createZodDto(customerAppointmentPageSch
 class CancelAppointmentDto extends createZodDto(cancelAppointmentSchema) {}
 class AppointmentSettingsDto extends createZodDto(appointmentSettingsSchema) {}
 class UpdateAppointmentSettingsDto extends createZodDto(updateAppointmentSettingsSchema) {}
-class UpdateAppointmentScheduleDto extends createZodDto(updateAppointmentScheduleSchema) {}
 class ShopAppointmentDayQueryDto extends createZodDto(shopAppointmentDayQuerySchema) {}
 class ShopAppointmentDayDto extends createZodDto(shopAppointmentDaySchema) {}
 class ShopAppointmentDto extends createZodDto(shopAppointmentSchema) {}
@@ -83,6 +82,11 @@ class CloseAppointmentSessionDto extends createZodDto(closeAppointmentSessionSch
 class ReopenAppointmentSessionDto extends createZodDto(reopenAppointmentSessionSchema) {}
 
 const uuid = () => new ParseUUIDPipe();
+
+/** The dashboard caller: whose shop, owner or staff, and who (for the queues a staff login handles). */
+export function queueViewer(shop: ShopAccessContext, user: RequestUser): QueueViewer {
+  return { shopId: shop.shopId, role: shop.role, userId: user.id };
+}
 
 /** A shop's sessions and tokens left (U-35). No login needed to look. */
 @ApiTags('browse')
@@ -95,9 +99,10 @@ export class AppointmentAvailabilityController {
   @Get('shops/:slug/appointments')
   @Header('Cache-Control', 'no-store')
   @ApiOperation({
-    summary: 'Sessions for a day with tokens left, the days that can be booked, "open till"',
+    summary:
+      'The queues (doctors, chairs, bays) and, for one of them, sessions for a day with tokens left, the days that can be booked, "open till"',
     description:
-      '`open` = false with `reason` (package, off, no_sessions, shop_not_live) when the shop takes no bookings. A session is open, full, closed or over.',
+      '`open` = false with `reason` (package, off, no_sessions, shop_not_live) when the shop takes no bookings. Leave out `queueId` for the first bookable queue; `queueId` in the answer says which one the days and sessions are for. A session is open, full, closed or over.',
   })
   @ApiOkResponse({ type: AvailabilityDto })
   availability(
@@ -105,7 +110,7 @@ export class AppointmentAvailabilityController {
     @Query() q: AvailabilityQueryDto,
     @Req() req: Request,
   ): Promise<AppointmentAvailability> {
-    return this.appointments.availability(slug, q.date, clientInfo(req).ip);
+    return this.appointments.availability(slug, q, clientInfo(req).ip);
   }
 }
 
@@ -119,14 +124,14 @@ export class AppointmentsController {
 
   @Post('appointments')
   @ApiOperation({
-    summary: 'Book a token in a session',
+    summary: 'Book a token in a session of a queue (doctor, chair, bay)',
     description:
-      'Gives the lowest free token; the answer has a time window (never the exact time). Status is confirmed, or pending when the shop approves each booking.',
+      'Gives the lowest free token of that queue; the answer has a time window (never the exact time). Status is confirmed, or pending when the shop approves each booking.',
   })
   @ApiCreatedResponse({ type: CustomerAppointmentDto })
   @ApiConflictResponse({
     description:
-      'APPOINTMENTS_UNAVAILABLE, SESSION_FULL, SESSION_UNAVAILABLE { reason } or APPOINTMENT_LIMIT { limit, scope: day | shop }',
+      'APPOINTMENTS_UNAVAILABLE, SESSION_FULL, SESSION_UNAVAILABLE { reason: … | queue_unavailable } or APPOINTMENT_LIMIT { limit, scope: day | shop } (limits count the whole shop, all queues)',
   })
   @ApiForbiddenResponse({ description: 'OWN_SHOP_APPOINTMENT' })
   book(
@@ -181,10 +186,16 @@ export class ShopAppointmentsController {
   ) {}
 
   @Get('settings')
-  @ApiOperation({ summary: 'Booking settings, weekly sessions and whether customers can book' })
+  @ApiOperation({
+    summary: 'Booking settings, the queues with their weekly sessions, whether customers can book',
+    description: 'Staff on some queues see only those queues.',
+  })
   @ApiOkResponse({ type: AppointmentSettingsDto })
-  getSettings(@CurrentShop() shop: ShopAccessContext): Promise<AppointmentSettings> {
-    return this.settings.get(shop.shopId);
+  getSettings(
+    @CurrentShop() shop: ShopAccessContext,
+    @CurrentUser() user: RequestUser,
+  ): Promise<AppointmentSettings> {
+    return this.settings.get(queueViewer(shop, user));
   }
 
   @Put('settings')
@@ -196,37 +207,25 @@ export class ShopAppointmentsController {
   @ApiForbiddenResponse({ description: 'APPOINTMENTS_UNAVAILABLE { reason: package }' })
   updateSettings(
     @CurrentShop() shop: ShopAccessContext,
+    @CurrentUser() user: RequestUser,
     @Body() body: UpdateAppointmentSettingsDto,
   ): Promise<AppointmentSettings> {
-    return this.settings.updateSettings(shop.shopId, body);
-  }
-
-  @Put('schedule')
-  @ApiOperation({
-    summary: 'Weekly sessions: start, end and minutes per person',
-    description:
-      'Days that already have tokens or a closed session keep their sessions (`frozenDates`).',
-  })
-  @ApiOkResponse({ type: AppointmentSettingsDto })
-  @ApiForbiddenResponse({ description: 'APPOINTMENTS_UNAVAILABLE { reason: package }' })
-  updateSchedule(
-    @CurrentShop() shop: ShopAccessContext,
-    @Body() body: UpdateAppointmentScheduleDto,
-  ): Promise<AppointmentSettings> {
-    return this.settings.updateSchedule(shop.shopId, body);
+    return this.settings.updateSettings(queueViewer(shop, user), body);
   }
 
   @Get()
   @ApiOperation({
-    summary: 'A day’s sessions with their tokens (exact times and phones)',
-    description: '`pending` = bookings waiting for approval on any day (menu badge).',
+    summary: 'A day’s sessions with their tokens (exact times and phones), per queue',
+    description:
+      'Every queue the login handles, or only `queueId`. `pending` = bookings waiting for approval in those queues on any day (menu badge).',
   })
   @ApiOkResponse({ type: ShopAppointmentDayDto })
   day(
     @CurrentShop() shop: ShopAccessContext,
+    @CurrentUser() user: RequestUser,
     @Query() q: ShopAppointmentDayQueryDto,
   ): Promise<ShopAppointmentDay> {
-    return this.board.day(shop.shopId, q.date);
+    return this.board.day(queueViewer(shop, user), q);
   }
 
   @Post()
@@ -242,7 +241,7 @@ export class ShopAppointmentsController {
     @CurrentUser() user: RequestUser,
     @Body() body: AddOfflineAppointmentDto,
   ): Promise<ShopAppointment> {
-    return this.board.addOffline(shop.shopId, user.id, body);
+    return this.board.addOffline(queueViewer(shop, user), body);
   }
 
   @Post(':id/status')
@@ -260,14 +259,15 @@ export class ShopAppointmentsController {
     @Param('id', uuid()) id: string,
     @Body() body: UpdateAppointmentStatusDto,
   ): Promise<ShopAppointment> {
-    return this.board.move(shop.shopId, user.id, id, body);
+    return this.board.move(queueViewer(shop, user), id, body);
   }
 
   @Post('close')
   @HttpCode(200)
   @ApiOperation({
-    summary: 'Close a session, or the whole day (leave out sessionStart)',
-    description: 'Its tokens are cancelled and the customers told the reason.',
+    summary: 'Close a session, a day or several days, of one queue or all of them',
+    description:
+      'Leave out `sessionStart` for whole days, `toDate` for one day, `queueId` for every queue the login handles (a holiday). A doctor on leave: `queueId` + `date` … `toDate` (at most 31 days). Tokens in them are cancelled and the customers told the reason.',
   })
   @ApiOkResponse({ type: ShopAppointmentDayDto })
   close(
@@ -275,7 +275,7 @@ export class ShopAppointmentsController {
     @CurrentUser() user: RequestUser,
     @Body() body: CloseAppointmentSessionDto,
   ): Promise<ShopAppointmentDay> {
-    return this.board.close(shop.shopId, user.id, body);
+    return this.board.close(queueViewer(shop, user), body);
   }
 
   @Post('reopen')
@@ -284,8 +284,9 @@ export class ShopAppointmentsController {
   @ApiOkResponse({ type: ShopAppointmentDayDto })
   reopen(
     @CurrentShop() shop: ShopAccessContext,
+    @CurrentUser() user: RequestUser,
     @Body() body: ReopenAppointmentSessionDto,
   ): Promise<ShopAppointmentDay> {
-    return this.board.reopen(shop.shopId, body);
+    return this.board.reopen(queueViewer(shop, user), body);
   }
 }

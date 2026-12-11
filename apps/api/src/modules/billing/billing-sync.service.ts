@@ -6,6 +6,7 @@ import type { Prisma } from '../../generated/prisma/client';
 import { MailService } from '../../infra/mail/mail.module';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { NotifierService } from '../notifications/notifier.service';
+import { applyQueuePlanLimit } from '../appointments/appointment-queues';
 import { applyStaffPlanLimit } from '../shops/staff.service';
 import { billingChanges, packageFor, subscriptionFacts } from './billing-facts';
 import { effectiveBilling } from './billing-rules';
@@ -84,7 +85,10 @@ export class BillingSyncService {
           },
         });
       }
-      if (planChanged || packageChanged) await applyStaffPlanLimit(tx, shopId);
+      if (planChanged || packageChanged) {
+        await applyStaffPlanLimit(tx, shopId);
+        await applyQueuePlanLimit(tx, shopId);
+      }
       if (packageChanged && !planChanged) {
         await logActivity(tx, {
           actorId,

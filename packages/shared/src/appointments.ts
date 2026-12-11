@@ -7,7 +7,12 @@ import { addDaysToDate, indiaClock, indiaDate, indiaDayStart } from './time.js';
  * Appointments: a token system for clinics, car washes, salons (U-35 – U-37,
  * S-21 – S-23). Part of packages that include Appointments.
  *
- * The shop sets sessions per weekday (e.g. 9:00–11:00 and 14:00–17:00) and the
+ * A shop runs one or more **queues**: one per doctor of a clinic, salon chair
+ * or car-wash bay (at most the package's `maxAppointmentQueues`). Each queue
+ * has its own weekly sessions and its own token numbers; the customer picks a
+ * queue, then a session. Everything below happens per queue.
+ *
+ * The queue sets sessions per weekday (e.g. 9:00–11:00 and 14:00–17:00) and the
  * minutes per person. Each session has `length ÷ minutes` tokens, numbered on
  * through the day: at 6 minutes, 9–11 gives #1–#20 and 14–17 gives #21–#50.
  * A customer picks a session and gets the lowest free number; they see only a
@@ -34,6 +39,10 @@ export const APPOINTMENT_LIMITS = {
   MAX_DAYS_AHEAD: 30,
   NAME_MAX: 60,
   REASON_MAX: 200,
+  QUEUE_NAME_MAX: 60,
+  QUEUE_SUBTITLE_MAX: 80,
+  /** Days one close or reopen can cover (a doctor's leave). */
+  CLOSE_RANGE_MAX_DAYS: 31,
   /** The window shown to customers: this many minutes either side, rounded to quarter hours. */
   WINDOW_MARGIN_MIN: 15,
   PAGE_SIZE: 20,
@@ -222,19 +231,35 @@ export type AppointmentsUnavailableReason = 'package' | 'off' | 'no_sessions' | 
 /**
  * Whether a shop takes bookings: it is live, its package includes
  * Appointments (billing sets `appointmentsUntil`), the owner switched bookings
- * on, and it has at least one session. Tokens already given out stay valid
+ * on, and at least one bookable queue has a session. `queues` are the shop's
+ * bookable queues (`queueBookable`). Tokens already given out stay valid
  * whatever happens later.
  */
 export function appointmentsAccess(
   shop: { status: string; appointmentsUntil: Date | string | null },
-  settings: { enabled: boolean; schedule: AppointmentSchedule | null } | null,
+  settings: { enabled: boolean } | null,
+  queues: readonly { schedule: AppointmentSchedule | null }[],
   now: Date = new Date(),
 ): { open: boolean; reason: AppointmentsUnavailableReason | null } {
   if (!appointmentsPackageActive(shop, now)) return { open: false, reason: 'package' };
   if (shop.status !== 'live') return { open: false, reason: 'shop_not_live' };
   if (!settings?.enabled) return { open: false, reason: 'off' };
-  if (!scheduleHasSessions(settings.schedule)) return { open: false, reason: 'no_sessions' };
+  if (!queues.some((q) => scheduleHasSessions(q.schedule))) {
+    return { open: false, reason: 'no_sessions' };
+  }
   return { open: true, reason: null };
+}
+
+/**
+ * A queue customers can book: switched on by the owner, inside the package's
+ * queue limit and not deleted. (It also needs sessions to show any.)
+ */
+export function queueBookable(q: {
+  active: boolean;
+  disabledAt: Date | string | null;
+  archivedAt: Date | string | null;
+}): boolean {
+  return q.active && q.disabledAt == null && q.archivedAt == null;
 }
 
 /** The shop's package includes Appointments and is paid (billing sets the date). */
@@ -306,16 +331,55 @@ export const updateAppointmentSettingsSchema = z
   .refine((s) => Object.keys(s).length > 0, { message: 'Nothing to change' });
 export type UpdateAppointmentSettingsInput = z.input<typeof updateAppointmentSettingsSchema>;
 
-/** PUT /shop/appointments/schedule (owner and staff). */
+/** PUT /shop/appointments/queues/:id/schedule (owner, and staff who handle the queue). */
 export const updateAppointmentScheduleSchema = z.object({ schedule: appointmentScheduleSchema });
 export type UpdateAppointmentScheduleInput = z.input<typeof updateAppointmentScheduleSchema>;
 
-/** GET /browse/shops/:slug/appointments?date= (today when left out). */
-export const appointmentAvailabilityQuerySchema = z.object({ date: isoDate.optional() });
+const queueName = z.string().trim().min(2).max(APPOINTMENT_LIMITS.QUEUE_NAME_MAX);
+const queueSubtitle = z.string().trim().min(1).max(APPOINTMENT_LIMITS.QUEUE_SUBTITLE_MAX);
+
+/**
+ * POST /shop/appointments/queues (owner): a doctor, chair or bay. At most the
+ * package's `maxAppointmentQueues` (PLAN_LIMIT_REACHED { resource: 'appointment_queue' }).
+ */
+export const createAppointmentQueueSchema = z.object({
+  /** "Dr. Meera", "Chair 2", "Bay 1". */
+  name: queueName,
+  /** "ENT · MBBS, MS": shown under the name. */
+  subtitle: queueSubtitle.optional(),
+  schedule: appointmentScheduleSchema.optional(),
+});
+export type CreateAppointmentQueueInput = z.input<typeof createAppointmentQueueSchema>;
+
+/** PATCH /shop/appointments/queues/:id (owner). */
+export const updateAppointmentQueueSchema = z
+  .object({
+    name: queueName,
+    subtitle: queueSubtitle.nullable(),
+    /** Off = hidden from customers and no new bookings; tokens already given stay. */
+    active: z.boolean(),
+    sortOrder: z.number().int().min(0).max(100),
+    /**
+     * Staff logins (ShopStaff ids) who handle this queue: they see only the
+     * queues they are on. A login on no queue sees every queue.
+     */
+    staffIds: z.array(z.uuid()).max(20),
+  })
+  .partial()
+  .refine((q) => Object.keys(q).length > 0, { message: 'Nothing to change' });
+export type UpdateAppointmentQueueInput = z.input<typeof updateAppointmentQueueSchema>;
+
+/** GET /browse/shops/:slug/appointments?queueId=&date= (first queue and today when left out). */
+export const appointmentAvailabilityQuerySchema = z.object({
+  queueId: z.uuid().optional(),
+  date: isoDate.optional(),
+});
 
 /** POST /appointments: the customer books a token. */
 export const bookAppointmentSchema = z.object({
   shopId: z.uuid(),
+  /** The doctor, chair or bay (availability lists them). */
+  queueId: z.uuid(),
   date: isoDate,
   /** The session's start, "HH:MM". */
   sessionStart: hhmm,
@@ -334,11 +398,15 @@ export const customerAppointmentQuerySchema = z.object({
 export const cancelAppointmentSchema = z.object({ reason: reason.optional() });
 export type CancelAppointmentInput = z.input<typeof cancelAppointmentSchema>;
 
-/** GET /shop/appointments?date= (today when left out). */
-export const shopAppointmentDayQuerySchema = z.object({ date: isoDate.optional() });
+/** GET /shop/appointments?date=&queueId= (today and every queue the login handles when left out). */
+export const shopAppointmentDayQuerySchema = z.object({
+  date: isoDate.optional(),
+  queueId: z.uuid().optional(),
+});
 
 /** POST /shop/appointments: a walk-in or phone booking the shop adds (confirmed at once). */
 export const addOfflineAppointmentSchema = z.object({
+  queueId: z.uuid(),
   date: isoDate,
   sessionStart: hhmm,
   name: personName,
@@ -360,18 +428,45 @@ export const updateAppointmentStatusSchema = z
   });
 export type UpdateAppointmentStatusInput = z.input<typeof updateAppointmentStatusSchema>;
 
-/** POST /shop/appointments/close and /reopen: one session, or the whole day when `sessionStart` is left out. */
-export const closeAppointmentSessionSchema = z.object({
+/**
+ * Which sessions a close or reopen covers: one queue (`queueId`) or every
+ * queue the login handles; one session (`sessionStart`), one day, or the days
+ * `date` … `toDate` (a doctor's leave, at most CLOSE_RANGE_MAX_DAYS).
+ */
+const sessionRange = z.object({
+  queueId: z.uuid().optional(),
   date: isoDate,
+  /** Last day of a range (included). Not with `sessionStart`. */
+  toDate: isoDate.optional(),
   sessionStart: hhmm.optional(),
-  reason: reason,
 });
+type SessionRange = z.output<typeof sessionRange>;
+
+function checkRange(r: SessionRange, ctx: z.RefinementCtx): void {
+  if (!r.toDate) return;
+  if (r.sessionStart) {
+    ctx.addIssue({ code: 'custom', path: ['toDate'], message: 'One session is on one day' });
+  }
+  const days = (Date.parse(r.toDate) - Date.parse(r.date)) / 86_400_000 + 1;
+  if (days < 1) {
+    ctx.addIssue({ code: 'custom', path: ['toDate'], message: 'The last day is before the first' });
+  } else if (days > APPOINTMENT_LIMITS.CLOSE_RANGE_MAX_DAYS) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['toDate'],
+      message: `At most ${APPOINTMENT_LIMITS.CLOSE_RANGE_MAX_DAYS} days at once`,
+    });
+  }
+}
+
+/** POST /shop/appointments/close: tokens in it are cancelled and the customers told the reason. */
+export const closeAppointmentSessionSchema = sessionRange
+  .extend({ reason: reason })
+  .superRefine(checkRange);
 export type CloseAppointmentSessionInput = z.input<typeof closeAppointmentSessionSchema>;
 
-export const reopenAppointmentSessionSchema = z.object({
-  date: isoDate,
-  sessionStart: hhmm.optional(),
-});
+/** POST /shop/appointments/reopen. */
+export const reopenAppointmentSessionSchema = sessionRange.superRefine(checkRange);
 export type ReopenAppointmentSessionInput = z.input<typeof reopenAppointmentSessionSchema>;
 
 // ─── Responses ──────────────────────────────────────────────────────
@@ -380,20 +475,41 @@ const iso = z.iso.datetime();
 const timeWindow = z.object({ from: iso, to: iso });
 const accessReason = z.enum(['package', 'off', 'no_sessions', 'shop_not_live']);
 
-/** GET /shop/appointments/settings. */
+/** A queue (doctor, chair, bay) in the shop's settings. */
+export const appointmentQueueSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  subtitle: z.string().nullable(),
+  schedule: appointmentScheduleSchema,
+  sortOrder: z.number().int(),
+  /** Switched on by the owner. */
+  active: z.boolean(),
+  /** Over the package's queue limit: no new bookings until the package allows it again. */
+  overLimit: z.boolean(),
+  /** Customers can book it now (bookings on, active, within the limit, has sessions). */
+  open: z.boolean(),
+  /** Staff logins (ShopStaff ids) who handle it; empty = only the owner and staff on no queue. */
+  staffIds: z.array(z.string()),
+  /** Coming days that already have tokens or closures: they keep their old sessions. */
+  frozenDates: z.array(isoDate),
+});
+export type AppointmentQueue = z.infer<typeof appointmentQueueSchema>;
+
+/** GET /shop/appointments/settings. Staff on some queues see only those. */
 export const appointmentSettingsSchema = z.object({
   enabled: z.boolean(),
   autoApprove: z.boolean(),
   windowMode: z.enum(AppointmentWindowMode),
   daysAhead: z.number().int(),
-  schedule: appointmentScheduleSchema,
   /** Customers can book now; otherwise why not. */
   open: z.boolean(),
   reason: accessReason.nullable(),
   /** The package includes Appointments until then (null = it doesn't). */
   packageActiveUntil: iso.nullable(),
-  /** Coming days that already have tokens or closures: they keep their old sessions. */
-  frozenDates: z.array(isoDate),
+  /** Queues the package allows (Package.maxAppointmentQueues). */
+  queueLimit: z.number().int(),
+  /** In display order. */
+  queues: z.array(appointmentQueueSchema),
 });
 export type AppointmentSettings = z.infer<typeof appointmentSettingsSchema>;
 
@@ -421,7 +537,23 @@ export const appointmentAvailabilitySchema = z.object({
   shop: z.object({ id: z.string(), name: z.string(), slug: z.string() }),
   open: z.boolean(),
   reason: accessReason.nullable(),
-  /** "Bookings open till": the last day with sessions; null when closed. */
+  /**
+   * The bookable queues (doctors, chairs, bays) in display order. With one
+   * queue the picker can be skipped. `openTill` = its last day with sessions.
+   */
+  queues: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      subtitle: z.string().nullable(),
+      openTill: isoDate.nullable(),
+      /** Some day in the window has a session with tokens left. */
+      bookable: z.boolean(),
+    }),
+  ),
+  /** The queue the days and sessions below are for (null when closed). */
+  queueId: z.string().nullable(),
+  /** "Bookings open till" for that queue: the last day with sessions; null when closed. */
   openTill: isoDate.nullable(),
   /** Today … openTill; `bookable` = has an open session with tokens left. */
   days: z.array(z.object({ date: isoDate, bookable: z.boolean() })),
@@ -445,6 +577,8 @@ export const customerAppointmentSchema = z.object({
     slug: z.string(),
     whatsapp: z.string().nullable(),
   }),
+  /** The doctor, chair or bay. */
+  queue: z.object({ id: z.string(), name: z.string(), subtitle: z.string().nullable() }),
   date: isoDate,
   session: z.object({ start: z.string(), end: z.string() }),
   window: timeWindow,
@@ -498,8 +632,18 @@ export type ShopAppointmentSession = z.infer<typeof shopAppointmentSessionSchema
 
 export const shopAppointmentDaySchema = z.object({
   date: isoDate,
-  sessions: z.array(shopAppointmentSessionSchema),
-  /** Menu badge: bookings waiting for approval, any day. */
+  /** Each queue the login handles (or the one asked for), in display order, with its sessions that day. */
+  queues: z.array(
+    z.object({
+      id: z.string(),
+      name: z.string(),
+      subtitle: z.string().nullable(),
+      active: z.boolean(),
+      overLimit: z.boolean(),
+      sessions: z.array(shopAppointmentSessionSchema),
+    }),
+  ),
+  /** Menu badge: bookings waiting for approval in those queues, any day. */
   pending: z.number().int(),
 });
 export type ShopAppointmentDay = z.infer<typeof shopAppointmentDaySchema>;

@@ -12,6 +12,7 @@ import {
   type customerAppointmentQuerySchema,
   ErrorCode,
   indiaDate,
+  queueBookable,
   tokenLabel,
   UPCOMING_APPOINTMENT_STATUSES,
 } from '@adsapp/shared';
@@ -28,8 +29,16 @@ import {
   formatDay,
   formatTime,
   formatWindow,
+  placeLabel,
   toCustomerAppointment,
 } from './appointment.mapper';
+import {
+  bookableQueues,
+  loadQueues,
+  queueNotFound,
+  queueRecipients,
+  staffQueuesSelect,
+} from './appointment-queues';
 import { loadAppointmentSettings } from './appointment-settings.service';
 
 type Book = z.output<typeof bookAppointmentSchema>;
@@ -41,8 +50,9 @@ const notFound = () =>
 
 /**
  * Appointments from the customer's side (U-35 – U-37). Anyone can see a
- * shop's sessions and tokens left; booking needs a login. The customer picks
- * a session, gives the name and phone of whoever is coming, and gets the
+ * shop's queues (doctors, chairs, bays), their sessions and tokens left;
+ * booking needs a login. The customer picks a queue and a session, gives the
+ * name and phone of whoever is coming, and gets the
  * lowest free token with a time window (never the exact time). Confirmed at
  * once when the shop auto-approves, otherwise waiting for the shop. At most
  * 2 active tokens per shop per day. Cancel until the token's time.
@@ -56,10 +66,14 @@ export class AppointmentsService {
     private readonly availabilityCache: AppointmentAvailabilityCache,
   ) {}
 
-  /** Sessions with tokens left for one day, the days that can be booked and "open till". */
+  /**
+   * The bookable queues, and for one of them (asked for, or the first that
+   * can be booked) its days that can be booked, "open till" and the sessions
+   * with tokens left on one day.
+   */
   async availability(
     slug: string,
-    date: string | undefined,
+    q: { date?: string; queueId?: string },
     ip: string | null,
     now = new Date(),
   ): Promise<AppointmentAvailability> {
@@ -72,14 +86,20 @@ export class AppointmentsService {
       select: { id: true, name: true, slug: true, status: true, appointmentsUntil: true },
     });
     if (!shop) throw new AppError(ErrorCode.NOT_FOUND, 'Shop not found.', HttpStatus.NOT_FOUND);
-    const settings = await loadAppointmentSettings(this.prisma, shop.id);
-    const access = appointmentsAccess(shop, settings, now);
+    const [settings, queues] = await Promise.all([
+      loadAppointmentSettings(this.prisma, shop.id),
+      loadQueues(this.prisma, shop.id),
+    ]);
+    const open = bookableQueues(queues);
+    const access = appointmentsAccess(shop, settings, open, now);
     const today = indiaDate(now);
-    const day = date ?? today;
+    const day = q.date ?? today;
     const closed: AppointmentAvailability = {
       shop: { id: shop.id, name: shop.name, slug: shop.slug },
       open: false,
       reason: access.reason,
+      queues: [],
+      queueId: null,
       openTill: null,
       days: [],
       date: day,
@@ -90,20 +110,40 @@ export class AppointmentsService {
     const end = bookingWindowEnd(settings.windowMode, settings.daysAhead, now);
     const dates: string[] = [];
     for (let d = today; d <= end; d = addDaysToDate(d, 1)) dates.push(d);
-    // The whole window in two queries (or none, from the cache); never one per day (N1).
+    // The whole window of every queue in two queries (or none, from the cache); never one per day (N1).
     const window = await this.availabilityCache.window(shop.id, today, end);
-    const days = windowDays(window, dates, settings.schedule, now);
-    const withSessions = days.filter((d) => d.sessions.some((s) => s.state !== 'closed'));
+    // Each queue's days are worked out in memory: at most 20 queues × 31 days.
+    const planned = open
+      .map((queue) => {
+        const days = windowDays(window, queue, dates, now);
+        const withSessions = days.filter((d) => d.sessions.some((s) => s.state !== 'closed'));
+        return { queue, days, openTill: withSessions.at(-1)?.date ?? null };
+      })
+      .filter((p) => p.openTill !== null);
+    const bookable = (p: (typeof planned)[number]) =>
+      p.days.some((d) => d.sessions.some((s) => s.state === 'open'));
+    const chosen = q.queueId
+      ? planned.find((p) => p.queue.id === q.queueId)
+      : (planned.find(bookable) ?? planned[0]);
+    if (q.queueId && !chosen) throw queueNotFound();
     return {
       ...closed,
       open: true,
       reason: null,
-      openTill: withSessions.at(-1)?.date ?? null,
-      days: days.map((d) => ({
+      queues: planned.map((p) => ({
+        id: p.queue.id,
+        name: p.queue.name,
+        subtitle: p.queue.subtitle,
+        openTill: p.openTill,
+        bookable: bookable(p),
+      })),
+      queueId: chosen?.queue.id ?? null,
+      openTill: chosen?.openTill ?? null,
+      days: (chosen?.days ?? []).map((d) => ({
         date: d.date,
         bookable: d.sessions.some((s) => s.state === 'open'),
       })),
-      sessions: days.find((d) => d.date === day)?.sessions ?? [],
+      sessions: chosen?.days.find((d) => d.date === day)?.sessions ?? [],
     };
   }
 
@@ -122,7 +162,7 @@ export class AppointmentsService {
         status: true,
         ownerId: true,
         appointmentsUntil: true,
-        staff: { select: { userId: true, disabledAt: true } },
+        staff: { select: staffQueuesSelect },
       },
     });
     if (!shop) throw new AppError(ErrorCode.NOT_FOUND, 'Shop not found.', HttpStatus.NOT_FOUND);
@@ -133,8 +173,13 @@ export class AppointmentsService {
         HttpStatus.FORBIDDEN,
       );
     }
-    const settings = await loadAppointmentSettings(this.prisma, shop.id);
-    const access = appointmentsAccess(shop, settings, now);
+    const [settings, queues] = await Promise.all([
+      loadAppointmentSettings(this.prisma, shop.id),
+      loadQueues(this.prisma, shop.id),
+    ]);
+    const queue = queues.find((q) => q.id === input.queueId);
+    if (!queue) throw queueNotFound();
+    const access = appointmentsAccess(shop, settings, bookableQueues(queues), now);
     if (!access.open) {
       throw new AppError(
         ErrorCode.APPOINTMENTS_UNAVAILABLE,
@@ -153,6 +198,14 @@ export class AppointmentsService {
         "Bookings aren't open for that day.",
         HttpStatus.CONFLICT,
         { reason: 'outside_window' },
+      );
+    }
+    if (!queueBookable(queue)) {
+      throw new AppError(
+        ErrorCode.SESSION_UNAVAILABLE,
+        `${queue.name} isn't taking bookings right now.`,
+        HttpStatus.CONFLICT,
+        { reason: 'queue_unavailable' },
       );
     }
 
@@ -186,10 +239,9 @@ export class AppointmentsService {
           );
         }
         const token = await issueToken(tx, {
-          shopId: shop.id,
+          queue: { id: queue.id, shopId: shop.id, schedule: queue.schedule },
           date: input.date,
           sessionStart: input.sessionStart,
-          schedule: settings.schedule,
           now,
           allowExtra: false,
           shopSide: false,
@@ -221,16 +273,16 @@ export class AppointmentsService {
       new Date(view.window.from),
       new Date(view.window.to),
     )}`;
-    const staff = shop.staff.filter((s) => !s.disabledAt).map((s) => s.userId);
+    const queueName = queues.length > 1 ? ` · ${queue.name}` : '';
     await this.notifier.notify([
-      ...[shop.ownerId, ...staff].map((recipient) => ({
+      ...queueRecipients(shop, queue.id).map((recipient) => ({
         userId: recipient,
         type: 'new_appointment' as const,
         shopId: shop.id,
         appointmentId: created.id,
-        title: `New booking ${label}${status === 'pending' ? ' · approve it' : ''}`,
+        title: `New booking ${label}${queueName}${status === 'pending' ? ' · approve it' : ''}`,
         body: `${created.customerName} · ${formatDay(created.session.startsAt)}, ${formatTime(created.session.startsAt)} session`,
-        link: `/shop/appointments?date=${input.date}`,
+        link: `/shop/appointments?date=${input.date}&queueId=${queue.id}`,
       })),
       {
         userId,
@@ -240,8 +292,8 @@ export class AppointmentsService {
         title: status === 'confirmed' ? `Token ${label} confirmed` : `Token ${label} booked`,
         body:
           status === 'confirmed'
-            ? `${shop.name} · ${when}`
-            : `${shop.name} will confirm it. ${when}`,
+            ? `${placeLabel(created)} · ${when}`
+            : `${placeLabel(created)} will confirm it. ${when}`,
         link: `/appointments/${created.id}`,
       },
     ]);
@@ -332,21 +384,21 @@ export class AppointmentsService {
             slug: true,
             whatsapp: true,
             ownerId: true,
-            staff: { where: { disabledAt: null }, select: { userId: true } },
+            staff: { select: staffQueuesSelect },
           },
         },
       },
     });
     const label = tokenLabel({ number: a.tokenNumber, isExtra: a.isExtra });
     await this.notifier.notify(
-      [a.shop.ownerId, ...a.shop.staff.map((s) => s.userId)].map((recipient) => ({
+      queueRecipients(a.shop, a.session.queue.id).map((recipient) => ({
         userId: recipient,
         type: 'appointment_update' as const,
         shopId: a.shopId,
         appointmentId: a.id,
         title: `Token ${label} cancelled`,
         body: `${a.customerName} cancelled${input.reason ? `: ${input.reason}` : '.'} ${formatDay(a.session.startsAt)}`,
-        link: `/shop/appointments?date=${indiaDate(a.session.startsAt)}`,
+        link: `/shop/appointments?date=${indiaDate(a.session.startsAt)}&queueId=${a.session.queue.id}`,
       })),
     );
     const { ownerId: _o, staff: _s, ...shop } = a.shop;

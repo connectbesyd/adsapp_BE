@@ -3,9 +3,12 @@ import {
   appointmentsAccess,
   bookingWindowEnd,
   canMoveAppointment,
+  closeAppointmentSessionSchema,
   EMPTY_APPOINTMENT_SCHEDULE,
   indiaDateTime,
   planDaySessions,
+  queueBookable,
+  reopenAppointmentSessionSchema,
   sessionTokenCount,
   tokenLabel,
   tokenTime,
@@ -94,27 +97,55 @@ describe('appointment tokens (S-21, U-35)', () => {
     expect(bookingWindowEnd('month_end', 7, new Date('2026-12-02T06:00:00Z'))).toBe('2026-12-31');
   });
 
-  it('bookings need the package, a live shop, bookings on and a session', () => {
+  it('bookings need the package, a live shop, bookings on and a queue with a session', () => {
     const later = new Date(Date.now() + 86_400_000);
-    const on = { enabled: true, schedule };
-    expect(appointmentsAccess({ status: 'live', appointmentsUntil: null }, on)).toEqual({
+    const live = { status: 'live', appointmentsUntil: later };
+    const on = { enabled: true };
+    const queues = [{ schedule }];
+    expect(appointmentsAccess({ status: 'live', appointmentsUntil: null }, on, queues)).toEqual({
       open: false,
       reason: 'package',
     });
-    expect(appointmentsAccess({ status: 'paused', appointmentsUntil: later }, on).reason).toBe(
-      'shop_not_live',
-    );
     expect(
-      appointmentsAccess({ status: 'live', appointmentsUntil: later }, { ...on, enabled: false })
-        .reason,
-    ).toBe('off');
+      appointmentsAccess({ status: 'paused', appointmentsUntil: later }, on, queues).reason,
+    ).toBe('shop_not_live');
+    expect(appointmentsAccess(live, { enabled: false }, queues).reason).toBe('off');
+    expect(appointmentsAccess(live, null, queues).reason).toBe('off');
     expect(
-      appointmentsAccess(
-        { status: 'live', appointmentsUntil: later },
-        { enabled: true, schedule: EMPTY_APPOINTMENT_SCHEDULE },
-      ).reason,
+      appointmentsAccess(live, on, [{ schedule: EMPTY_APPOINTMENT_SCHEDULE }]).reason,
     ).toBe('no_sessions');
-    expect(appointmentsAccess({ status: 'live', appointmentsUntil: later }, on).open).toBe(true);
+    expect(appointmentsAccess(live, on, []).reason).toBe('no_sessions');
+    expect(appointmentsAccess(live, on, queues).open).toBe(true);
+    // One doctor without sessions doesn't close the clinic while another has some.
+    expect(
+      appointmentsAccess(live, on, [{ schedule: EMPTY_APPOINTMENT_SCHEDULE }, { schedule }]).open,
+    ).toBe(true);
+  });
+
+  it('a queue is bookable only when on, within the package limit and not deleted', () => {
+    const q = { active: true, disabledAt: null, archivedAt: null };
+    expect(queueBookable(q)).toBe(true);
+    expect(queueBookable({ ...q, active: false })).toBe(false);
+    expect(queueBookable({ ...q, disabledAt: new Date() })).toBe(false);
+    expect(queueBookable({ ...q, archivedAt: new Date() })).toBe(false);
+  });
+
+  it('close and reopen: a range of at most 31 days, not with one session', () => {
+    const ok = closeAppointmentSessionSchema.safeParse({
+      queueId: '0193b3a0-0000-7000-8000-000000000001',
+      date: '2026-12-02',
+      toDate: '2026-12-10',
+      reason: 'Doctor on leave',
+    });
+    expect(ok.success).toBe(true);
+    const bad = (over: Record<string, unknown>) =>
+      closeAppointmentSessionSchema.safeParse({ date: '2026-12-02', reason: 'Holiday', ...over })
+        .success;
+    expect(bad({ toDate: '2026-12-01' })).toBe(false);
+    expect(bad({ toDate: '2027-01-02' })).toBe(false); // 32 days
+    expect(bad({ toDate: '2027-01-01' })).toBe(true); // 31 days
+    expect(bad({ toDate: '2026-12-03', sessionStart: '09:00' })).toBe(false);
+    expect(reopenAppointmentSessionSchema.safeParse({ date: '2026-12-02' }).success).toBe(true);
   });
 
   it('status moves only forward', () => {

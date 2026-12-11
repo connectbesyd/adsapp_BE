@@ -17,6 +17,7 @@ const schedule = {
 const sessionRow = {
   id: 'sess',
   shopId: 's1',
+  queueId: 'q1',
   date: new Date(`${DATE}T00:00:00Z`),
   startsAt: indiaDateTime(DATE, '09:00'),
   endsAt: indiaDateTime(DATE, '11:00'),
@@ -47,7 +48,12 @@ const appt = (over: Record<string, unknown> = {}) => ({
   dayAlertAt: null,
   createdAt: NOW,
   updatedAt: NOW,
-  session: { startsAt: sessionRow.startsAt, endsAt: sessionRow.endsAt },
+  session: {
+    startsAt: sessionRow.startsAt,
+    endsAt: sessionRow.endsAt,
+    queueId: 'q1',
+    queue: { id: 'q1', name: 'Dr. Meera', subtitle: 'ENT' },
+  },
   shop: { id: 's1', name: 'City Clinic', slug: 'city-clinic', whatsapp: null },
   ...over,
 });
@@ -59,11 +65,30 @@ describe('AppointmentsService.book (U-35)', () => {
   let settings: Record<string, unknown> | null;
   let dayCount: number;
   let upcomingCount: number;
+  let queues: Record<string, unknown>[];
+  const queue = (id: string, name: string, over: Record<string, unknown> = {}) => ({
+    id,
+    name,
+    subtitle: null,
+    schedule,
+    sortOrder: 0,
+    active: true,
+    disabledAt: null,
+    archivedAt: null,
+    ...over,
+  });
   const tx = {
     $executeRaw: jest.fn(),
-    $queryRaw: jest.fn().mockResolvedValue([{ id: 'sess' }]),
+    // The queue row (FOR SHARE), then the session row (FOR UPDATE).
+    $queryRaw: jest.fn((sql: TemplateStringsArray) =>
+      Promise.resolve(
+        sql.join('?').includes('appointment_queues')
+          ? [{ active: true, disabled_at: null }]
+          : [{ id: 'sess' }],
+      ),
+    ),
     appointmentSession: {
-      count: jest.fn().mockResolvedValue(1),
+      findMany: jest.fn().mockResolvedValue([{ date: new Date(`${DATE}T00:00:00Z`) }]),
       createMany: jest.fn(),
       findUniqueOrThrow: jest.fn().mockResolvedValue(sessionRow),
     },
@@ -80,6 +105,7 @@ describe('AppointmentsService.book (U-35)', () => {
   const prisma = {
     shop: { findUnique: jest.fn(() => Promise.resolve(shop)) },
     appointmentSettings: { findUnique: jest.fn(() => Promise.resolve(settings)) },
+    appointmentQueue: { findMany: jest.fn(() => Promise.resolve(queues)) },
     $transaction: jest.fn((fn: (t: typeof tx) => unknown) => fn(tx)),
   };
   const notifier = { notify: jest.fn() };
@@ -92,6 +118,7 @@ describe('AppointmentsService.book (U-35)', () => {
   );
   const input = {
     shopId: 's1',
+    queueId: 'q1',
     date: DATE,
     sessionStart: '09:00',
     name: 'Ravi',
@@ -108,15 +135,18 @@ describe('AppointmentsService.book (U-35)', () => {
       status: 'live',
       ownerId: 'owner',
       appointmentsUntil: new Date(NOW.getTime() + 30 * 86_400_000),
-      staff: [{ userId: 'staff1', disabledAt: null }],
+      staff: [
+        { userId: 'staff1', disabledAt: null, queues: [] }, // receptionist: every queue
+        { userId: 'anil', disabledAt: null, queues: [{ queueId: 'q2' }] }, // Dr. Anil's own login
+      ],
     };
     settings = {
       enabled: true,
       autoApprove: true,
       windowMode: 'days',
       daysAhead: 7,
-      schedule,
     };
+    queues = [queue('q1', 'Dr. Meera'), queue('q2', 'Dr. Anil')];
   });
 
   it('auto-approve: confirmed at once with the lowest token; shop and customer told', async () => {
@@ -128,8 +158,37 @@ describe('AppointmentsService.book (U-35)', () => {
     });
     expect(tx.$executeRaw).toHaveBeenCalled(); // per customer/shop lock
     expect(cache.forget).toHaveBeenCalledWith('s1'); // availability shows it at once
-    const [[sent]] = notifier.notify.mock.calls as [[{ userId: string; type: string }[]]];
+    const [[sent]] = notifier.notify.mock.calls as [
+      [{ userId: string; type: string; title: string; body: string }[]],
+    ];
+    // Dr. Anil's own login isn't told about Dr. Meera's bookings.
     expect(sent.map((n) => n.userId)).toEqual(['owner', 'staff1', 'u1']);
+    expect(sent[0]?.title).toBe('New booking #1 · Dr. Meera');
+    expect(sent[2]?.body).toMatch(/^City Clinic · Dr\. Meera · /);
+  });
+
+  it('books into the queue asked for: its own session row is locked', async () => {
+    await service.book('u1', { ...input, queueId: 'q2' }, NOW);
+    const queueLock = (tx.$queryRaw.mock.calls as unknown as [TemplateStringsArray, ...unknown[]][])
+      .find(([sql]) => sql.join('?').includes('appointment_queues'));
+    expect(queueLock?.[1]).toBe('q2');
+  });
+
+  it('an unknown queue is NOT_FOUND; one switched off or over the limit takes no bookings', async () => {
+    await expect(
+      failure(service.book('u1', { ...input, queueId: 'q9' }, NOW)),
+    ).resolves.toMatchObject({ code: ErrorCode.NOT_FOUND });
+    queues = [queue('q1', 'Dr. Meera', { active: false }), queue('q2', 'Dr. Anil')];
+    await expect(failure(service.book('u1', input, NOW))).resolves.toEqual({
+      code: ErrorCode.SESSION_UNAVAILABLE,
+      details: { reason: 'queue_unavailable' },
+    });
+    queues = [queue('q1', 'Dr. Meera', { disabledAt: NOW }), queue('q2', 'Dr. Anil')];
+    await expect(failure(service.book('u1', input, NOW))).resolves.toEqual({
+      code: ErrorCode.SESSION_UNAVAILABLE,
+      details: { reason: 'queue_unavailable' },
+    });
+    expect(tx.appointment.create).not.toHaveBeenCalled();
   });
 
   it('manual approval: the booking waits (pending) and holds its token', async () => {
@@ -142,7 +201,7 @@ describe('AppointmentsService.book (U-35)', () => {
     await expect(failure(service.book('owner', input, NOW))).resolves.toMatchObject({
       code: ErrorCode.OWN_SHOP_APPOINTMENT,
     });
-    await expect(failure(service.book('staff1', input, NOW))).resolves.toMatchObject({
+    await expect(failure(service.book('anil', input, NOW))).resolves.toMatchObject({
       code: ErrorCode.OWN_SHOP_APPOINTMENT,
     });
   });
@@ -223,9 +282,14 @@ describe('ShopAppointmentsService.move (S-22)', () => {
     },
     activityLog: { create: jest.fn() },
   };
-  const prisma = { $transaction: jest.fn((fn: (t: typeof tx) => unknown) => fn(tx)) };
+  let links: { queueId: string }[];
+  const prisma = {
+    $transaction: jest.fn((fn: (t: typeof tx) => unknown) => fn(tx)),
+    appointmentQueueStaff: { findMany: jest.fn(() => Promise.resolve(links)) },
+  };
   const notifier = { notify: jest.fn() };
   const cache = { forget: jest.fn() };
+  const staff = { shopId: 's1', role: 'staff' as const, userId: 'staff1' };
   const service = new ShopAppointmentsService(
     prisma as unknown as PrismaService,
     notifier as unknown as NotifierService,
@@ -235,11 +299,22 @@ describe('ShopAppointmentsService.move (S-22)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     moved = 1;
+    links = [];
     current = appt({ status: 'pending' });
   });
 
+  it("a doctor's own login can't touch another doctor's tokens", async () => {
+    links = [{ queueId: 'q2' }];
+    await expect(
+      failure(service.move(staff, 'a1', { status: 'confirmed' }, NOW)),
+    ).resolves.toMatchObject({ code: ErrorCode.NOT_FOUND });
+    expect(tx.appointment.updateMany).not.toHaveBeenCalled();
+    links = [{ queueId: 'q1' }];
+    await expect(service.move(staff, 'a1', { status: 'confirmed' }, NOW)).resolves.toBeDefined();
+  });
+
   it('rejecting tells the customer why', async () => {
-    await service.move('s1', 'staff1', 'a1', { status: 'rejected', reason: 'Fully booked' }, NOW);
+    await service.move(staff, 'a1', { status: 'rejected', reason: 'Fully booked' }, NOW);
     expect(tx.appointment.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: 'a1', shopId: 's1', status: 'pending' },
@@ -252,7 +327,7 @@ describe('ShopAppointmentsService.move (S-22)', () => {
     const [[sent]] = notifier.notify.mock.calls as [[{ title: string; body: string }[]]];
     expect(sent[0]).toMatchObject({
       title: 'Token #13 not accepted',
-      body: 'City Clinic: Fully booked',
+      body: 'City Clinic · Dr. Meera: Fully booked',
     });
     expect(cache.forget).toHaveBeenCalledWith('s1'); // the freed number shows again
   });
@@ -260,22 +335,22 @@ describe('ShopAppointmentsService.move (S-22)', () => {
   it('done and no-show only once the session has started', async () => {
     current = appt({ status: 'confirmed' });
     await expect(
-      failure(service.move('s1', 'staff1', 'a1', { status: 'completed' }, NOW)),
+      failure(service.move(staff, 'a1', { status: 'completed' }, NOW)),
     ).resolves.toMatchObject({ code: ErrorCode.APPOINTMENT_STATE_INVALID });
     await expect(
-      service.move('s1', 'staff1', 'a1', { status: 'completed' }, indiaDateTime(DATE, '09:30')),
+      service.move(staff, 'a1', { status: 'completed' }, indiaDateTime(DATE, '09:30')),
     ).resolves.toBeDefined();
   });
 
   it('refuses moves that go back, and a move another device made first', async () => {
     current = appt({ status: 'completed' });
     await expect(
-      failure(service.move('s1', 'staff1', 'a1', { status: 'confirmed' }, NOW)),
+      failure(service.move(staff, 'a1', { status: 'confirmed' }, NOW)),
     ).resolves.toMatchObject({ code: ErrorCode.APPOINTMENT_STATE_INVALID });
     current = appt({ status: 'pending' });
     moved = 0;
     await expect(
-      failure(service.move('s1', 'staff1', 'a1', { status: 'confirmed' }, NOW)),
+      failure(service.move(staff, 'a1', { status: 'confirmed' }, NOW)),
     ).resolves.toMatchObject({ code: ErrorCode.APPOINTMENT_STATE_INVALID });
   });
 });
@@ -320,7 +395,7 @@ describe('AppointmentJobsService', () => {
     });
     const [[sent]] = notifier.notify.mock.calls as [[{ title: string; body: string }[]]];
     expect(sent[0]).toMatchObject({
-      title: 'Today: token #13 at City Clinic',
+      title: 'Today: token #13 at City Clinic · Dr. Meera',
       body: 'Please come between 9:45–10:30 AM.',
     });
   });

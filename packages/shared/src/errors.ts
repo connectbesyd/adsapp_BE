@@ -229,6 +229,11 @@ export const ErrorCode = {
   APPOINTMENT_STATE_INVALID: 'APPOINTMENT_STATE_INVALID',
   /** Owners and staff can't book a token at their own shop. */
   OWN_SHOP_APPOINTMENT: 'OWN_SHOP_APPOINTMENT',
+  /**
+   * The queue (doctor, chair, bay) has upcoming tokens: close its days first.
+   * details: { upcoming }
+   */
+  QUEUE_HAS_BOOKINGS: 'QUEUE_HAS_BOOKINGS',
 
   // Videos (U-24 – U-27, S-20, A-11a)
   /** Not a YouTube Shorts / watch / youtu.be link. */

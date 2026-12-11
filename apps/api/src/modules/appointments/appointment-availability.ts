@@ -1,6 +1,5 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import {
-  type AppointmentSchedule,
   type PublicAppointmentSession,
   TOKEN_HOLDING_STATUSES,
   tokenTime,
@@ -9,7 +8,7 @@ import type Redis from 'ioredis';
 import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { REDIS } from '../../infra/redis/redis.module';
-import { type DaySession, dbDate, plannedDay } from './appointment-days';
+import { type DaySession, dbDate, plannedDay, type QueuePlan } from './appointment-days';
 import { hhmm } from './appointment.mapper';
 
 /**
@@ -20,15 +19,18 @@ import { hhmm } from './appointment.mapper';
  */
 export const AVAILABILITY_CACHE_SECONDS = 10;
 
-/** One key per shop, so the key space is bounded by the number of shops. */
-export const availabilityKey = (shopId: string) => `appt:avail:${shopId}`;
+/** One key per shop (all its queues), so the key space is bounded by the number of shops. v2: grouped by queue. */
+export const availabilityKey = (shopId: string) => `appt:avail:v2:${shopId}`;
 
 /** The saved rows of a booking window: what the database knows, nothing derived. */
 export interface AvailabilityWindow {
   from: string;
   to: string;
-  /** Saved sessions by day (YYYY-MM-DD), in start order. Days without any aren't listed. */
-  saved: Record<string, DaySession[]>;
+  /**
+   * Saved sessions by queue id, then day (YYYY-MM-DD), in start order. Days
+   * without any aren't listed.
+   */
+  saved: Record<string, Record<string, DaySession[]>>;
   /** Token numbers held (not extra) by session id. */
   taken: Record<string, number[]>;
 }
@@ -36,8 +38,9 @@ export interface AvailabilityWindow {
 type Db = Pick<Prisma.TransactionClient, 'appointmentSession' | 'appointment'>;
 
 /**
- * Every saved session from `from` to `to` and the tokens they hold: two
- * queries for the whole window, whatever its length (N1). Days without
+ * Every saved session of the shop's queues from `from` to `to` and the tokens
+ * they hold: two queries for the whole window, whatever its length and the
+ * number of queues (N1). Days without
  * saved sessions are planned from the schedule later, without the database.
  */
 export async function loadWindow(
@@ -51,6 +54,7 @@ export async function loadWindow(
     orderBy: { startsAt: 'asc' },
     select: {
       id: true,
+      queueId: true,
       date: true,
       startsAt: true,
       endsAt: true,
@@ -72,24 +76,25 @@ export async function loadWindow(
       })
     : [];
 
-  const saved: Record<string, DaySession[]> = {};
-  for (const { date, ...session } of rows) {
-    (saved[date.toISOString().slice(0, 10)] ??= []).push(session);
+  const saved: Record<string, Record<string, DaySession[]>> = {};
+  for (const { date, queueId, ...session } of rows) {
+    ((saved[queueId] ??= {})[date.toISOString().slice(0, 10)] ??= []).push(session);
   }
   const taken: Record<string, number[]> = {};
   for (const h of held) (taken[h.sessionId] ??= []).push(h.tokenNumber);
   return { from, to, saved, taken };
 }
 
-/** Each date's sessions as customers see them, from the loaded window. No database. */
+/** Each date's sessions of one queue as customers see them, from the loaded window. No database. */
 export function windowDays(
   window: AvailabilityWindow,
+  queue: Pick<QueuePlan, 'id' | 'schedule'>,
   dates: string[],
-  schedule: AppointmentSchedule,
   now: Date,
 ): { date: string; sessions: PublicAppointmentSession[] }[] {
+  const saved = window.saved[queue.id] ?? {};
   return dates.map((date) => {
-    const sessions = window.saved[date] ?? plannedDay(schedule, date);
+    const sessions = saved[date] ?? plannedDay(queue.schedule, date);
     return {
       date,
       sessions: sessions.map((s) =>
@@ -178,14 +183,17 @@ export class AppointmentAvailabilityCache {
 
 /** JSON turns dates into strings; turn them back. */
 function revive(w: AvailabilityWindow): AvailabilityWindow {
-  const saved: Record<string, DaySession[]> = {};
-  for (const [date, sessions] of Object.entries(w.saved)) {
-    saved[date] = sessions.map((s) => ({
-      ...s,
-      startsAt: new Date(s.startsAt),
-      endsAt: new Date(s.endsAt),
-      closedAt: s.closedAt ? new Date(s.closedAt) : null,
-    }));
+  const saved: Record<string, Record<string, DaySession[]>> = {};
+  for (const [queueId, days] of Object.entries(w.saved)) {
+    const out: Record<string, DaySession[]> = (saved[queueId] = {});
+    for (const [date, sessions] of Object.entries(days)) {
+      out[date] = sessions.map((s) => ({
+        ...s,
+        startsAt: new Date(s.startsAt),
+        endsAt: new Date(s.endsAt),
+        closedAt: s.closedAt ? new Date(s.closedAt) : null,
+      }));
+    }
   }
   return { ...w, saved };
 }

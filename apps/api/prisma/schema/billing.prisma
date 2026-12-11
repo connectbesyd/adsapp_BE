@@ -46,6 +46,8 @@ model Package {
   maxStaff               Int      @default(0) @map("max_staff")
   /// Live shop videos (S-20).
   maxShopVideos          Int      @default(0) @map("max_shop_videos")
+  /// Appointment queues (doctors, chairs, bays); 0 without Appointments.
+  maxAppointmentQueues   Int      @default(0) @map("max_appointment_queues")
   priorityRanking        Boolean  @default(false) @map("priority_ranking")
   notifyFollowers        Boolean  @default(false) @map("notify_followers")
   allInsights            Boolean  @default(false) @map("all_insights")

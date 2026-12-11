@@ -4,7 +4,7 @@ import { logActivity } from '../../common/activity-log/activity-log';
 import { AppError } from '../../common/errors/app-error';
 import { MailService } from '../../infra/mail/mail.module';
 import { PrismaService } from '../../infra/prisma/prisma.service';
-import { customerMessage } from '../appointments/shop-appointments.service';
+import { customerMessage, messageInclude } from '../appointments/appointment.mapper';
 import { NotifierService } from '../notifications/notifier.service';
 
 export type ShopStatusAction = 'pause' | 'suspend' | 'restore';
@@ -85,10 +85,7 @@ export class ShopStatusService {
         to === 'suspended'
           ? await tx.appointment.findMany({
               where: { shopId, status: { in: ['pending', 'confirmed'] }, expectedAt: { gt: now } },
-              include: {
-                session: { select: { startsAt: true, endsAt: true } },
-                shop: { select: { name: true } },
-              },
+              include: messageInclude,
             })
           : [];
       if (cancelled.length > 0) {

@@ -42,6 +42,8 @@ export interface PackageLimits {
   maxStaff: number;
   /** Live shop videos (S-20). */
   maxShopVideos: number;
+  /** Appointment queues: doctors, chairs, bays (0 without Appointments). */
+  maxAppointmentQueues: number;
   /** ×boost in the feed score and banners first (PRD §10). */
   priorityRanking: boolean;
   /** Followers are told about new offers and coupons (S-10). */
@@ -57,6 +59,7 @@ export const FREE_PACKAGE_LIMITS: Readonly<PackageLimits> = {
   maxBanners: 0,
   maxStaff: 0,
   maxShopVideos: 0,
+  maxAppointmentQueues: 0,
   priorityRanking: false,
   notifyFollowers: false,
   allInsights: false,

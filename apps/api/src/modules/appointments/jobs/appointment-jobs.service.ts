@@ -2,15 +2,15 @@ import { Injectable, Logger } from '@nestjs/common';
 import { addDaysToDate, indiaDate, indiaDayStart, tokenLabel } from '@adsapp/shared';
 import { PrismaService } from '../../../infra/prisma/prisma.service';
 import { NotifierService } from '../../notifications/notifier.service';
-import { formatWindow, windowOf } from '../appointment.mapper';
-import { customerMessage } from '../shop-appointments.service';
+import {
+  customerMessage,
+  formatWindow,
+  messageInclude,
+  placeLabel,
+  windowOf,
+} from '../appointment.mapper';
 
 const BATCH = 500;
-
-const messageInclude = {
-  session: { select: { startsAt: true, endsAt: true } },
-  shop: { select: { name: true } },
-} as const;
 
 /**
  * Appointment housekeeping (worker):
@@ -88,7 +88,7 @@ export class AppointmentJobsService {
           const label = tokenLabel({ number: a.tokenNumber, isExtra: a.isExtra });
           return {
             ...customerMessage(a, 'today', null),
-            title: `Today: token ${label} at ${a.shop.name}`,
+            title: `Today: token ${label} at ${placeLabel(a)}`,
             body: `Please come between ${formatWindow(w.from, w.to)}.`,
           };
         }),
