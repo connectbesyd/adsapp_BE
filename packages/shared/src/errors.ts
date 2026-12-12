@@ -139,6 +139,8 @@ export const ErrorCode = {
   PHONE_IN_USE: 'PHONE_IN_USE',
   /** Saved locations are full (10). */
   LOCATION_LIMIT_REACHED: 'LOCATION_LIMIT_REACHED',
+  /** Saved offers or saved shops are full (U-39); details `{ kind: 'offer' | 'shop', limit }`. */
+  SAVE_LIMIT_REACHED: 'SAVE_LIMIT_REACHED',
   /** A shop owner can't delete the account while the shop exists: contact support. */
   ACCOUNT_DELETE_BLOCKED: 'ACCOUNT_DELETE_BLOCKED',
   /** The account has no phone (or email) to send the code to. */

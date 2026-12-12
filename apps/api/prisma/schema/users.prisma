@@ -65,6 +65,8 @@ model User {
   staffAdded          ShopStaff[]          @relation("StaffAddedBy")
   follows             Follow[]
   offerLikes          OfferLike[]
+  savedOffers         SavedOffer[]
+  savedShops          SavedShop[]
   localEvents         LocalEvent[]
   eventPayments       Payment[]
   eventLikes          EventLike[]

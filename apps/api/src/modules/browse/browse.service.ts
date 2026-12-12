@@ -28,6 +28,7 @@ import {
 } from './browse-queries';
 import { BrowseCache } from './browse-cache';
 import { type FeedRankSettings, rank, rankByScore, roundPoint } from './browse-ranking';
+import { savedOfferIds } from '../saves/saved-lookup';
 
 /**
  * Guest browsing (U-04 – U-07, U-10): the offers and coupons feed, the shops
@@ -35,7 +36,7 @@ import { type FeedRankSettings, rank, rankByScore, roundPoint } from './browse-r
  * popular order (U-34: likes, nearness, freshness, Premium boost); the shops
  * list is nearest first. The location is used for this query only and never
  * stored. The whole ranked list is cached for 60 s (`BrowseCache`) and each
- * request reads only its page; per-user fields (`liked`) are added after the
+ * request reads only its page; per-user fields (`liked`, `saved`) are added after the
  * cache.
  */
 @Injectable()
@@ -87,13 +88,18 @@ export class BrowseService {
         return ranked.map((r) => this.feedItem(r, now));
       },
     );
-    const liked = await this.likedOffers(
-      userId,
-      page.items.map((i) => i.offer.id),
-    );
+    const ids = page.items.map((i) => i.offer.id);
+    const [liked, saved] = await Promise.all([
+      this.likedOffers(userId, ids),
+      savedOfferIds(this.prisma, userId, ids),
+    ]);
     return {
       ...page,
-      items: page.items.map((i) => ({ ...i, liked: liked ? liked.has(i.offer.id) : null })),
+      items: page.items.map((i) => ({
+        ...i,
+        liked: liked ? liked.has(i.offer.id) : null,
+        saved: saved ? saved.has(i.offer.id) : null,
+      })),
     };
   }
 
@@ -229,6 +235,7 @@ export class BrowseService {
           : null,
       shop: this.shopSummary(r, now),
       liked: null,
+      saved: null,
     };
   }
 

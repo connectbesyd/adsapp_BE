@@ -25,6 +25,7 @@ export * from './moderation.js';
 export * from './admin-panel.js';
 export * from './support.js';
 export * from './likes.js';
+export * from './saves.js';
 export * from './events.js';
 export * from './banners.js';
 export * from './whatsapp.js';

@@ -28,6 +28,7 @@ import { BrowseModule } from './modules/browse/browse.module';
 import { CatalogModule } from './modules/catalog/catalog.module';
 import { CouponsModule } from './modules/coupons/coupons.module';
 import { LikesModule } from './modules/likes/likes.module';
+import { SavesModule } from './modules/saves/saves.module';
 import { LocalEventsModule } from './modules/local-events/local-events.module';
 import { ModerationModule } from './modules/moderation/moderation.module';
 import { NotificationsModule } from './modules/notifications/notifications.module';
@@ -61,6 +62,7 @@ import { MediaModule } from './modules/media/media.module';
     BannersModule,
     CouponsModule,
     LikesModule,
+    SavesModule,
     LocalEventsModule,
     BrowseModule,
     ProfileModule,

@@ -28,6 +28,7 @@ _Last updated: 27 November 2026._
 | Support tickets | S-16, A-14 | Done, not committed |
 | Videos: YouTube Shorts links by users and shops, radius feed, reports | U-24 – U-27, S-20, A-11a | Not started (added to the PRD 23 Nov; Instagram Reels are Phase 2, U-28) |
 | Offer photos (1–3, required), likes and shares | S-08, U-05, U-19, U-29 | Done, not committed (PRD v1.2) |
+| Saved offers and shops (private bookmark list) | U-39 | Done, not committed (12 Dec 2026; web app too) |
 | Popular feed order (likes × nearness × freshness × Premium boost) | U-34, U-04, U-07 | Done, not committed |
 | Paid local events: post, Events feed, likes, checkout, invoices | U-30 – U-32 | Done, not committed (paying needs Razorpay keys and an event price) |
 | Event reports and event moderation | U-33, A-11b | Done, not committed |
@@ -262,6 +263,17 @@ Claims, redemptions, follows and orders are recorded by the server. Events go in
 | `PUT` / `DELETE /offers/:id/like` | Customer (`user`, `owner`) | Idempotent; answers `{ liked, likeCount }`. Only live offers; owners can't like their own shop's (`FORBIDDEN`); 60 a minute |
 
 Feed cards, the shop page and the offer page carry `images`, `likeCount` and `liked` (null for guests). Daily `likes` (from the like rows) are in the insights charts and per-offer stats. Shares are not counted (6 Dec 2026, migration `20261206120000_drop_share_counts` dropped the `share` event and the `shares` columns). Deleting an account removes its likes and lowers the counts.
+
+## Saved offers and shops (U-39, 12 Dec 2026)
+
+| Endpoint | Who | What it does |
+| --- | --- | --- |
+| `PUT` / `DELETE /offers/:id/save` | Customer (`user`, `owner`) | Idempotent; answers `{ saved }`. Only live offers of live shops (`NOT_FOUND`); at most 500 (`SAVE_LIMIT_REACHED { kind, limit }`); removing always works |
+| `PUT` / `DELETE /shops/:shopId/save` | Customer (`user`, `owner`) | The same for live shops; at most 500 |
+| `GET /me/saved/offers?page=` | Customer | 20 a page, newest save first; `available: false` for ended or removed offers and paused shops |
+| `GET /me/saved/shops?page=` | Customer | 20 a page, newest save first; `isLive: false` for paused or suspended shops |
+
+Feed cards and the offer page carry `saved`, the shop page `isSaved` (null for guests). Private: no count anywhere, the shop is never told. Account deletion deletes the saves. Migration `20261211194203_saved_offers_shops`.
 
 ## Popular feed order (U-34)
 

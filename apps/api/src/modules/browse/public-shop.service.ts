@@ -26,6 +26,7 @@ import { PrismaService } from '../../infra/prisma/prisma.service';
 import { placeRefs } from '../places/places.service';
 import { StorageService } from '../../infra/storage/storage.module';
 import { discountPercent } from '../catalog/catalog.mapper';
+import { savedOfferIds, shopSaved } from '../saves/saved-lookup';
 
 const liveOfferWhere = (now: Date): Prisma.OfferWhereInput => ({
   status: 'active',
@@ -86,19 +87,24 @@ export class PublicShopService {
     });
     if (!shop) throw notFound('This shop is not on Adsapp right now.');
 
-    const [location, following, claimed, liked, events, places] = await Promise.all([
-      this.location(shop.id),
-      userId
-        ? this.prisma.follow.findUnique({
-            where: { userId_shopId: { userId, shopId: shop.id } },
-            select: { userId: true },
-          })
-        : null,
-      this.claimedCoupons(userId, shop.offers),
-      this.likedOffers(userId, shop.offers),
-      this.taggedEvents(shop.id, now),
-      placeRefs(this.prisma, [shop.pincode]),
-    ]);
+    const offerIds = shop.offers.map((o) => o.id);
+    const [location, following, claimed, liked, saved, isSaved, events, places] = await Promise.all(
+      [
+        this.location(shop.id),
+        userId
+          ? this.prisma.follow.findUnique({
+              where: { userId_shopId: { userId, shopId: shop.id } },
+              select: { userId: true },
+            })
+          : null,
+        this.claimedCoupons(userId, shop.offers),
+        this.likedOffers(userId, shop.offers),
+        savedOfferIds(this.prisma, userId, offerIds),
+        shopSaved(this.prisma, userId, shop.id),
+        this.taggedEvents(shop.id, now),
+        placeRefs(this.prisma, [shop.pincode]),
+      ],
+    );
     const timings = parseTimings(shop.timings);
     // Items are shown only while the shop takes orders (S-06); otherwise they
     // stay hidden and aren't even read. Only the first page comes with the shop (LIM-15).
@@ -128,6 +134,7 @@ export class PublicShopService {
       landline: shop.landline,
       followerCount: shop.followerCount,
       isFollowing: userId ? following !== null : null,
+      isSaved,
       delivery: this.delivery(shop, itemsShown, timings, now),
       takesAppointments: appointmentsAccess(
         shop,
@@ -137,7 +144,7 @@ export class PublicShopService {
       ).open,
       offers: shop.offers
         .filter((o) => postShown(o, now, claimed))
-        .map((o) => this.offer(o, now, userId ? claimed : null, liked, itemsShown)),
+        .map((o) => this.offer(o, now, userId ? claimed : null, liked, saved, itemsShown)),
       items: firstItems.items,
       itemsHasMore: firstItems.hasMore,
       events,
@@ -239,16 +246,17 @@ export class PublicShopService {
     });
     if (!offer) throw notFound('This offer has ended or is not available.');
     const itemsShown = this.takesOrders(offer.shop);
-    const [location, claimed, liked] = await Promise.all([
+    const [location, claimed, liked, saved] = await Promise.all([
       this.location(offer.shop.id),
       this.claimedCoupons(userId, [offer]),
       this.likedOffers(userId, [offer]),
+      savedOfferIds(this.prisma, userId, [offer.id]),
     ]);
     if (!postShown(offer, now, claimed)) {
       throw notFound('This coupon has ended or is not available.');
     }
     return {
-      ...this.offer(offer, now, userId ? claimed : null, liked, itemsShown),
+      ...this.offer(offer, now, userId ? claimed : null, liked, saved, itemsShown),
       shop: {
         id: offer.shop.id,
         slug: offer.shop.slug,
@@ -266,6 +274,7 @@ export class PublicShopService {
     now: Date,
     claimed: Set<string> | null,
     liked: Set<string> | null,
+    saved: Set<string> | null,
     itemsShown: boolean,
   ): PublicOffer {
     const c = o.coupon;
@@ -279,6 +288,7 @@ export class PublicShopService {
       images: (o.images ?? []).map((k) => this.media(k)!),
       likeCount: o.likeCount,
       liked: liked ? liked.has(o.id) : null,
+      saved: saved ? saved.has(o.id) : null,
       discountType: o.discountType,
       discountLabel: discountLabel(o),
       validFrom: o.validFrom.toISOString(),

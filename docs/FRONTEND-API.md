@@ -350,7 +350,7 @@ Errors: `422 MEDIA_INVALID { field, reason }` with `reason` = `not_image` | `too
 - Places (towns and areas): `GET /browse/places?lat&lng` (nearby places with live shops) or `GET /browse/places?q=` (search by name, district or pincode). Opening a place = using its `lat`, `lng` and `radiusKm` in the normal feeds.
 - Categories for filters and the shop wizard: `GET /categories` (filter by `category=<slug>`).
 - Feeds: `GET /browse/feed` (offers and coupons: `type=all|offers|coupons`, `sort=popular|distance|newest`), `/browse/shops` (list and map), `/browse/banners` (area banners to show first), `/browse/events`, `/browse/videos`. Shared links open `/browse/shops/{slug}`, `/browse/offers/{id}`, `/browse/events/{id}`.
-- **Personal fields** (`liked`, `isFollowing`, `coupon.claimed`) are `null` for guests. Send the token to get them.
+- **Personal fields** (`liked`, `saved`, `isFollowing`, `isSaved`, `coupon.claimed`) are `null` for guests. Send the token to get them.
 - `distanceM` is rounded to about 1 km for caching. Recompute on the device for exact distance if needed.
 - **Analytics:** after a shop page, offer card or item is actually shown (in the browser, not in server rendering), send `POST /track { type, shopId, refId?, deviceId? }` with `type` = `visit` | `offer_view` | `coupon_click` | `item_click`. Guests send a random `deviceId` (8–64 characters of `A–Z a–z 0–9 _ -`) kept in localStorage. It always answers `204`. **Shares are not tracked**: the Share button only opens the share sheet, WhatsApp or Copy link.
 
@@ -436,6 +436,7 @@ The server enforces all of these. Reflecting them in the UI avoids dead ends.
 
 ### 12.4 Likes and follows (U-12, U-29)
 - `PUT`/`DELETE /offers/{id}/like` and `/events/{id}/like`; `POST`/`DELETE /shops/{shopId}/follow`. All are idempotent, so optimistic UI is safe. Owners can't like their own shop's offers (`FORBIDDEN`).
+- Saves (U-39): `PUT`/`DELETE /offers/{id}/save` and `/shops/{shopId}/save` answer `{ saved }` (idempotent; only live offers and shops; `SAVE_LIMIT_REACHED { kind, limit }` past 500). The private lists: `GET /me/saved/offers?page=` and `/me/saved/shops?page=` (20 a page, `hasMore`). Ended offers come with `available: false`, paused shops with `isLive: false`: show them greyed with Remove.
 
 ### 12.5 Orders (U-16, U-17, S-11, S-12)
 - Home delivery only, **cash on delivery**, one shop per cart. The shop page's `delivery` block has the radius, hours, fee, minimum order and free-delivery threshold.

@@ -78,6 +78,7 @@ model Shop {
   coupons       Coupon[]
   couponClaims  CouponClaim[]
   followers     Follow[]
+  savedBy       SavedShop[]
   notifications Notification[]
   orders        Order[]
   banners       Banner[]
@@ -260,6 +261,7 @@ model Offer {
   notifications Notification[]
   dailyStats    OfferDailyStats[]
   likes         OfferLike[]
+  savedBy       SavedOffer[]
 
   @@index([shopId, status])
   @@index([status, validTo])

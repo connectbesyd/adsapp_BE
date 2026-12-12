@@ -105,6 +105,8 @@ export const feedItemSchema = z.object({
   shop: shopSummarySchema,
   /** Whether the caller liked this offer (U-29); null for guests. */
   liked: z.boolean().nullable(),
+  /** Whether the caller saved this offer (U-39); null for guests. */
+  saved: z.boolean().nullable(),
 });
 export type FeedItem = z.infer<typeof feedItemSchema>;
 
@@ -163,6 +165,8 @@ export type PublicItemPage = z.infer<typeof publicItemPageSchema>;
 export const publicOfferSchema = offerCard.extend({
   /** Whether the caller liked this offer (U-29); null for guests. */
   liked: z.boolean().nullable(),
+  /** Whether the caller saved this offer (U-39); null for guests. */
+  saved: z.boolean().nullable(),
   terms: z.string().nullable(),
   validFrom: z.iso.datetime(),
   items: z.array(z.object({ id: z.string(), name: z.string() })),
@@ -211,6 +215,8 @@ export const publicShopSchema = z.object({
   followerCount: z.number().int(),
   /** Null for guests. */
   isFollowing: z.boolean().nullable(),
+  /** Whether the caller saved this shop (U-39); null for guests. */
+  isSaved: z.boolean().nullable(),
   /** Home delivery details; null when the shop doesn't deliver (no add-on, or switched off). */
   delivery: publicDeliverySchema.nullable(),
   /** Customers can book a token (show "Book appointment"; sessions: GET /browse/shops/:slug/appointments). */

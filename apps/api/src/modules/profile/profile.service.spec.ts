@@ -45,6 +45,8 @@ describe('ProfileService (U-18, U-20)', () => {
     follow: { deleteMany: jest.fn() },
     offerLike: { deleteMany: jest.fn() },
     eventLike: { deleteMany: jest.fn() },
+    savedOffer: { deleteMany: jest.fn() },
+    savedShop: { deleteMany: jest.fn() },
     localEvent: { deleteMany: jest.fn() },
     address: { deleteMany: jest.fn() },
     pushSubscription: { deleteMany: jest.fn() },
@@ -180,6 +182,8 @@ describe('ProfileService (U-18, U-20)', () => {
       expect(table.deleteMany).toHaveBeenCalledWith({ where: { userId: 'u1' } });
     }
     expect(db.$executeRaw).toHaveBeenCalled(); // follower counts go down
+    expect(db.savedOffer.deleteMany).toHaveBeenCalledWith({ where: { userId: 'u1' } });
+    expect(db.savedShop.deleteMany).toHaveBeenCalledWith({ where: { userId: 'u1' } });
     expect(db.couponClaim.updateMany).toHaveBeenCalledWith({
       where: { userId: 'u1', status: 'issued' },
       data: { status: 'expired' },

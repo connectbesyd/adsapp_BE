@@ -33,6 +33,38 @@ model OfferLike {
   @@map("offer_likes")
 }
 
+/// U-39. A private bookmark: no count, the shop is never told. The list
+/// reads (user_id, created_at DESC); deleting the offer deletes the save.
+model SavedOffer {
+  userId    String   @map("user_id") @db.Uuid
+  offerId   String   @map("offer_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  offer Offer @relation(fields: [offerId], references: [id], onDelete: Cascade)
+
+  @@id([userId, offerId])
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([offerId])
+  @@map("saved_offers")
+}
+
+/// U-39. A private bookmark of a shop; unlike Follow (U-12) it has no count
+/// and brings no notifications.
+model SavedShop {
+  userId    String   @map("user_id") @db.Uuid
+  shopId    String   @map("shop_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  @@id([userId, shopId])
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([shopId])
+  @@map("saved_shops")
+}
+
 enum NotificationType {
   new_offer
   new_coupon
