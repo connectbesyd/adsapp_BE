@@ -12,12 +12,13 @@ describe('BillingSyncService (S-04, S-18)', () => {
     packageId?: string | null;
     deliveryAddonUntil: Date | null;
     appointmentsUntil?: Date | null;
+    queuePacks?: number;
   };
   let subs: Record<string, unknown>[];
   const db = {
     $queryRaw: jest.fn(),
     shop: {
-      findUniqueOrThrow: jest.fn(() => Promise.resolve(shop)),
+      findUniqueOrThrow: jest.fn(() => Promise.resolve({ queuePacks: 0, ...shop })),
       findUnique: jest
         .fn()
         .mockResolvedValue({ name: 'Rani', ownerId: 'o1', owner: { email: null } }),
@@ -77,6 +78,7 @@ describe('BillingSyncService (S-04, S-18)', () => {
         packageId: 'pk-premium',
         deliveryAddonUntil: null,
         appointmentsUntil: null,
+        queuePacks: 0,
       },
     });
     expect(db.offer.updateMany).toHaveBeenCalledWith(
@@ -133,6 +135,7 @@ describe('BillingSyncService (S-04, S-18)', () => {
         packageId: 'pkg',
         deliveryAddonUntil: sub.currentPeriodEnd,
         appointmentsUntil: sub.currentPeriodEnd,
+        queuePacks: 0,
       },
     });
     const [[sent]] = notifier.notify.mock.calls as [[{ title: string }[]]];

@@ -144,6 +144,11 @@ function setup() {
     },
   };
   const prisma = {
+    user: {
+      findUnique: jest.fn(() =>
+        Promise.resolve({ phone: '+919000000009', phoneVerifiedAt: new Date() }),
+      ),
+    },
     shop: {
       findFirst: jest.fn(() => Promise.resolve(shop)),
       findUnique: jest.fn(() => Promise.resolve(shop)),

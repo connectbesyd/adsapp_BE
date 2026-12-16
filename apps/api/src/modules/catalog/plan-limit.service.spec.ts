@@ -117,27 +117,28 @@ describe('PlanLimitService (rule 4, S-05)', () => {
     });
   });
 
-  it('allows Basic 10 live offers and 3 coupons', async () => {
+  it('allows Basic 15 live offers and 10 coupons', async () => {
     pkg = 'basic';
-    used = 9;
+    used = 14;
     await expect(check('offer')).resolves.toBe('ok');
-    used = 10;
+    used = 15;
     await expect(check('offer')).resolves.toMatchObject({
       code: ErrorCode.PLAN_LIMIT_REACHED,
-      details: { resource: 'offer', limit: 10, plan: 'basic' },
+      details: { resource: 'offer', limit: 15, plan: 'basic' },
     });
-    used = 2;
+    used = 9;
     await expect(check('coupon')).resolves.toBe('ok');
-    used = 3;
-    await expect(check('coupon')).resolves.toMatchObject({ details: { limit: 3 } });
+    used = 10;
+    await expect(check('coupon')).resolves.toMatchObject({ details: { limit: 10 } });
   });
 
-  it('allows Premium 80 live offers', async () => {
+  it('allows Premium 30 live offers and 30 coupons', async () => {
     pkg = 'premium';
-    used = 79;
+    used = 29;
     await expect(check('offer')).resolves.toBe('ok');
-    used = 80;
-    await expect(check('offer')).resolves.toMatchObject({ details: { limit: 80 } });
+    used = 30;
+    await expect(check('offer')).resolves.toMatchObject({ details: { limit: 30 } });
+    await expect(check('coupon')).resolves.toMatchObject({ details: { limit: 30 } });
   });
 
   it('lets a paid plan save drafts at its limit: a draft takes no slot', async () => {

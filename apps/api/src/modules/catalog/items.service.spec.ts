@@ -1,8 +1,9 @@
-import { ErrorCode, ITEM_LIMITS, ordersAccess } from '@adsapp/shared';
+import { ErrorCode, ITEM_LIMITS, ordersAccess, PACKAGE_DEFAULTS } from '@adsapp/shared';
 import type { SettingsService } from '../../common/settings/settings.service';
 import type { AppError } from '../../common/errors/app-error';
 import type { PrismaService } from '../../infra/prisma/prisma.service';
 import type { ShopMediaService } from '../shops/shop-media.service';
+import { argOf } from '../../testing/mock-args';
 import { ItemsService } from './items.service';
 import { PlanLimitService } from './plan-limit.service';
 
@@ -11,8 +12,17 @@ const addonValid = () => new Date(Date.now() + 30 * day);
 
 describe('Store items only for shops that take delivery orders (S-06)', () => {
   let shop: { planCode: string; deliveryAddonUntil: Date | null; deliveryEnabled: boolean };
+  /** The shop's package (`shopPackage` reads it through `shop.findUnique`). */
+  let pkg = 'basic_delivery';
+  const packageRow = () => {
+    const p = PACKAGE_DEFAULTS.find((d) => d.code === pkg)!;
+    return { ...p, plan: { code: p.planCode } };
+  };
   const db = {
-    shop: { findUniqueOrThrow: jest.fn(() => Promise.resolve(shop)) },
+    shop: {
+      findUniqueOrThrow: jest.fn(() => Promise.resolve(shop)),
+      findUnique: jest.fn(() => Promise.resolve({ package: packageRow() })),
+    },
     item: {
       create: jest.fn().mockResolvedValue({
         id: 'i1',
@@ -24,14 +34,35 @@ describe('Store items only for shops that take delivery orders (S-06)', () => {
         offerPrice: null,
         inStock: true,
         isHidden: false,
+        variants: [],
         createdAt: new Date(),
         updatedAt: new Date(),
       }),
       findMany: jest.fn().mockResolvedValue([]),
+      findUniqueOrThrow: jest.fn().mockResolvedValue({
+        id: 'i1',
+        name: 'Bangles',
+        description: null,
+        category: null,
+        photo: null,
+        price: 100,
+        offerPrice: null,
+        inStock: true,
+        isHidden: false,
+        variants: [],
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      }),
       findFirst: jest.fn().mockResolvedValue({ id: 'i1', offerPrice: null, isHidden: false }),
       update: jest.fn(),
       createMany: jest.fn(),
       count: jest.fn().mockResolvedValue(0),
+    },
+    itemVariant: {
+      findMany: jest.fn().mockResolvedValue([]),
+      deleteMany: jest.fn(),
+      update: jest.fn(),
+      create: jest.fn(),
     },
     $queryRaw: jest.fn().mockResolvedValue([]),
   };
@@ -51,12 +82,13 @@ describe('Store items only for shops that take delivery orders (S-06)', () => {
   );
   const error = (p: Promise<unknown>) =>
     p.then(() => 'ok').catch((e: AppError) => ({ code: e.code, details: e.details }));
-  const item = { name: 'Bangles', price: 100, inStock: true, isHidden: false };
+  const item = { name: 'Bangles', price: 100, inStock: true, isHidden: false, variants: [] };
 
   beforeEach(() => {
     jest.clearAllMocks();
     db.item.count.mockResolvedValue(0);
     maxItemsPerShop = 2000;
+    pkg = 'basic_delivery';
     shop = { planCode: 'basic', deliveryAddonUntil: addonValid(), deliveryEnabled: true };
   });
 
@@ -64,8 +96,8 @@ describe('Store items only for shops that take delivery orders (S-06)', () => {
     await expect(error(service.create('s1', item))).resolves.toBe('ok');
   });
 
-  it("doesn't cap items with an offer price: the plan limits offer posts, not items", async () => {
-    db.item.count.mockResolvedValue(500);
+  it('counts every item against the limit, with or without an offer price', async () => {
+    db.item.count.mockResolvedValue(10);
     const onOffer = { ...item, offerPrice: 80 };
     await expect(error(service.create('s1', onOffer))).resolves.toBe('ok');
     db.item.update.mockResolvedValueOnce(await db.item.create());
@@ -73,9 +105,28 @@ describe('Store items only for shops that take delivery orders (S-06)', () => {
     const rows = Array.from({ length: 30 }, () => onOffer);
     db.item.createMany.mockResolvedValueOnce({ count: 30 });
     await expect(service.import('s1', { items: rows })).resolves.toEqual({ created: 30 });
-    // Only the shop-wide cap counts items (all of them, LIM-15), never offer items.
+    // The item limit counts all of the shop's items (LIM-15), not only offer items.
     for (const [args] of db.item.count.mock.calls)
       expect(args).toEqual({ where: { shopId: 's1' } });
+  });
+
+  it("an item with sizes takes its cheapest size's price, and sizes are saved (14 Dec 2026)", async () => {
+    const tea = {
+      ...item,
+      name: 'Tea powder',
+      price: null,
+      variants: [
+        { label: '5 kg', price: 110000, inStock: true },
+        { label: '2 kg', price: 50000, offerPrice: 45000, inStock: true },
+      ],
+    };
+    await expect(error(service.create('s1', tea))).resolves.toBe('ok');
+    expect(argOf<{ data: unknown }>(db.item.create).data).toMatchObject({
+      name: 'Tea powder',
+      price: 50000,
+      offerPrice: 45000,
+    });
+    expect(db.itemVariant.create).toHaveBeenCalledTimes(2);
   });
 
   it('keeps an item a manager removed hidden; other edits still work (A-11)', async () => {
@@ -93,6 +144,7 @@ describe('Store items only for shops that take delivery orders (S-06)', () => {
   });
 
   it('a 5-post shop with a Delivery package takes orders, so it can add items', async () => {
+    pkg = 'starter_delivery';
     shop = { planCode: 'starter', deliveryAddonUntil: addonValid(), deliveryEnabled: true };
     await expect(error(service.create('s1', item))).resolves.toBe('ok');
   });
@@ -131,7 +183,7 @@ describe('Store items only for shops that take delivery orders (S-06)', () => {
       page: 1,
       hasMore: false,
       total: 0,
-      limit: 2000,
+      limit: 50,
       itemsEnabled: false,
     });
     await expect(
@@ -146,32 +198,51 @@ describe('Store items only for shops that take delivery orders (S-06)', () => {
     expect(ordersAccess({ ...on, deliveryEnabled: false }).reason).toBe('delivery_off');
   });
 
-  it('stops at the maxItemsPerShop setting (LIM-15)', async () => {
-    db.item.count.mockResolvedValueOnce(2000);
+  it('stops at the package limit: Basic + Delivery lists 50 items', async () => {
+    db.item.count.mockResolvedValueOnce(49);
+    await expect(error(service.create('s1', item))).resolves.toBe('ok');
+    db.item.count.mockResolvedValueOnce(50);
     await expect(error(service.create('s1', item))).resolves.toEqual({
       code: ErrorCode.ITEMS_LIMIT_REACHED,
-      details: { limit: 2000, count: 2000 },
+      details: { limit: 50, count: 50, by: 'package' },
     });
-    // An import that would pass the cap is refused whole.
-    db.item.count.mockResolvedValueOnce(1999);
+    // An import that would pass the limit is refused whole.
+    db.item.count.mockResolvedValueOnce(49);
     await expect(error(service.import('s1', { items: [item, item] }))).resolves.toMatchObject({
       code: ErrorCode.ITEMS_LIMIT_REACHED,
     });
-    expect(db.item.create).not.toHaveBeenCalled();
     expect(db.item.createMany).not.toHaveBeenCalled();
   });
 
-  it('follows the admin setting; a shop over a lowered limit keeps its items but adds none', async () => {
-    maxItemsPerShop = 500;
-    db.item.count.mockResolvedValueOnce(499);
+  it('Premium + Delivery lists 100 items', async () => {
+    pkg = 'premium_delivery';
+    db.item.count.mockResolvedValueOnce(99);
     await expect(error(service.create('s1', item))).resolves.toBe('ok');
-    db.item.count.mockResolvedValueOnce(800);
+    db.item.count.mockResolvedValueOnce(100);
+    await expect(error(service.create('s1', item))).resolves.toMatchObject({
+      details: { limit: 100, by: 'package' },
+    });
+    await expect(service.list('s1')).resolves.toMatchObject({ limit: 100 });
+  });
+
+  it('keeps the maxItemsPerShop setting as the ceiling (LIM-15); over it, items stay but none are added', async () => {
+    maxItemsPerShop = 40;
+    db.item.count.mockResolvedValueOnce(39);
+    await expect(error(service.create('s1', item))).resolves.toBe('ok');
+    db.item.count.mockResolvedValueOnce(45);
     await expect(error(service.create('s1', item))).resolves.toEqual({
       code: ErrorCode.ITEMS_LIMIT_REACHED,
-      details: { limit: 500, count: 800 },
+      details: { limit: 40, count: 45, by: 'platform' },
     });
-    db.item.count.mockResolvedValueOnce(800);
-    await expect(service.list('s1')).resolves.toMatchObject({ total: 800, limit: 500 });
+    db.item.count.mockResolvedValueOnce(45);
+    await expect(service.list('s1')).resolves.toMatchObject({ total: 45, limit: 40 });
+  });
+
+  it('gives the ceiling while a package without Delivery still has Delivery on (an upgrade overlap)', async () => {
+    pkg = 'premium';
+    db.item.count.mockResolvedValueOnce(500);
+    await expect(error(service.create('s1', item))).resolves.toBe('ok');
+    await expect(service.list('s1')).resolves.toMatchObject({ limit: 2000 });
   });
 
   it('lists a page at a time and says when there is more', async () => {
@@ -182,6 +253,7 @@ describe('Store items only for shops that take delivery orders (S-06)', () => {
     expect(page).toMatchObject({ page: 1, hasMore: true, total: 120 });
     expect(db.item.findMany).toHaveBeenCalledWith({
       where: { id: { in: ids.slice(0, ITEM_LIMITS.PAGE_SIZE).map((r) => r.id) } },
+      include: { variants: { orderBy: { sortOrder: 'asc' } } },
     });
   });
 });

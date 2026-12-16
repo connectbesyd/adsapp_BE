@@ -50,6 +50,19 @@ export interface PackageLimits {
   notifyFollowers: boolean;
   /** All insight charts; otherwise visitors and followers only (S-14). */
   allInsights: boolean;
+  /**
+   * Store items in the product list, each with an optional photo (S-06); only
+   * packages with Delivery list items (0 without). The admin setting
+   * `maxItemsPerShop` stays the ceiling for every package.
+   */
+  maxItems: number;
+  /**
+   * Orders a shop can take each India month (rule 6); only packages with
+   * Delivery (0 without). Rejected and cancelled orders don't count.
+   */
+  maxOrdersMonthly: number;
+  /** A "Premium" label on the shop's offer posts in the feeds and offer pages. */
+  premiumBadge: boolean;
 }
 
 /** Free: a listing only. Also the fallback when a package row is missing. */
@@ -63,6 +76,9 @@ export const FREE_PACKAGE_LIMITS: Readonly<PackageLimits> = {
   priorityRanking: false,
   notifyFollowers: false,
   allInsights: false,
+  maxItems: 0,
+  maxOrdersMonthly: 0,
+  premiumBadge: false,
 };
 
 /** Offers need a paid package (PRD §4): the Free level never posts offers. */

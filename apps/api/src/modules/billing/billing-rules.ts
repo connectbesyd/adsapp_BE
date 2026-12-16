@@ -31,6 +31,8 @@ export interface SubscriptionFacts {
   packageId?: string | null;
   includesAppointments?: boolean;
   includesDelivery?: boolean;
+  /** Extra appointment queue packs bought with it. */
+  queuePacks?: number;
 }
 
 const DAY = 86_400_000;
@@ -61,6 +63,8 @@ export interface EffectiveBilling {
   deliveryAddonUntil: Date | null;
   /** Appointments paid until (Shop.appointmentsUntil); null = none. */
   appointmentsUntil: Date | null;
+  /** Extra queue packs of the row giving the package (Shop.queuePacks); 0 on Free. */
+  queuePacks: number;
 }
 
 const later = (a: Date | null, b: Date): Date => (a && a > b ? a : b);
@@ -76,6 +80,7 @@ export function effectiveBilling(
     packageId: string | null;
     rank: number;
     end: Date;
+    queuePacks: number;
   } | null = null;
   let deliveryUntil: Date | null = null;
   let appointmentsUntil: Date | null = null;
@@ -88,8 +93,15 @@ export function effectiveBilling(
     if (includesAppointments) appointmentsUntil = later(appointmentsUntil, end);
     const code = sub.planCode ?? 'free';
     const rank = packageRank({ planCode: code, includesAppointments, includesDelivery });
-    if (!best || rank > best.rank || (rank === best.rank && end > best.end)) {
-      best = { code, id: sub.id, packageId: sub.packageId ?? null, rank, end };
+    const queuePacks = includesAppointments ? (sub.queuePacks ?? 0) : 0;
+    // Same package: more queue packs win, then the later end.
+    const better =
+      !best ||
+      rank > best.rank ||
+      (rank === best.rank && queuePacks > best.queuePacks) ||
+      (rank === best.rank && queuePacks === best.queuePacks && end > best.end);
+    if (better) {
+      best = { code, id: sub.id, packageId: sub.packageId ?? null, rank, end, queuePacks };
     }
   }
   return {
@@ -98,6 +110,7 @@ export function effectiveBilling(
     packageId: best?.packageId ?? null,
     deliveryAddonUntil: deliveryUntil,
     appointmentsUntil,
+    queuePacks: best?.queuePacks ?? 0,
   };
 }
 

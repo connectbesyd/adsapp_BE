@@ -27,6 +27,8 @@ const owner = { id: 'u1', role: 'owner' as const };
 
 describe('LocalEventsService (U-31, U-32)', () => {
   let event: Record<string, unknown> | null;
+  /** A poster with a phone verified by WhatsApp code (needed to post, 16 Dec 2026). */
+  const poster = { canPostEvents: true, phone: '+919000000001', phoneVerifiedAt: new Date() };
   const db = {
     localEvent: {
       create: jest.fn().mockResolvedValue({ id: 'e1' }),
@@ -37,7 +39,7 @@ describe('LocalEventsService (U-31, U-32)', () => {
       deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
     shop: { findUnique: jest.fn() },
-    user: { findUnique: jest.fn().mockResolvedValue({ canPostEvents: true }) },
+    user: { findUnique: jest.fn().mockResolvedValue(poster) },
     $executeRaw: jest.fn(),
     $queryRaw: jest.fn().mockResolvedValue([{ id: 'e1', lat: 10.0, lng: 76.3 }]),
   };
@@ -93,11 +95,24 @@ describe('LocalEventsService (U-31, U-32)', () => {
   });
 
   it('a poster a manager blocked cannot start events (A-11b)', async () => {
-    db.user.findUnique.mockResolvedValueOnce({ canPostEvents: false });
+    db.user.findUnique.mockResolvedValueOnce({ ...poster, canPostEvents: false });
     await expect(errorCode(service.create(user, input))).resolves.toBe(
       ErrorCode.EVENT_POSTING_BLOCKED,
     );
     expect(db.localEvent.create).not.toHaveBeenCalled();
+  });
+
+  it('posting needs a phone verified by a WhatsApp code: create and photo uploads', async () => {
+    db.user.findUnique.mockResolvedValueOnce({ ...poster, phone: null, phoneVerifiedAt: null });
+    await expect(errorCode(service.create(user, input))).resolves.toBe(
+      ErrorCode.PHONE_NOT_VERIFIED,
+    );
+    db.user.findUnique.mockResolvedValueOnce({ ...poster, phoneVerifiedAt: null });
+    await expect(
+      errorCode(service.upload('u1', { contentType: 'image/jpeg', size: 1000 })),
+    ).resolves.toBe(ErrorCode.PHONE_NOT_VERIFIED);
+    expect(db.localEvent.create).not.toHaveBeenCalled();
+    expect(rateLimit.consume).not.toHaveBeenCalled();
   });
 
   it('needs 1 to 3 photos uploaded by the poster', async () => {

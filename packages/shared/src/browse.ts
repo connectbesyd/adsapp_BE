@@ -1,7 +1,8 @@
 import { z } from 'zod';
-import { COUPON_DESIGNS, DiscountType, OfferKind } from './catalog.js';
+import { COUPON_DESIGNS, DiscountType, itemVariantSchema, OfferKind } from './catalog.js';
 import { publicDeliverySchema } from './delivery.js';
 import { placeRefSchema } from './places.js';
+import { shopSocialLinksSchema } from './shop-social.js';
 import { mediaSchema, shopTimingsSchema } from './shops.js';
 
 /**
@@ -50,6 +51,8 @@ export type FeedSort = (typeof FEED_SORTS)[number];
 export const feedQuerySchema = browseQuerySchema.extend({
   /** offers = offer posts without a claimable coupon; coupons = posts with one, coupon-only posts included (U-07). */
   type: z.enum(['all', 'offers', 'coupons']).default('all'),
+  /** Only posts with this kind of discount: % off, ₹ off, buy X get Y, free item (14 Dec 2026). */
+  discountType: z.enum(DiscountType).optional(),
   sort: z.enum(FEED_SORTS).default('popular'),
 });
 export type FeedQuery = z.output<typeof feedQuerySchema>;
@@ -90,6 +93,11 @@ const offerCard = z.object({
   discountLabel: z.string(),
   validTo: z.iso.datetime(),
   publishedAt: z.iso.datetime().nullable(),
+  /**
+   * The shop's package shows a "Premium" label on its posts (Premium packages
+   * by default). Optional: cached feed pages from before it may lack it.
+   */
+  premium: z.boolean().optional(),
 });
 
 const couponCard = z.object({
@@ -147,7 +155,14 @@ export const publicItemSchema = z.object({
   offerPrice: z.number().int().nullable(),
   discountPercent: z.number().int().nullable(),
   isOfferItem: z.boolean(),
+  /** False when the item, or every one of its sizes, is out of stock. */
   inStock: z.boolean(),
+  /**
+   * Sizes in display order, each with its own price (decided 14 Dec 2026); the
+   * customer picks one and the cart sends its `variantId`. Empty = one price.
+   * With sizes, `price` / `offerPrice` are the cheapest size's ("from ₹X").
+   */
+  variants: z.array(itemVariantSchema),
 });
 export type PublicItem = z.infer<typeof publicItemSchema>;
 
@@ -212,9 +227,13 @@ export const publicShopSchema = z.object({
   isOpenNow: z.boolean(),
   whatsapp: z.string().nullable(),
   landline: z.string().nullable(),
+  /** Social links the owner added; null ones aren't shown. */
+  social: shopSocialLinksSchema,
   followerCount: z.number().int(),
   /** Null for guests. */
   isFollowing: z.boolean().nullable(),
+  /** The caller owns this shop (show "Post your offers" / "Create scratch cards"); false for guests. */
+  isOwner: z.boolean(),
   /** Whether the caller saved this shop (U-39); null for guests. */
   isSaved: z.boolean().nullable(),
   /** Home delivery details; null when the shop doesn't deliver (no add-on, or switched off). */

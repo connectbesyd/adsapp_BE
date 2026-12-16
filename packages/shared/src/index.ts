@@ -3,6 +3,7 @@ export * from './enums.js';
 export * from './plans.js';
 export * from './auth.js';
 export * from './shops.js';
+export * from './shop-social.js';
 export * from './admins.js';
 export * from './activity-log.js';
 export * from './catalog.js';

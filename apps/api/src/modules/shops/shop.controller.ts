@@ -37,6 +37,7 @@ import {
   PublishShopDto,
   ShopBasicsDto,
   ShopContactDto,
+  ShopSocialDto,
   ShopDeliveryDto,
   ShopLocationDto,
   ShopPhotosDto,
@@ -141,6 +142,17 @@ export class ShopController {
     @Body() body: ShopContactDto,
   ): Promise<OwnerShop> {
     return this.profile.updateContact(shop.shopId, body);
+  }
+
+  @Put('social')
+  @ShopAccess(ShopPermission.MANAGE_PROFILE)
+  @ApiOperation({
+    summary: 'Instagram, Facebook, YouTube and LinkedIn links for the shop page',
+    description: 'Every link is optional; a missing or empty one is cleared. Each must be a link to that platform.',
+  })
+  @ApiOkResponse({ type: OwnerShopDto })
+  social(@CurrentShop() shop: ShopAccessContext, @Body() body: ShopSocialDto): Promise<OwnerShop> {
+    return this.profile.updateSocial(shop.shopId, body);
   }
 
   @Get('delivery')

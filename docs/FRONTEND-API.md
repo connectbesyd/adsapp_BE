@@ -640,6 +640,7 @@ Legend: 🌐 public · 🔒 logged-in customer/owner · 🏪 shop dashboard · �
 | POST | [`/shop/catalog/uploads`](#post-shop-catalog-uploads) | 🏪 shop.catalog | Pre-signed URL for an item photo or an offer photo (kind poster, 1 to 3 per offer) |
 | POST | [`/shop/catalog/uploads/confirm`](#post-shop-catalog-uploads-confirm) | 🏪 shop.catalog | Check and prepare an uploaded item or offer photo |
 | GET | [`/shop/offers`](#get-shop-offers) | 🏪 shop.catalog | Offers with their state and coupon, 50 per page |
+| GET | `/shop/offers/{id}` | 🏪 shop.catalog | One offer with its state, coupon and linked items (edit screen; NOT_FOUND for another shop's or a purged post). Added 15 Dec 2026 |
 | POST | [`/shop/offers`](#post-shop-offers) | 🏪 shop.catalog | Create an offer (as a draft). Needs a paid plan |
 | PUT | [`/shop/offers/{id}`](#put-shop-offers-id) | 🏪 shop.catalog | Edit an offer |
 | POST | [`/shop/offers/{id}/publish`](#post-shop-offers-id-publish) | 🏪 shop.catalog | Publish (draft or paused → active) |
@@ -653,8 +654,8 @@ Legend: 🌐 public · 🔒 logged-in customer/owner · 🏪 shop dashboard · �
 | POST | [`/shop/banners/{id}/end`](#post-shop-banners-id-end) | 🏪 shop.profile (owner) | Stop showing the banner now (frees its slot) |
 | POST | [`/shop/redeem/preview`](#post-shop-redeem-preview) | 🏪 shop.redeem | Look up a typed code or scanned QR before confirming |
 | POST | [`/shop/redeem`](#post-shop-redeem) | 🏪 shop.redeem | Redeem (one tap). A second try fails with ALREADY_REDEEMED |
-| GET | [`/shop/redeem/recent`](#get-shop-redeem-recent) | 🏪 shop.redeem | The last 20 redemptions |
-| GET | [`/shop/orders`](#get-shop-orders) | 🏪 shop.orders | Orders, newest first; filter by status (or active) and dates |
+| GET | [`/shop/redeem/recent`](#get-shop-redeem-recent) | 🏪 shop.redeem | The last 20 redemptions, and `todayCount` (all since India midnight, added 15 Dec 2026) |
+| GET | [`/shop/orders`](#get-shop-orders) | 🏪 shop.orders | Orders, newest first; filter by status (or `active`, or `in_progress` = active without placed, added 15 Dec 2026) and dates |
 | GET | [`/shop/orders/{id}`](#get-shop-orders-id) | 🏪 shop.orders | Order detail: items, customer name and phone, address, timeline |
 | POST | [`/shop/orders/{id}/status`](#post-shop-orders-id-status) | 🏪 shop.orders | Accept, reject, preparing, out for delivery, delivered or cancel |
 | GET | [`/shop/appointments/settings`](#get-shop-appointments-settings) | 🏪 shop.appointments | Booking settings, weekly sessions and whether customers can book |
@@ -1307,7 +1308,7 @@ Logs out every other device and returns a fresh session.
 
 🌐 **Public** — no login needed.
 
-Fails after ADMIN_IDLE_TIMEOUT (30 min) without a refresh: idle logout.
+Fails after ADMIN_IDLE_TIMEOUT (1 hour) without a refresh: idle logout.
 
 **Request body:** none.
 

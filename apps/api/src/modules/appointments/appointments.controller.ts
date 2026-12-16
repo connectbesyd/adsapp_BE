@@ -133,7 +133,10 @@ export class AppointmentsController {
     description:
       'APPOINTMENTS_UNAVAILABLE, SESSION_FULL, SESSION_UNAVAILABLE { reason: … | queue_unavailable } or APPOINTMENT_LIMIT { limit, scope: day | shop } (limits count the whole shop, all queues)',
   })
-  @ApiForbiddenResponse({ description: 'OWN_SHOP_APPOINTMENT' })
+  @ApiForbiddenResponse({
+    description:
+      'PHONE_NOT_VERIFIED (verify a phone by WhatsApp code first: /me/contact/otp, /me/contact/verify) or OWN_SHOP_APPOINTMENT',
+  })
   book(
     @CurrentUser() user: RequestUser,
     @Body() body: BookAppointmentDto,

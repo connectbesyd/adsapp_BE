@@ -94,7 +94,9 @@ export function timeline(o: OrderDetailRow): OrderEvent[] {
 export function lines(o: OrderDetailRow) {
   return o.items.map((i) => ({
     itemId: i.itemId,
+    variantId: i.variantId,
     name: i.name,
+    variantLabel: i.variantLabel,
     price: i.priceAtOrder,
     quantity: i.quantity,
     lineTotal: i.lineTotal,

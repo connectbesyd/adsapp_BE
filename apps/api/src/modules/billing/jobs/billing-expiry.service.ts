@@ -66,6 +66,7 @@ export class BillingExpiryService {
         packageId: true,
         deliveryAddonUntil: true,
         appointmentsUntil: true,
+        queuePacks: true,
       },
     });
     const due = await this.dueForSync(shops, now);

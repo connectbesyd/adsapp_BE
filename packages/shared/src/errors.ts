@@ -92,7 +92,11 @@ export const ErrorCode = {
    * choose a package with Delivery; delivery_off = switch delivery on.
    */
   ITEMS_NEED_ORDERS: 'ITEMS_NEED_ORDERS',
-  /** The shop has `maxItemsPerShop` items (admin setting): details { limit, count } (audit LIM-15). */
+  /**
+   * The shop has as many items as it may: the package's `maxItems`, or the
+   * `maxItemsPerShop` setting when that is lower. details { limit, count, by: 'package' | 'platform' }
+   * (audit LIM-15).
+   */
   ITEMS_LIMIT_REACHED: 'ITEMS_LIMIT_REACHED',
   /** The offer or coupon can't change now: details { reason } (e.g. a coupon was claimed). */
   OFFER_LOCKED: 'OFFER_LOCKED',
@@ -202,14 +206,27 @@ export const ErrorCode = {
   BELOW_MIN_ORDER: 'BELOW_MIN_ORDER',
   /** The total is above ORDER_LIMITS.MAX_TOTAL. details: { maxTotal, total } (paise) */
   ORDER_TOO_LARGE: 'ORDER_TOO_LARGE',
-  /** Some items are hidden, out of stock or not from this shop. details: { itemIds } */
+  /**
+   * The shop has taken its package's orders for this India month
+   * (`maxOrdersMonthly`). details: { limit }
+   */
+  SHOP_ORDER_LIMIT: 'SHOP_ORDER_LIMIT',
+  /**
+   * Some items are hidden, out of stock or not from this shop, or the size picked
+   * is gone, out of stock or missing (items with sizes need one).
+   * details: { itemIds, lines: [{ itemId, variantId }] }
+   */
   ITEM_UNAVAILABLE: 'ITEM_UNAVAILABLE',
   /** Prices changed since the cart was shown. details: { subtotal, deliveryFee, total } */
   PRICE_CHANGED: 'PRICE_CHANGED',
   /** The saved location needs an address line and area before delivery. details: { missing } */
   ADDRESS_INCOMPLETE: 'ADDRESS_INCOMPLETE',
-  /** The account has no phone: send `contactPhone` so the shop can call. */
-  PHONE_REQUIRED: 'PHONE_REQUIRED',
+  /**
+   * Ordering, booking an appointment and posting or paying for an event need
+   * a phone number verified with a WhatsApp code. Ask for it with
+   * POST /me/contact/otp + /me/contact/verify (channel `whatsapp`), then retry.
+   */
+  PHONE_NOT_VERIFIED: 'PHONE_NOT_VERIFIED',
   /** Owners and staff can't order from their own shop. */
   OWN_SHOP_ORDER: 'OWN_SHOP_ORDER',
   /** That status change isn't allowed. details: { status, allowed } */

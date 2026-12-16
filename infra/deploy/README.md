@@ -50,7 +50,29 @@ Follow PRD §13.2 for the account, VPC, Droplets and firewall. On top of that:
      Droplets as `certs/origin.pem` and `certs/origin.key` (`chmod 600`).
    - Turnstile → Add site (hostname = the admin domain) → `TURNSTILE_SITE_KEY`
      and `TURNSTILE_SECRET_KEY` in production `api.env` (required).
-   - Rate-limit rules (audit P2): see `docs/REMAINING-2026-12-04.md` §3.
+   - Rate limiting (audit P2, decided 16 Dec 2026). The free plan allows one
+     rule, counted over 10 seconds, matching the path only. Security rules →
+     Create rule → Rate limiting rules:
+     - Name `Page loads per visitor`. Requests whose URI Path starts with
+       `/s/`, `/events/` or `/videos/` (or "Edit expression" and paste
+       `starts_with(http.request.uri.path, "/s/") or starts_with(http.request.uri.path, "/events/") or starts_with(http.request.uri.path, "/videos/")`).
+     - With the same characteristics: IP. When rate exceeds: 100 requests
+       per 10 seconds. Action: Managed Challenge (on the free plan only the
+       requests over the rate are challenged). Leave "Also apply rate
+       limiting to cached assets" off.
+     - Why: the web server renders shop, offer, event and video pages with
+       `SSR_BROWSE_KEY`, so the API can't limit each visitor there (those
+       calls share `BROWSE_SSR_LIMIT_PER_MINUTE`); this rule does. 100 is
+       high on purpose: the app prefetches these pages as cards scroll into
+       view (about two per offer card), and carriers put many users behind
+       one IPv4. The rule also counts the API's own `/events/…` and
+       `/videos/…` calls (the free plan can't tell the hosts apart); they
+       are few. Everything else (OTP, logins, browse) the API limits per IP
+       itself, so no second rule is needed. If real users see the check
+       page, raise the number.
+     - Check after deploying (each line is one "not found" shop page):
+       `for i in $(seq 1 130); do curl -s -o /dev/null -w "%{http_code}\n" https://adsapp.in/s/rate-test-$i; done | sort | uniq -c`
+       → about 100 × `404`, the rest `403` (the challenge).
 5. **Container registry** (DigitalOcean): `doctl registry login` on each Droplet.
 6. **On each Droplet**, as the deploy user: copy this `infra/deploy` folder (or
    clone the repo), then in `production/` or `staging/`:

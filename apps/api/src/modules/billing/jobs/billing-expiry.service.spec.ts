@@ -40,6 +40,7 @@ const basicShop = (id: string, over: Record<string, unknown> = {}) => ({
   packageId: 'pk-basic',
   deliveryAddonUntil: null,
   appointmentsUntil: null,
+  queuePacks: 0,
   ...over,
 });
 
@@ -158,6 +159,7 @@ describe('billing-facts helpers', () => {
       packageId: 'pk-basic',
       deliveryAddonUntil: at(5),
       appointmentsUntil: null,
+      queuePacks: 0,
     };
     const eff = {
       planCode: 'basic' as const,
@@ -165,6 +167,7 @@ describe('billing-facts helpers', () => {
       packageId: 'pk-basic',
       deliveryAddonUntil: new Date(at(5).getTime()), // same time, other Date object
       appointmentsUntil: null,
+      queuePacks: 0,
     };
     expect(billingChanges(stored, eff, 'pk-basic').any).toBe(false);
     expect(billingChanges(stored, { ...eff, deliveryAddonUntil: at(6) }, 'pk-basic')).toMatchObject({
@@ -172,6 +175,10 @@ describe('billing-facts helpers', () => {
       any: true,
     });
     expect(billingChanges(stored, eff, 'pk-premium').packageChanged).toBe(true);
+    expect(billingChanges(stored, { ...eff, queuePacks: 2 }, 'pk-basic')).toMatchObject({
+      queuePacksChanged: true,
+      any: true,
+    });
     expect(billingChanges(stored, { ...eff, planCode: 'free' }, null)).toMatchObject({
       planChanged: true,
       packageChanged: true,

@@ -37,3 +37,26 @@ describe('browse SQL: shops taking bookings or delivery (U-35, S-06)', () => {
     expect(where(sql)).not.toContain('s.delivery_enabled');
   });
 });
+
+describe('browse SQL: Premium label (13 Dec 2026)', () => {
+  it("reads the label from the shop's package, false without one", () => {
+    const sql = feedQuery(p, 5000, { type: 'all' }, { sort: 'distance' }).sql;
+    expect(sql).toContain('pk.premium_badge FROM packages pk WHERE pk.id = s.package_id');
+    expect(sql).toContain('AS premium_badge');
+  });
+});
+
+describe('browse SQL: offer type filter (14 Dec 2026)', () => {
+  it('keeps only posts with that discount, inside the candidate query', () => {
+    const q = feedQuery(p, 5000, { type: 'all', discountType: 'buy_x_get_y' }, { sort: 'distance' });
+    expect(q.sql).toContain('o.discount_type::text = ?');
+    expect(q.values).toContain('buy_x_get_y');
+    // Before the candidate cut, not on the final rows.
+    expect(q.sql.indexOf('o.discount_type::text =')).toBeLessThan(q.sql.indexOf('LIMIT'));
+  });
+
+  it('adds nothing without it', () => {
+    const sql = feedQuery(p, 5000, { type: 'all' }, { sort: 'distance' }).sql;
+    expect(sql).not.toContain('o.discount_type::text =');
+  });
+});

@@ -3,6 +3,7 @@ import { Injectable, Logger, Module, type OnApplicationBootstrap } from '@nestjs
 import { QueueName } from '@adsapp/shared';
 import type { Job, Queue } from 'bullmq';
 import { PrismaService } from '../../infra/prisma/prisma.service';
+import { OFFER_PURGE_JOB, OfferPurgeService } from '../catalog/jobs/offer-purge.service';
 import { MediaJob, type SweepOwnerJobData } from '../media/jobs/media-jobs';
 import { MediaSweepService } from '../media/jobs/media-sweep.service';
 import { PlacesRebuildService } from '../places/places-rebuild.service';
@@ -100,6 +101,7 @@ export class MaintenanceProcessor extends WorkerHost {
     private readonly maintenance: MaintenanceService,
     private readonly places: PlacesRebuildService,
     private readonly media: MediaSweepService,
+    private readonly offers: OfferPurgeService,
   ) {
     super();
   }
@@ -108,6 +110,7 @@ export class MaintenanceProcessor extends WorkerHost {
     if (job.name === CLEANUP) return this.maintenance.cleanup();
     if (job.name === PLACES_REBUILD) return this.places.rebuild();
     if (job.name === MediaJob.SWEEP) return this.media.sweep();
+    if (job.name === OFFER_PURGE_JOB) return this.offers.purge();
     if (job.name === MediaJob.SWEEP_OWNER)
       return this.media.sweepOwner((job.data as SweepOwnerJobData).folder);
     throw new Error(`Unknown job ${job.name} on queue ${QueueName.MAINTENANCE}`);
@@ -142,6 +145,15 @@ export class MaintenanceSchedules implements OnApplicationBootstrap {
         opts: { attempts: 1, removeOnComplete: { count: 10 }, removeOnFail: { count: 10 } },
       },
     );
+    // Hourly: ended posts' photos and details, offerPurgeDays after they ended.
+    await this.queue.upsertJobScheduler(
+      'offers-purge',
+      { pattern: '40 * * * *', tz: 'Asia/Kolkata' },
+      {
+        name: OFFER_PURGE_JOB,
+        opts: { removeOnComplete: { count: 24 }, removeOnFail: { count: 24 } },
+      },
+    );
     // Once at start too, so a fresh deploy (or a new pincode import) has places at once.
     await this.queue.add(
       PLACES_REBUILD,
@@ -151,7 +163,7 @@ export class MaintenanceSchedules implements OnApplicationBootstrap {
   }
 }
 
-/** Housekeeping jobs, places, and the photo sweeps; worker only. */
+/** Housekeeping jobs, places, ended-post cleanup and the photo sweeps; worker only. */
 @Module({
   imports: [BullModule.registerQueue({ name: QueueName.MAINTENANCE })],
   providers: [
@@ -160,6 +172,7 @@ export class MaintenanceSchedules implements OnApplicationBootstrap {
     MaintenanceSchedules,
     PlacesRebuildService,
     MediaSweepService,
+    OfferPurgeService,
   ],
 })
 export class MaintenanceWorkerModule {}

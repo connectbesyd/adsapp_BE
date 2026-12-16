@@ -156,6 +156,22 @@ export class BillingAdminService {
           },
         );
       }
+      const deliveryOnly = (['maxItems', 'maxOrdersMonthly'] as const).filter(
+        (k) => (input[k] ?? 0) > 0,
+      );
+      if (!before.includesDelivery && deliveryOnly.length > 0) {
+        throw new AppError(
+          ErrorCode.VALIDATION_FAILED,
+          'Store items and orders are only for packages with Delivery.',
+          HttpStatus.BAD_REQUEST,
+          {
+            issues: deliveryOnly.map((path) => ({
+              path,
+              message: 'Only packages with Delivery take orders',
+            })),
+          },
+        );
+      }
       if (!before.includesAppointments && (input.maxAppointmentQueues ?? 0) > 0) {
         throw new AppError(
           ErrorCode.VALIDATION_FAILED,

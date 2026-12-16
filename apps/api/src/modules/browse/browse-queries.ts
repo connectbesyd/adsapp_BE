@@ -1,4 +1,4 @@
-import type { CouponDesign } from '@adsapp/shared';
+import type { CouponDesign, DiscountType } from '@adsapp/shared';
 import { Prisma } from '../../generated/prisma/client';
 import type { FeedRankSettings } from './browse-ranking';
 
@@ -91,6 +91,8 @@ export interface ShopColumns {
   plan_code: string;
   /** The shop's package has priority ranking (A-09). */
   priority: boolean;
+  /** The shop's package shows the Premium label (A-09). */
+  premium_badge: boolean;
   category_slug: string | null;
   category_name: string | null;
   lat: number;
@@ -142,6 +144,9 @@ const ITEMS_SHOWN = Prisma.sql`s.delivery_enabled AND s.delivery_addon_until > n
 
 /** The shop's package has priority ranking (A-09); no package = Free = none. */
 const PRIORITY = Prisma.sql`COALESCE((SELECT pk.priority_ranking FROM packages pk WHERE pk.id = s.package_id), false)`;
+
+/** The shop's package shows the Premium label on its offer posts (A-09). */
+const PREMIUM_BADGE = Prisma.sql`COALESCE((SELECT pk.premium_badge FROM packages pk WHERE pk.id = s.package_id), false)`;
 
 /** An offer that is published and inside its validity window (S-08 auto-expiry). */
 const LIVE_OFFER = Prisma.sql`o.status = 'active' AND o.valid_from <= now() AND o.valid_to > now()`;
@@ -210,7 +215,7 @@ function shopFilters(p: Point, radiusM: number, f: Filters, scope: 'offer' | 'sh
 
 const shopColumns = (p: Point) => Prisma.sql`
   s.id AS shop_id, s.slug, s.name, s.logo, s.address_line, s.timings, s.plan_code::text AS plan_code,
-  ${PRIORITY} AS priority,
+  ${PRIORITY} AS priority, ${PREMIUM_BADGE} AS premium_badge,
   cat.slug AS category_slug, cat.name AS category_name,
   ST_Y(s.location::geometry) AS lat, ST_X(s.location::geometry) AS lng,
   ST_Distance(s.location, ${point(p)}) AS distance_m`;
@@ -222,9 +227,12 @@ const shopColumns = (p: Point) => Prisma.sql`
 export function feedQuery(
   p: Point,
   radiusM: number,
-  f: Filters & { type: 'all' | 'offers' | 'coupons' },
+  f: Filters & { type: 'all' | 'offers' | 'coupons'; discountType?: DiscountType },
   order: CandidateOrder,
 ): Prisma.Sql {
+  const discountFilter = f.discountType
+    ? Prisma.sql`AND o.discount_type::text = ${f.discountType}`
+    : Prisma.empty;
   const typeFilter =
     f.type === 'coupons'
       ? Prisma.sql`AND c.id IS NOT NULL AND ${LIVE_COUPON}`
@@ -240,7 +248,7 @@ export function feedQuery(
       LEFT JOIN coupons c ON c.offer_id = o.id
       LEFT JOIN packages pk ON pk.id = s.package_id
       WHERE ${LIVE_OFFER} AND (o.kind = 'offer' OR (c.id IS NOT NULL AND ${LIVE_COUPON}))
-        AND ${shopFilters(p, radiusM, f, 'offer')} ${typeFilter}`,
+        AND ${shopFilters(p, radiusM, f, 'offer')} ${typeFilter} ${discountFilter}`,
     order,
     {
       distance: Prisma.sql`ST_Distance(s.location, ${point(p)})`,

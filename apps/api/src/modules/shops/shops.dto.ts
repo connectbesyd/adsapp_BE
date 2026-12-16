@@ -6,6 +6,7 @@ import {
   publishShopSchema,
   shopBasicsSchema,
   shopContactSchema,
+  shopSocialSchema,
   shopLocationSchema,
   shopPhotosSchema,
   shopStatusCardSchema,
@@ -24,6 +25,7 @@ export class ShopBasicsDto extends createZodDto(shopBasicsSchema) {}
 export class ShopLocationDto extends createZodDto(shopLocationSchema) {}
 export class ShopPhotosDto extends createZodDto(shopPhotosSchema) {}
 export class ShopContactDto extends createZodDto(shopContactSchema) {}
+export class ShopSocialDto extends createZodDto(shopSocialSchema) {}
 export class ShopDeliveryDto extends createZodDto(shopDeliverySchema) {}
 export class PublishShopDto extends createZodDto(publishShopSchema) {}
 export class ShopUploadDto extends createZodDto(shopUploadSchema) {}

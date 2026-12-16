@@ -18,7 +18,6 @@ export interface ListPage<T> {
 /** First element of every cached list: marks that the list exists, even when it is empty. */
 const LIST_HEAD = '1';
 
-
 /** Rule 1: results are cached by rounded location + radius + filters for 60 s. */
 export const BROWSE_CACHE_SECONDS = 60;
 /** Single-flight (audit P1): one instance loads a missing list; others wait this long for it. */
@@ -101,7 +100,9 @@ export class BrowseCache {
     if (head !== LIST_HEAD) return null;
     const raw = (replies?.[1]?.[1] as string[] | undefined) ?? [];
     return {
-      items: raw.slice(0, BROWSE_PAGE_SIZE).map((r) => unpackItem<T>(r, (k) => this.storage.media(k))),
+      items: raw
+        .slice(0, BROWSE_PAGE_SIZE)
+        .map((r) => unpackItem<T>(r, (k) => this.storage.media(k))),
       page,
       hasMore: raw.length > BROWSE_PAGE_SIZE,
     };

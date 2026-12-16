@@ -48,6 +48,9 @@ export function toPublicPackage(p: PackageRow): PublicPackage {
     notifyFollowers: p.notifyFollowers,
     allInsights: p.allInsights,
     whatsappCreditsMonthly: p.whatsappCreditsMonthly,
+    maxItems: p.maxItems,
+    maxOrdersMonthly: p.maxOrdersMonthly,
+    premiumBadge: p.premiumBadge,
   };
 }
 
@@ -68,6 +71,7 @@ type SubscriptionRow = Pick<
   | 'kind'
   | 'status'
   | 'amount'
+  | 'queuePacks'
   | 'razorpaySubscriptionId'
   | 'currentPeriodStart'
   | 'currentPeriodEnd'
@@ -88,6 +92,7 @@ export function toSubscriptionSummary(s: SubscriptionRow): SubscriptionSummary {
     packageName: s.package?.name ?? null,
     status: s.status,
     amount: s.amount,
+    queuePacks: s.queuePacks,
     currentPeriodStart: iso(s.currentPeriodStart),
     currentPeriodEnd: iso(s.currentPeriodEnd),
     graceUntil: iso(s.graceUntil),
@@ -132,9 +137,9 @@ export function toShopPayment(p: PaymentRow): ShopPayment {
           ? 'Event post'
           : p.purpose === 'whatsapp_recharge'
             ? `WhatsApp alerts: ${p.whatsappCredits ?? 0} credits`
-              : p.subscription?.package
-                ? p.subscription.package.name
-                : `${p.subscription?.plan?.name ?? 'Paid'} plan`,
+            : p.subscription?.package
+              ? p.subscription.package.name
+              : `${p.subscription?.plan?.name ?? 'Paid'} plan`,
     status: p.status,
     amount: p.amount,
     gstAmount: p.gstAmount,

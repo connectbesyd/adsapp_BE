@@ -89,6 +89,7 @@ describe('SubscriptionsService.subscribe (S-04): one package per shop', () => {
     includesAppointments: true,
     includesDelivery: false,
     priceMonthly: 49_900,
+    maxAppointmentQueues: 5,
     razorpayPlanId: 'plan_rzp',
     isActive: true,
     plan: { code: 'basic' },
@@ -117,19 +118,25 @@ describe('SubscriptionsService.subscribe (S-04): one package per shop', () => {
   const checkout = {
     locked: jest.fn((_shopId: string, fn: () => Promise<unknown>) => fn()),
     start: jest.fn().mockResolvedValue({ razorpaySubscriptionId: 'sub_new' }),
-    razorpayPlanFor: jest.fn().mockResolvedValue('plan_rzp'),
+    razorpayPlanWithPacks: jest.fn().mockResolvedValue('plan_rzp'),
   };
+  const settings = { graceDays: 3, queuePackPriceMonthly: 20_000 };
   const service = new SubscriptionsService(
     prisma as unknown as PrismaService,
     razorpay as unknown as RazorpayClient,
-    { get: jest.fn().mockResolvedValue({ graceDays: 3 }) } as unknown as SettingsService,
+    { get: jest.fn(() => Promise.resolve(settings)) } as unknown as SettingsService,
     {} as SubscriptionEventsService,
     { sync: jest.fn() } as unknown as BillingSyncService,
     checkout as unknown as CheckoutService,
     {} as RemoteCancelService,
   );
   const code = (p: Promise<unknown>) => p.then(() => 'ok').catch((e: AppError) => e.code);
-  const startInput = () => (checkout.start.mock.calls[0] as unknown[])[1] as { startAt?: Date };
+  const startInput = () =>
+    (checkout.start.mock.calls[0] as unknown[])[1] as {
+      startAt?: Date;
+      amount: number;
+      queuePacks: number;
+    };
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -225,5 +232,56 @@ describe('SubscriptionsService.subscribe (S-04): one package per shop', () => {
     prisma.subscription.findMany.mockResolvedValue([current()]);
     await service.subscribe('s1', 'premium');
     expect(startInput().startAt).toBeUndefined();
+  });
+
+  it('extra queue packs add their price to the month, read on the server (14 Dec 2026)', async () => {
+    prisma.package.findUnique.mockResolvedValue(pkg());
+    await service.subscribe('s1', 'basic_appointments', 2);
+    // (₹499 + 2 × ₹200) + 18% GST
+    expect(startInput()).toMatchObject({ amount: 106_082, queuePacks: 2 });
+    expect(checkout.razorpayPlanWithPacks).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'pkg_ba' }),
+      2,
+      106_082,
+    );
+  });
+
+  it('refuses packs without Appointments, past 20 queues, or while packs have no price', async () => {
+    prisma.package.findUnique.mockResolvedValue(pkg({ includesAppointments: false }));
+    await expect(code(service.subscribe('s1', 'basic', 1))).resolves.toBe(
+      ErrorCode.VALIDATION_FAILED,
+    );
+    // Premium + Appointments already has 20: no room for more.
+    prisma.package.findUnique.mockResolvedValue(pkg({ maxAppointmentQueues: 20 }));
+    await expect(code(service.subscribe('s1', 'premium_appointments', 1))).resolves.toBe(
+      ErrorCode.VALIDATION_FAILED,
+    );
+    prisma.package.findUnique.mockResolvedValue(pkg());
+    settings.queuePackPriceMonthly = 0;
+    try {
+      await expect(code(service.subscribe('s1', 'basic_appointments', 1))).resolves.toBe(
+        ErrorCode.PLAN_UNAVAILABLE,
+      );
+    } finally {
+      settings.queuePackPriceMonthly = 20_000;
+    }
+    expect(checkout.start).not.toHaveBeenCalled();
+  });
+
+  it('the same package with more packs starts at once; with fewer, when the month ends', async () => {
+    const end = new Date(Date.now() + 10 * DAY);
+    prisma.package.findUnique.mockResolvedValue(pkg());
+    prisma.subscription.findMany.mockResolvedValue([
+      current({ queuePacks: 1, currentPeriodEnd: end }),
+    ]);
+    await service.subscribe('s1', 'basic_appointments', 2);
+    expect(startInput().startAt).toBeUndefined();
+    checkout.start.mockClear();
+    await service.subscribe('s1', 'basic_appointments', 0);
+    expect(startInput().startAt).toEqual(end);
+    checkout.start.mockClear();
+    await expect(code(service.subscribe('s1', 'basic_appointments', 1))).resolves.toBe(
+      ErrorCode.ALREADY_SUBSCRIBED,
+    );
   });
 });

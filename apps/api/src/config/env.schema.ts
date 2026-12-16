@@ -78,6 +78,17 @@ export const envSchema = z
     /** Of those, text searches (`q`, not cached) per IP per minute. */
     BROWSE_SEARCH_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(30),
     /**
+     * Shared with the web app's server (its own SSR_BROWSE_KEY). Server-rendered
+     * shop, offer, event and video pages all reach the API from the web
+     * container's one IP; a request carrying this key in `x-adsapp-ssr-key`
+     * skips the per-IP browse limit and counts against
+     * BROWSE_SSR_LIMIT_PER_MINUTE for the whole platform instead. Unset: no
+     * exception, every request is limited per IP. At least 32 characters.
+     */
+    SSR_BROWSE_KEY: z.string().min(32).optional(),
+    /** Server-rendered page requests (with SSR_BROWSE_KEY) per minute, all together. */
+    BROWSE_SSR_LIMIT_PER_MINUTE: z.coerce.number().int().positive().default(3000),
+    /**
      * Every per-IP limit (browse, OTP, logins) is this many times higher for an
      * IPv4 address, which many users share behind carrier-grade NAT in India;
      * IPv6 (per /64) keeps the base limit. 1 = no difference.
@@ -150,7 +161,7 @@ export const envSchema = z
     /** End-user/owner refresh cookie lifetime; each refresh starts a new one. */
     JWT_REFRESH_TTL: duration.default(30 * 86400),
     /** Admin sessions end after this long without a refresh (A-01: 30 minutes). */
-    ADMIN_IDLE_TIMEOUT: duration.default(30 * 60),
+    ADMIN_IDLE_TIMEOUT: duration.default(60 * 60),
 
     /** Admin panel base URL, for invite and password-reset links (A-02). */
     ADMIN_APP_URL: z.url().default('http://localhost:3101'),

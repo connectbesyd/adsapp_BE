@@ -21,6 +21,11 @@ export function indiaDayStart(date: string): Date {
   return new Date(Date.parse(`${date}T00:00:00Z`) - IST_OFFSET_MINUTES * 60_000);
 }
 
+/** The instant the India calendar month of `at` starts (the 1st, 00:00 IST). */
+export function indiaMonthStart(at: Date = new Date()): Date {
+  return indiaDayStart(`${indiaDate(at).slice(0, 7)}-01`);
+}
+
 /** "YYYY-MM-DD" plus n days (n may be negative). */
 export function addDaysToDate(date: string, days: number): string {
   return new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);

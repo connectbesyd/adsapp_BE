@@ -39,7 +39,10 @@ function fakeCache() {
     const chain: Record<string, unknown> = {
       exec: () =>
         Promise.resolve(
-          queued.map(([name, args]) => [null, (ops[name] as (...a: unknown[]) => unknown)(...args)]),
+          queued.map(([name, args]) => [
+            null,
+            (ops[name] as (...a: unknown[]) => unknown)(...args),
+          ]),
         ),
     };
     for (const name of Object.keys(ops) as Op[]) {
@@ -56,7 +59,11 @@ function fakeCache() {
 const media = (key: string): Media => ({
   key,
   url: `https://cdn/${key}/md.webp`,
-  sizes: { sm: `https://cdn/${key}/sm.webp`, md: `https://cdn/${key}/md.webp`, lg: `https://cdn/${key}/lg.webp` },
+  sizes: {
+    sm: `https://cdn/${key}/sm.webp`,
+    md: `https://cdn/${key}/md.webp`,
+    lg: `https://cdn/${key}/lg.webp`,
+  },
 });
 
 describe('BrowseCache (rule 1, audit P1/N3)', () => {
@@ -69,11 +76,9 @@ describe('BrowseCache (rule 1, audit P1/N3)', () => {
   beforeEach(() => {
     cache = fakeCache();
     reaches = true;
-    browse = new BrowseCache(
-      cache as unknown as Redis,
-      { media } as unknown as StorageService,
-      { reaches: jest.fn(() => Promise.resolve(reaches)) },
-    );
+    browse = new BrowseCache(cache as unknown as Redis, { media } as unknown as StorageService, {
+      reaches: jest.fn(() => Promise.resolve(reaches)),
+    });
   });
 
   describe('nearbyPage (long lists, read a page at a time)', () => {
@@ -97,7 +102,11 @@ describe('BrowseCache (rule 1, audit P1/N3)', () => {
 
       const second = await browse.nearbyPage('feed', p, 5, { sort: 'popular' }, 2, load);
       const third = await browse.nearbyPage('feed', p, 5, { sort: 'popular' }, 3, load);
-      expect(second.items.map((i) => i.n)).toEqual(items(40).slice(20).map((i) => i.n));
+      expect(second.items.map((i) => i.n)).toEqual(
+        items(40)
+          .slice(20)
+          .map((i) => i.n),
+      );
       expect(second.hasMore).toBe(true);
       expect(third.items.map((i) => i.n)).toEqual([41, 42, 43, 44, 45]);
       expect(third.hasMore).toBe(false);
@@ -135,7 +144,9 @@ describe('BrowseCache (rule 1, audit P1/N3)', () => {
     });
 
     it('photos are stored as keys and come back with their URLs', async () => {
-      const load = jest.fn().mockResolvedValue([{ id: 'a', poster: media('offers/x'), logo: null }]);
+      const load = jest
+        .fn()
+        .mockResolvedValue([{ id: 'a', poster: media('offers/x'), logo: null }]);
       await browse.nearbyPage('feed', p, 5, {}, 1, load);
       const stored = [...cache.data.values()].find(Array.isArray)!;
       expect(stored[1]).toBe('{"id":"a","poster":{"$m":"offers/x"},"logo":null}');

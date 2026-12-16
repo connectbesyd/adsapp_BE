@@ -49,6 +49,7 @@ describe('billing rules (S-04)', () => {
       packageId: null,
       deliveryAddonUntil: null,
       appointmentsUntil: null,
+      queuePacks: 0,
     });
   });
 
@@ -72,7 +73,22 @@ describe('billing rules (S-04)', () => {
       packageId: 'pkg_basic_ad',
       deliveryAddonUntil: at(10),
       appointmentsUntil: at(10),
+      queuePacks: 0,
     });
+  });
+
+  it('extra queue packs come from the row giving the package, and only with Appointments', () => {
+    const appt = { packageId: 'pkg_ba', includesAppointments: true };
+    // Same package: the row with more packs wins.
+    expect(
+      effectiveBilling(
+        [sub({ id: 'a', ...appt, queuePacks: 1 }), sub({ id: 'b', ...appt, queuePacks: 3 })],
+        now,
+        3,
+      ),
+    ).toMatchObject({ planSubscriptionId: 'b', queuePacks: 3 });
+    // Packs on a row without Appointments give nothing.
+    expect(effectiveBilling([sub({ id: 'c', queuePacks: 2 })], now, 3).queuePacks).toBe(0);
   });
 
   it('a package without Appointments leaves the token system off', () => {

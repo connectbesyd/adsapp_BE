@@ -109,7 +109,21 @@ export const offerStatsListSchema = z.object({
   range: z.number().int(),
   from: z.iso.date(),
   to: z.iso.date(),
-  offers: z.array(z.object({ offerId: z.string(), title: z.string(), ...offerTotals })),
+  offers: z.array(
+    z.object({
+      offerId: z.string(),
+      title: z.string(),
+      validTo: z.iso.datetime(),
+      /** Views since the post was published, whatever the range. */
+      totalViews: z.number().int(),
+      /**
+       * The post ended and its photos and details were deleted (decided 14 Dec
+       * 2026): only these numbers are left. Show "Post deleted".
+       */
+      deleted: z.boolean(),
+      ...offerTotals,
+    }),
+  ),
 });
 export type OfferStatsList = z.infer<typeof offerStatsListSchema>;
 
@@ -117,6 +131,8 @@ export type OfferStatsList = z.infer<typeof offerStatsListSchema>;
 export const offerInsightsSchema = z.object({
   offerId: z.string(),
   title: z.string(),
+  /** The post's photos and details were deleted after it ended; the numbers stay. */
+  deleted: z.boolean(),
   range: z.number().int(),
   from: z.iso.date(),
   to: z.iso.date(),

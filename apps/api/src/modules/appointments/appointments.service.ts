@@ -21,6 +21,7 @@ import { AppError } from '../../common/errors/app-error';
 import { RateLimitService } from '../../common/rate-limit/rate-limit.service';
 import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../infra/prisma/prisma.service';
+import { assertPhoneVerified } from '../auth/verified-phone';
 import { NotifierService } from '../notifications/notifier.service';
 import { AppointmentAvailabilityCache, windowDays } from './appointment-availability';
 import { dbDate, issueToken } from './appointment-days';
@@ -148,6 +149,9 @@ export class AppointmentsService {
   }
 
   async book(userId: string, input: Book, now = new Date()): Promise<CustomerAppointment> {
+    // Booking needs a phone verified by a WhatsApp code (16 Dec 2026); first,
+    // so a refused tap doesn't use up the hour's bookings.
+    await assertPhoneVerified(this.prisma, userId);
     await this.rateLimit.consume(
       `appointments:${userId}`,
       APPOINTMENT_LIMITS.BOOKINGS_PER_HOUR,

@@ -99,7 +99,7 @@ export class RedeemController {
   }
 
   @Get('recent')
-  @ApiOperation({ summary: 'The last 20 redemptions' })
+  @ApiOperation({ summary: 'The last 20 redemptions, and the count since India midnight' })
   @ApiOkResponse({ type: RecentRedemptionsDto })
   recent(@CurrentShop() shop: ShopAccessContext): Promise<RecentRedemptions> {
     return this.redeemer.recent(shop.shopId);

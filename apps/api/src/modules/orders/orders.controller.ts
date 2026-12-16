@@ -3,6 +3,7 @@ import {
   ApiBearerAuth,
   ApiConflictResponse,
   ApiCreatedResponse,
+  ApiForbiddenResponse,
   ApiOkResponse,
   ApiOperation,
   ApiTags,
@@ -64,10 +65,15 @@ export class OrdersController {
   })
   @ApiCreatedResponse({ type: CustomerOrderDto })
   @ApiConflictResponse({
-    description: 'ORDERS_UNAVAILABLE, NOT_DELIVERING_NOW, ITEM_UNAVAILABLE or PRICE_CHANGED',
+    description:
+      "ORDERS_UNAVAILABLE, NOT_DELIVERING_NOW, ITEM_UNAVAILABLE, PRICE_CHANGED or SHOP_ORDER_LIMIT (the shop took its package's orders for this month)",
   })
   @ApiUnprocessableEntityResponse({
-    description: 'OUTSIDE_DELIVERY_AREA, BELOW_MIN_ORDER, ADDRESS_INCOMPLETE or PHONE_REQUIRED',
+    description: 'OUTSIDE_DELIVERY_AREA, BELOW_MIN_ORDER or ADDRESS_INCOMPLETE',
+  })
+  @ApiForbiddenResponse({
+    description:
+      'PHONE_NOT_VERIFIED: verify a phone by WhatsApp code first (/me/contact/otp, /me/contact/verify); OWN_SHOP_ORDER',
   })
   place(@CurrentUser() user: RequestUser, @Body() body: PlaceOrderDto): Promise<CustomerOrder> {
     return this.orders.place(user.id, body);

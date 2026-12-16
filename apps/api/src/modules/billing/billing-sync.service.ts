@@ -69,11 +69,16 @@ export class BillingSyncService {
           package: { select: { name: true } },
           deliveryAddonUntil: true,
           appointmentsUntil: true,
+          queuePacks: true,
         },
       });
       const eff = effectiveBilling(await subscriptionFacts(tx, shopId), now, graceDays);
       const pkg = await packageFor(tx, eff.packageId, eff.planCode);
-      const { planChanged, packageChanged, any } = billingChanges(shop, eff, pkg?.id ?? null);
+      const { planChanged, packageChanged, queuePacksChanged, any } = billingChanges(
+        shop,
+        eff,
+        pkg?.id ?? null,
+      );
       if (any) {
         await tx.shop.update({
           where: { id: shopId },
@@ -82,11 +87,12 @@ export class BillingSyncService {
             packageId: pkg?.id ?? null,
             deliveryAddonUntil: eff.deliveryAddonUntil,
             appointmentsUntil: eff.appointmentsUntil,
+            queuePacks: eff.queuePacks,
           },
         });
       }
-      if (planChanged || packageChanged) {
-        await applyStaffPlanLimit(tx, shopId);
+      if (planChanged || packageChanged) await applyStaffPlanLimit(tx, shopId);
+      if (planChanged || packageChanged || queuePacksChanged) {
         await applyQueuePlanLimit(tx, shopId);
       }
       if (packageChanged && !planChanged) {

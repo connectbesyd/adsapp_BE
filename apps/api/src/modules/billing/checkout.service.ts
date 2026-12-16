@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { HttpStatus, Inject, Injectable } from '@nestjs/common';
-import { type Checkout, ErrorCode, withGst } from '@adsapp/shared';
+import { type Checkout, ErrorCode, QUEUE_PACK_SIZE, withGst } from '@adsapp/shared';
 import type Redis from 'ioredis';
 import { AppError } from '../../common/errors/app-error';
 import type { Package } from '../../generated/prisma/client';
@@ -23,6 +23,8 @@ const ENDED = new Set(['cancelled', 'completed', 'expired']);
 export interface StartInput {
   planId: string;
   packageId: string | null;
+  /** Extra appointment queue packs bought with the package. */
+  queuePacks: number;
   amount: number;
   razorpayPlanId: string;
   description: string;
@@ -79,6 +81,7 @@ export class CheckoutService {
         kind: 'plan',
         planId: s.planId,
         packageId: s.packageId,
+        queuePacks: s.queuePacks,
         amount: s.amount,
         razorpayPlanId: s.razorpayPlanId,
       },
@@ -110,6 +113,31 @@ export class CheckoutService {
       await this.prisma.subscription.update({ where: { id: row.id }, data: { status: 'expired' } });
       throw error;
     }
+  }
+
+  /**
+   * The Razorpay plan of a package with extra queue packs at a monthly
+   * `amount` (incl. GST). One per package, pack count and amount, made on
+   * first use and kept in `razorpay_plans`; a price change gives a new key.
+   * Without packs it is the package's own plan.
+   */
+  async razorpayPlanWithPacks(pkg: Package, queuePacks: number, amount: number): Promise<string> {
+    if (queuePacks === 0) return this.razorpayPlanFor(pkg);
+    const key = `${pkg.id}:${queuePacks}:${amount}`;
+    const stored = await this.prisma.razorpayPlan.findUnique({ where: { key } });
+    if (stored) return stored.razorpayPlanId;
+    const created = await this.razorpay.createPlan({
+      name: `Adsapp ${pkg.name} + ${queuePacks * QUEUE_PACK_SIZE} queues`,
+      amount,
+      notes: { packageCode: pkg.code, queuePacks: String(queuePacks) },
+    });
+    // Two checkouts at once may both make one: the first stored wins.
+    const row = await this.prisma.razorpayPlan.upsert({
+      where: { key },
+      create: { key, razorpayPlanId: created.id },
+      update: {},
+    });
+    return row.razorpayPlanId;
   }
 
   /** The package's Razorpay plan; made on first use, and again after a price change (A-09). */

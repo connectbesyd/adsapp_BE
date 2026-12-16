@@ -15,6 +15,7 @@ import {
   ApiConflictResponse,
   ApiCreatedResponse,
   ApiForbiddenResponse,
+  ApiNotFoundResponse,
   ApiOkResponse,
   ApiOperation,
   ApiTags,
@@ -53,6 +54,21 @@ export class OffersController {
     @Query() query: CatalogListQueryDto,
   ): Promise<OwnerOfferList> {
     return this.offers.list(shop.shopId, query.page);
+  }
+
+  @Get(':id')
+  @ApiOperation({
+    summary: 'One offer with its state, coupon and linked items',
+    description:
+      "For the edit screen. NOT_FOUND for another shop's offer and for a post the cleanup job already deleted.",
+  })
+  @ApiOkResponse({ type: OwnerOfferDto })
+  @ApiNotFoundResponse({ description: 'NOT_FOUND' })
+  get(
+    @CurrentShop() shop: ShopAccessContext,
+    @Param('id', id()) offerId: string,
+  ): Promise<OwnerOffer> {
+    return this.offers.get(shop.shopId, offerId);
   }
 
   @Post()

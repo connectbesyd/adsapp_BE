@@ -53,6 +53,12 @@ model Package {
   allInsights            Boolean  @default(false) @map("all_insights")
   /// WhatsApp order alerts included each India month (S-25); unused ones lapse.
   whatsappCreditsMonthly Int      @default(0) @map("whatsapp_credits_monthly")
+  /// Store items with photos (S-06); 0 without Delivery. The maxItemsPerShop setting stays the ceiling.
+  maxItems               Int      @default(0) @map("max_items")
+  /// Orders a shop can take each India month; 0 without Delivery. Rejected and cancelled don't count.
+  maxOrdersMonthly       Int      @default(0) @map("max_orders_monthly")
+  /// "Premium" label on the shop's offer posts.
+  premiumBadge           Boolean  @default(false) @map("premium_badge")
   razorpayPlanId         String?  @unique @map("razorpay_plan_id")
   isActive               Boolean  @default(true) @map("is_active")
   sortOrder              Int      @default(0) @map("sort_order")
@@ -100,6 +106,9 @@ model Subscription {
   status                 SubscriptionStatus @default(pending)
   /// Price per month when bought, incl. GST (paise). Kept until the shop switches.
   amount                 Int                @default(0)
+  /// Extra appointment queue packs (+5 each, QUEUE_PACK_SIZE) bought with the
+  /// package; part of `amount`. Never changes on a row: a different number is a new subscription.
+  queuePacks             Int                @default(0) @map("queue_packs")
   razorpaySubscriptionId String?            @unique @map("razorpay_subscription_id")
   /// The Razorpay plan this subscription was created with.
   razorpayPlanId         String?            @map("razorpay_plan_id")
@@ -263,4 +272,17 @@ model Banner {
   @@index([status, endsAt])
   @@index([shopId])
   @@map("banners")
+}
+
+/// Razorpay plans for a package with extra queue packs (14 Dec 2026): one per
+/// package, pack count and monthly amount incl. GST, made on first checkout.
+/// A package alone keeps using `Package.razorpayPlanId`.
+model RazorpayPlan {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  /// `<packageId>:<packs>:<amount>`; a price change makes a new key.
+  key            String   @unique
+  razorpayPlanId String   @map("razorpay_plan_id")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@map("razorpay_plans")
 }

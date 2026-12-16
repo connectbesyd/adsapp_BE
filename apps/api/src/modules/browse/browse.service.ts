@@ -55,6 +55,7 @@ export class BrowseService {
       q: q.q?.toLowerCase(),
       openNow: q.openNow,
       type: q.type,
+      discountType: q.discountType,
     };
     const page = await this.cache.nearbyPage(
       'feed',
@@ -64,6 +65,7 @@ export class BrowseService {
         category: filters.category,
         q: filters.q,
         type: filters.type,
+        discount: q.discountType,
         open: q.openNow,
         sort: q.sort,
       },
@@ -224,6 +226,7 @@ export class BrowseService {
         }),
         validTo: r.valid_to.toISOString(),
         publishedAt: r.published_at?.toISOString() ?? null,
+        premium: Boolean(r.premium_badge),
       },
       coupon:
         r.coupon_id && r.coupon_expires_at

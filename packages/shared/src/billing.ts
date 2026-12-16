@@ -4,6 +4,7 @@ import {
   packageCodeSchema,
   packageFeatureSchema,
   publicPackageSchema,
+  QUEUE_PACKS_MAX,
 } from './packages.js';
 import { PLAN_CODES } from './plans.js';
 
@@ -86,6 +87,16 @@ export const PLATFORM_SETTING_DEFAULTS = {
    * keeps a shop's items; it just can't add more until it is under the limit.
    */
   maxItemsPerShop: 2000,
+
+  // Offer posts (decided 14 Dec 2026).
+  /** The longest an offer or coupon post can run, from its start. */
+  offerMaxDays: 90,
+  /** Days after a post ends before its photos and details are deleted (Insights keeps the numbers). */
+  offerPurgeDays: 7,
+
+  // Extra appointment queues (decided 14 Dec 2026).
+  /** Monthly price excl. GST (paise) of each +5 queues; 0 = not on sale. */
+  queuePackPriceMonthly: 0,
 } as const;
 
 const paise = z.number().int().nonnegative().max(100_000_000);
@@ -117,6 +128,9 @@ export const platformSettingsSchema = z.object({
   bannerReachKm: z.number().min(1).max(30),
   /** At most 10,000: lists are paged, but counting and the shop page slow down past that. */
   maxItemsPerShop: z.number().int().min(1).max(10_000),
+  offerMaxDays: z.number().int().min(1).max(366),
+  offerPurgeDays: z.number().int().min(0).max(90),
+  queuePackPriceMonthly: paise,
 });
 export type PlatformSettings = z.infer<typeof platformSettingsSchema>;
 
@@ -145,6 +159,15 @@ export const planListSchema = z.object({
   /** What can be bought: each a level plus what it includes, at a fixed price. */
   packages: z.array(publicPackageSchema),
   gstPercent: z.number(),
+  /**
+   * Extra appointment queues: packs of `size`, `priceMonthly` (excl. GST) each,
+   * at most `queuePacksAllowed(package)` (0 when the price is 0: not on sale).
+   */
+  queuePack: z.object({
+    size: z.number().int(),
+    priceMonthly: z.number().int(),
+    maxPacks: z.number().int(),
+  }),
   /** False until Razorpay is set up: show "contact support to upgrade" instead of Pay. */
   paymentsEnabled: z.boolean(),
 });
@@ -170,8 +193,10 @@ export const subscriptionSummarySchema = z.object({
   packageCode: z.string().nullable(),
   packageName: z.string().nullable(),
   status: z.enum(SubscriptionStatus),
-  /** Per month incl. GST. */
+  /** Per month incl. GST (the package and its extra queue packs). */
   amount: z.number().int(),
+  /** Extra appointment queue packs (+5 each) bought with it. */
+  queuePacks: z.number().int(),
   currentPeriodStart: z.iso.datetime().nullable(),
   currentPeriodEnd: z.iso.datetime().nullable(),
   /** After a failed renewal: the plan stays until then. */
@@ -205,13 +230,28 @@ export const billingOverviewSchema = z.object({
   delivery: packageFeatureSchema,
   /** The token system: on while the package includes Appointments. */
   appointments: packageFeatureSchema,
-  usage: z.object({ offers: usage, coupons: usage, banners: usage, staff: usage }),
+  /** Extra appointment queue packs (+5 each) the shop is paying for now. */
+  queuePacks: z.number().int(),
+  usage: z.object({
+    offers: usage,
+    coupons: usage,
+    banners: usage,
+    staff: usage,
+    /** Store items against the package's `maxItems` (0 without Delivery). */
+    items: usage,
+    /** Orders this India month against `maxOrdersMonthly` (rejected and cancelled don't count). */
+    orders: usage,
+  }),
   paymentsEnabled: z.boolean(),
 });
 export type BillingOverview = z.infer<typeof billingOverviewSchema>;
 
 /** POST /shop/billing/subscribe: start (or switch to) a paid package. */
-export const subscribeSchema = z.object({ package: packageCodeSchema });
+export const subscribeSchema = z.object({
+  package: packageCodeSchema,
+  /** Extra appointment queues in packs of QUEUE_PACK_SIZE (only with Appointments). */
+  queuePacks: z.number().int().min(0).max(QUEUE_PACKS_MAX).default(0),
+});
 export type SubscribeInput = z.input<typeof subscribeSchema>;
 
 /** Open Razorpay Checkout with these (subscription_id + key). */

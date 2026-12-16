@@ -40,6 +40,7 @@ describe('CheckoutService (S-04, audit B1)', () => {
     razorpayPlanId: 'plan_rzp',
     description: 'Adsapp Basic, monthly',
     notes: { package: 'basic' },
+    queuePacks: 0,
   };
   const unfinished = { id: 'old', razorpaySubscriptionId: 'sub_old', package: { code: 'basic' } };
 

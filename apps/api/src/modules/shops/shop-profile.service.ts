@@ -7,6 +7,7 @@ import {
   type OwnerShop,
   type shopBasicsSchema,
   type shopContactSchema,
+  type shopSocialSchema,
   type shopLocationSchema,
   ShopMediaKind,
   type shopPhotosSchema,
@@ -29,6 +30,7 @@ type Basics = z.output<typeof shopBasicsSchema>;
 type Location = z.output<typeof shopLocationSchema>;
 type Photos = z.output<typeof shopPhotosSchema>;
 type Contact = z.output<typeof shopContactSchema>;
+type Social = z.output<typeof shopSocialSchema>;
 
 /**
  * The shop details wizard (S-02) and, after publishing, the Shop profile page:
@@ -186,6 +188,24 @@ export class ShopProfileService {
       timings: input.timings,
       whatsapp: input.whatsapp,
       landline: input.landline ?? null,
+    });
+    return this.get(shopId);
+  }
+
+  /**
+   * Social links (shop page icons). Not a wizard step: any time after the
+   * shop exists, not while suspended. Every link is replaced; a missing one is cleared.
+   */
+  async updateSocial(shopId: string, input: Social): Promise<OwnerShop> {
+    await this.editable(shopId);
+    await this.prisma.shop.update({
+      where: { id: shopId },
+      data: {
+        instagramUrl: input.instagram,
+        facebookUrl: input.facebook,
+        youtubeUrl: input.youtube,
+        linkedinUrl: input.linkedin,
+      },
     });
     return this.get(shopId);
   }

@@ -9,6 +9,7 @@ import {
 import type { z } from 'zod';
 import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../infra/prisma/prisma.service';
+import { csvText } from './csv-cell';
 
 type Query = z.output<typeof revenueQuerySchema>;
 
@@ -100,13 +101,12 @@ export class RevenueService {
   /** The report as CSV, amounts in rupees. */
   csv(report: RevenueReport): string {
     const rupees = (paise: number) => (paise / 100).toFixed(2);
-    const line = (cells: (string | number)[]) =>
-      cells
-        .map((c) => (typeof c === 'string' && /[",\n]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c))
-        .join(',');
+    // Text cells (group key, label) go through csvText: labels are admin-made
+    // plan names and district/state names (CSV injection). Amounts stay numbers.
+    const line = (cells: (string | number)[]) => cells.join(',');
     return [
       line([
-        report.groupBy,
+        csvText(report.groupBy),
         'label',
         'payments',
         'gross_inr',
@@ -116,8 +116,8 @@ export class RevenueService {
       ]),
       ...report.rows.map((r) =>
         line([
-          r.key,
-          r.label,
+          csvText(r.key),
+          csvText(r.label),
           r.payments,
           rupees(r.gross),
           rupees(r.gst),

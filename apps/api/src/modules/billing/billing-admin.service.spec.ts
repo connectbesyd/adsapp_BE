@@ -152,8 +152,42 @@ describe('BillingAdminService (A-06, A-07, A-09, A-15)', () => {
     priorityRanking: false,
     notifyFollowers: true,
     allInsights: true,
+    maxItems: 0,
+    maxOrdersMonthly: 0,
+    premiumBadge: false,
+    whatsappCreditsMonthly: 0,
     updatedAt: new Date(),
     ...over,
+  });
+
+  it('items and orders a month only in packages with Delivery; the admin sets both', async () => {
+    db.package.findUnique.mockResolvedValue(packageRow());
+    for (const input of [{ maxItems: 50 }, { maxOrdersMonthly: 1000 }]) {
+      await expect(errorCode(service.updatePackage('sa', 'basic', input, null))).resolves.toBe(
+        ErrorCode.VALIDATION_FAILED,
+      );
+    }
+    expect(db.package.update).not.toHaveBeenCalled();
+
+    const delivery = { code: 'basic_delivery', includesDelivery: true, maxItems: 50 };
+    db.package.findUnique.mockResolvedValue(packageRow(delivery));
+    db.package.update.mockResolvedValue(
+      packageRow({ ...delivery, maxItems: 80, maxOrdersMonthly: 1500 }),
+    );
+    const out = await service.updatePackage(
+      'sa',
+      'basic_delivery',
+      { maxItems: 80, maxOrdersMonthly: 1500 },
+      null,
+    );
+    expect(out).toMatchObject({ maxItems: 80, maxOrdersMonthly: 1500 });
+  });
+
+  it('the Premium label is a package flag the admin can switch', async () => {
+    db.package.findUnique.mockResolvedValue(packageRow());
+    db.package.update.mockResolvedValue(packageRow({ premiumBadge: true }));
+    const out = await service.updatePackage('sa', 'basic', { premiumBadge: true }, null);
+    expect(out.premiumBadge).toBe(true);
   });
 
   it('Free stays at ₹0 with no offers, coupons or banners, and stays on', async () => {
@@ -212,7 +246,11 @@ describe('BillingAdminService (A-06, A-07, A-09, A-15)', () => {
     ).resolves.toBe(ErrorCode.VALIDATION_FAILED);
     expect(db.package.update).not.toHaveBeenCalled();
 
-    const appt = { code: 'basic_appointments', includesAppointments: true, maxAppointmentQueues: 3 };
+    const appt = {
+      code: 'basic_appointments',
+      includesAppointments: true,
+      maxAppointmentQueues: 3,
+    };
     db.package.findUnique.mockResolvedValue(packageRow(appt));
     db.package.update.mockResolvedValue(packageRow({ ...appt, maxAppointmentQueues: 1 }));
     const out = await service.updatePackage(

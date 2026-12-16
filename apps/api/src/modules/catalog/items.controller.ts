@@ -51,7 +51,7 @@ export class ItemsController {
   @ApiOperation({
     summary: 'Items, hidden ones too; offer items first; 50 per page',
     description:
-      'itemsEnabled is false unless the shop takes delivery orders (active Delivery add-on, delivery on): items are then read-only and hidden from customers. total and limit: a shop has at most `limit` items, the admin setting maxItemsPerShop (default 2,000; LIM-15).',
+      'itemsEnabled is false unless the shop takes delivery orders (active Delivery add-on, delivery on): items are then read-only and hidden from customers. total and limit: a shop has at most `limit` items: the package maxItems (Basic + Delivery 50, Premium + Delivery 100 by default), never above the admin setting maxItemsPerShop (default 2,000; LIM-15).',
   })
   @ApiOkResponse({ type: ItemListDto })
   list(
@@ -65,7 +65,7 @@ export class ItemsController {
   @ApiOperation({
     summary: 'Add an item (shops that take orders only)',
     description:
-      'ITEMS_NEED_ORDERS unless the shop takes delivery orders (active Delivery add-on, delivery on). ITEMS_LIMIT_REACHED at the maxItemsPerShop setting (default 2,000). An offer price lists the item first (S-07).',
+      'ITEMS_NEED_ORDERS unless the shop takes delivery orders (active Delivery add-on, delivery on). ITEMS_LIMIT_REACHED at the item limit (the package maxItems, or the maxItemsPerShop setting when lower; details.by says which). An offer price lists the item first (S-07).',
   })
   @ApiCreatedResponse({ type: ItemDto })
   @ApiForbiddenResponse({

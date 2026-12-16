@@ -3,6 +3,7 @@ import { phoneSchema } from './auth.js';
 import { ShopStatus } from './enums.js';
 import { pincodeSchema, placeRefSchema } from './places.js';
 import { PLAN_CODES } from './plans.js';
+import { shopSocialLinksSchema } from './shop-social.js';
 
 /**
  * Shop registration wizard, status card, uploads and staff (S-02, S-03, S-18).
@@ -241,6 +242,8 @@ export const ownerShopSchema = z.object({
   timings: shopTimingsSchema.nullable(),
   whatsapp: z.string().nullable(),
   landline: z.string().nullable(),
+  /** Instagram, Facebook, YouTube and LinkedIn links (PUT /shop/social). */
+  social: shopSocialLinksSchema,
   planCode: z.enum(PLAN_CODES),
   /** The Delivery add-on is bought and not expired. Details: GET /shop/delivery. */
   deliveryAddonActive: z.boolean(),

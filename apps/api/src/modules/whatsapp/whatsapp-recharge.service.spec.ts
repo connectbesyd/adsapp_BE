@@ -31,7 +31,14 @@ describe('WhatsappRechargeService (S-25, rule 11)', () => {
   };
   const invoices = {
     nextNumber: jest.fn(() => Promise.resolve('ADS/26-27/0001')),
-    buyer: jest.fn(() => Promise.resolve({ buyerName: 'Ravi Stores', buyerContact: 'Ravi', buyerAddress: 'MG Road, 682001', placeOfSupply: 'Kerala' })),
+    buyer: jest.fn(() =>
+      Promise.resolve({
+        buyerName: 'Ravi Stores',
+        buyerContact: 'Ravi',
+        buyerAddress: 'MG Road, 682001',
+        placeOfSupply: 'Kerala',
+      }),
+    ),
     email: jest.fn(),
   };
   const notifier = { notify: jest.fn() };

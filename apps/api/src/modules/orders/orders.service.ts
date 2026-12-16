@@ -21,8 +21,10 @@ import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { StorageService } from '../../infra/storage/storage.module';
 import { EventsService } from '../analytics/events.service';
+import { hasVerifiedPhone, phoneNotVerified } from '../auth/verified-phone';
 import { NotifierService } from '../notifications/notifier.service';
 import { WhatsappAlertsService } from '../whatsapp/whatsapp-alerts.service';
+import { assertOrderRoom } from './order-quota';
 import {
   type AddressSnapshot,
   orderDetailInclude,
@@ -64,7 +66,8 @@ const notFound = () => fail(ErrorCode.NOT_FOUND, 'Order not found.', HttpStatus.
  * distance, every item is visible and in stock, and the subtotal reaches the
  * minimum order. Prices are the shop's current prices (offer price first),
  * copied into the order. Cash on delivery. The customer can cancel until the
- * shop accepts.
+ * shop accepts. Ordering needs a phone verified by a WhatsApp code
+ * (PHONE_NOT_VERIFIED, checked first); the shop calls that number.
  */
 @Injectable()
 export class OrdersService {
@@ -78,6 +81,13 @@ export class OrdersService {
   ) {}
 
   async place(userId: string, input: PlaceOrder): Promise<CustomerOrder> {
+    // First, so the day's order allowance isn't used up by a refused tap.
+    const customer = await this.prisma.user.findUniqueOrThrow({
+      where: { id: userId },
+      select: { name: true, phone: true, phoneVerifiedAt: true },
+    });
+    if (!hasVerifiedPhone(customer)) throw phoneNotVerified();
+    const phone = customer.phone!;
     await this.rateLimit.consume(
       `orders:${userId}`,
       ORDER_LIMITS.DAILY_PER_USER,
@@ -102,6 +112,7 @@ export class OrdersService {
         freeDeliveryAbove: true,
         deliveryHours: true,
         staff: { select: { userId: true, disabledAt: true } },
+        package: { select: { includesDelivery: true, maxOrdersMonthly: true } },
       },
     });
     if (!shop || shop.status !== 'live') throw ordersUnavailable('shop_not_live');
@@ -145,19 +156,6 @@ export class OrdersService {
         `${shop.name} doesn't deliver to this address.`,
         HttpStatus.UNPROCESSABLE_ENTITY,
         { distanceM: Math.round(address.distance_m ?? 0), radiusM: shop.deliveryRadiusM },
-      );
-    }
-
-    const customer = await this.prisma.user.findUniqueOrThrow({
-      where: { id: userId },
-      select: { name: true, phone: true },
-    });
-    const phone = customer.phone ?? input.contactPhone ?? null;
-    if (!phone) {
-      throw fail(
-        ErrorCode.PHONE_REQUIRED,
-        'Add a phone number so the shop can call you about the delivery.',
-        HttpStatus.UNPROCESSABLE_ENTITY,
       );
     }
 
@@ -205,6 +203,7 @@ export class OrdersService {
       customerPhone: phone,
     };
     const order = await this.prisma.$transaction(async (tx) => {
+      await assertOrderRoom(tx, shop, now);
       const created = await tx.order.create({
         data: {
           shopId: shop.id,
@@ -330,13 +329,17 @@ export class OrdersService {
     return row;
   }
 
-  /** Current prices (offer price when set) of visible, in-stock items of this shop. */
+  /**
+   * Current prices (offer price when set) of visible, in-stock items of this
+   * shop. An item with sizes is priced by the size picked, which must be one of
+   * its sizes and in stock; an item without sizes takes no size.
+   */
   private async price(
     shopId: string,
     wanted: PlaceOrder['items'],
   ): Promise<Prisma.OrderItemCreateWithoutOrderInput[]> {
     const items = await this.prisma.item.findMany({
-      where: { shopId, id: { in: wanted.map((w) => w.itemId) } },
+      where: { shopId, id: { in: [...new Set(wanted.map((w) => w.itemId))] } },
       select: {
         id: true,
         name: true,
@@ -344,29 +347,42 @@ export class OrdersService {
         offerPrice: true,
         inStock: true,
         isHidden: true,
+        variants: {
+          select: { id: true, label: true, price: true, offerPrice: true, inStock: true },
+        },
       },
     });
     const byId = new Map(items.map((i) => [i.id, i]));
-    const unavailable = wanted
-      .filter((w) => {
-        const item = byId.get(w.itemId);
-        return !item || item.isHidden || !item.inStock;
-      })
-      .map((w) => w.itemId);
+    const priced = wanted.map((w) => {
+      const item = byId.get(w.itemId);
+      if (!item || item.isHidden || !item.inStock) return { w, line: null };
+      if (item.variants.length === 0) {
+        if (w.variantId) return { w, line: null };
+        return { w, line: { item, variant: null, unit: item.offerPrice ?? item.price } };
+      }
+      const variant = item.variants.find((v) => v.id === w.variantId);
+      if (!variant || !variant.inStock) return { w, line: null };
+      return { w, line: { item, variant, unit: variant.offerPrice ?? variant.price } };
+    });
+    const unavailable = priced.filter((p) => p.line === null).map((p) => p.w);
     if (unavailable.length > 0) {
       throw fail(
         ErrorCode.ITEM_UNAVAILABLE,
         'Some items are no longer available. Remove them from the cart.',
         HttpStatus.CONFLICT,
-        { itemIds: unavailable },
+        {
+          itemIds: [...new Set(unavailable.map((w) => w.itemId))],
+          lines: unavailable.map((w) => ({ itemId: w.itemId, variantId: w.variantId ?? null })),
+        },
       );
     }
-    return wanted.map((w) => {
-      const item = byId.get(w.itemId)!;
-      const unit = item.offerPrice ?? item.price;
+    return priced.map(({ w, line }) => {
+      const { item, variant, unit } = line!;
       return {
         item: { connect: { id: item.id } },
+        ...(variant && { variant: { connect: { id: variant.id } } }),
         name: item.name,
+        variantLabel: variant?.label ?? null,
         priceAtOrder: unit,
         quantity: w.quantity,
         lineTotal: unit * w.quantity,

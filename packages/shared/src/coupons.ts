@@ -105,5 +105,9 @@ export const redemptionSchema = z.object({
 });
 export type Redemption = z.infer<typeof redemptionSchema>;
 
-export const recentRedemptionsSchema = z.object({ redemptions: z.array(redemptionSchema) });
+export const recentRedemptionsSchema = z.object({
+  redemptions: z.array(redemptionSchema),
+  /** Every redemption at this shop since India midnight, not just the last 20 listed. */
+  todayCount: z.number().int().min(0),
+});
 export type RecentRedemptions = z.infer<typeof recentRedemptionsSchema>;

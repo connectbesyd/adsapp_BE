@@ -6,8 +6,11 @@ import {
   ErrorCode,
   PACKAGE_DEFAULTS,
   type PackageFeature,
+  packagePriceWithPacks,
   packageRank,
   type PlanCode,
+  QUEUE_PACK_SIZE,
+  queuePacksAllowed,
   PLAN_LEVEL_NAMES,
   type ShopPayment,
   type SubscriptionSummary,
@@ -20,6 +23,7 @@ import { SettingsService } from '../../common/settings/settings.service';
 import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { bannerSlotsWhere, offerSlotsWhere } from '../catalog/plan-limit.service';
+import { ordersThisMonth } from '../orders/order-quota';
 import { shopSuspended } from '../shops/shop-errors';
 import { subscriptionFacts } from './billing-facts';
 import { BillingSyncService } from './billing-sync.service';
@@ -54,6 +58,7 @@ const subscriptionSelect = {
   graceUntil: true,
   cancelAtPeriodEnd: true,
   startsAt: true,
+  queuePacks: true,
   plan: { select: { code: true } },
   package: { select: { code: true, name: true } },
 } satisfies Prisma.SubscriptionSelect;
@@ -94,6 +99,7 @@ export class SubscriptionsService {
         select: {
           deliveryAddonUntil: true,
           appointmentsUntil: true,
+          queuePacks: true,
           package: { include: packageInclude },
         },
       }),
@@ -115,6 +121,7 @@ export class SubscriptionsService {
       scheduled,
       delivery: feature(shop.deliveryAddonUntil, now),
       appointments: feature(shop.appointmentsUntil, now),
+      queuePacks: shop.queuePacks,
       usage,
       paymentsEnabled: this.razorpay.enabled,
     };
@@ -122,9 +129,13 @@ export class SubscriptionsService {
 
   /**
    * Starts a Razorpay subscription for a package (a level plus Appointments
-   * and/or Delivery); the browser opens Checkout with it.
+   * and/or Delivery) with `queuePacks` extra appointment queue packs; the
+   * browser opens Checkout with it. The price is the package's plus each
+   * pack's (`queuePackPriceMonthly`), both read here, never sent by the client.
+   * Same package with more packs is an upgrade (now), with fewer a downgrade
+   * (when the paid month ends).
    */
-  async subscribe(shopId: string, code: string): Promise<Checkout> {
+  async subscribe(shopId: string, code: string, queuePacks = 0): Promise<Checkout> {
     // Bad input answers 4xx first; "payments off" (503) only for a valid request (TEST-14).
     await this.assertNotSuspended(shopId);
     const pkg = await this.prisma.package.findUnique({
@@ -133,6 +144,12 @@ export class SubscriptionsService {
     });
     if (!pkg?.isActive || pkg.plan.code === 'free' || pkg.priceMonthly <= 0) {
       throw planUnavailable(code);
+    }
+    const { queuePackPriceMonthly: packPrice } = await this.settings.get();
+    if (queuePacks > 0) {
+      const allowed = queuePacksAllowed(pkg);
+      if (queuePacks > allowed) throw tooManyQueuePacks(allowed);
+      if (packPrice <= 0) throw planUnavailable('queue_pack');
     }
     if (!this.razorpay.enabled) throw paymentsUnavailable();
 
@@ -155,21 +172,25 @@ export class SubscriptionsService {
       if (scheduled?.startsAt) throw alreadyScheduled(scheduled.startsAt);
 
       let startAt: Date | undefined;
-      if (current && eff.packageId === pkg.id) {
+      const samePacks = (current?.queuePacks ?? 0) === queuePacks;
+      if (current && eff.packageId === pkg.id && samePacks) {
         if (!current.cancelAtPeriodEnd || !current.currentPeriodEnd) throw alreadySubscribed();
         startAt = current.currentPeriodEnd; // resume: start when the ending one ends
-      } else if (current?.currentPeriodEnd && isDowngrade(current, pkg)) {
+      } else if (current?.currentPeriodEnd && isDowngrade(current, pkg, queuePacks)) {
         startAt = current.currentPeriodEnd; // B3: keep what was paid for until the month ends
       }
 
-      const razorpayPlanId = await this.checkout.razorpayPlanFor(pkg);
+      const amount = withGst(packagePriceWithPacks(pkg.priceMonthly, queuePacks, packPrice));
+      const razorpayPlanId = await this.checkout.razorpayPlanWithPacks(pkg, queuePacks, amount);
+      const extra = queuePacks > 0 ? ` + ${queuePacks * QUEUE_PACK_SIZE} queues` : '';
       return this.checkout.start(shopId, {
         planId: pkg.planId,
         packageId: pkg.id,
-        amount: withGst(pkg.priceMonthly),
+        queuePacks,
+        amount,
         razorpayPlanId,
-        description: `Adsapp ${pkg.name}, monthly`,
-        notes: { package: code },
+        description: `Adsapp ${pkg.name}${extra}, monthly`,
+        notes: { package: code, queuePacks: String(queuePacks) },
         startAt,
       });
     });
@@ -331,7 +352,7 @@ export class SubscriptionsService {
   }
 
   private async usage(shopId: string, pkg: PackageRow): Promise<BillingOverview['usage']> {
-    const [offers, coupons, banners, staff] = await Promise.all([
+    const [offers, coupons, banners, staff, items, orders] = await Promise.all([
       this.prisma.offer.count({ where: offerSlotsWhere(shopId) }),
       this.prisma.coupon.count({
         where: {
@@ -343,12 +364,16 @@ export class SubscriptionsService {
       }),
       this.prisma.banner.count({ where: bannerSlotsWhere(shopId) }),
       this.prisma.shopStaff.count({ where: { shopId, disabledAt: null } }),
+      this.prisma.item.count({ where: { shopId } }),
+      ordersThisMonth(this.prisma, shopId),
     ]);
     return {
       offers: { used: offers, limit: pkg.maxOffers },
       coupons: { used: coupons, limit: pkg.maxCoupons },
       banners: { used: banners, limit: bannerLimitFor(pkg.plan.code, pkg.maxBanners) },
       staff: { used: staff, limit: pkg.maxStaff },
+      items: { used: items, limit: pkg.includesDelivery ? pkg.maxItems : 0 },
+      orders: { used: orders, limit: pkg.includesDelivery ? pkg.maxOrdersMonthly : 0 },
     };
   }
 
@@ -393,9 +418,22 @@ function alreadyScheduled(startsAt: Date): AppError {
 }
 
 /** A lower package than the current one (packageRank: level, then Delivery, then Appointments). */
+function tooManyQueuePacks(allowed: number): AppError {
+  return new AppError(
+    ErrorCode.VALIDATION_FAILED,
+    allowed === 0
+      ? 'Extra queues can only be added to a package with Appointments that has room for more.'
+      : `At most ${allowed * QUEUE_PACK_SIZE} extra queues with this package.`,
+    HttpStatus.BAD_REQUEST,
+    { issues: [{ path: 'queuePacks', message: `At most ${allowed}` }] },
+  );
+}
+
+/** Lower package, or the same package with fewer queue packs. */
 function isDowngrade(
   current: SubscriptionFacts,
   pkg: { includesAppointments: boolean; includesDelivery: boolean; plan: { code: string } },
+  queuePacks: number,
 ): boolean {
   const next = packageRank({
     planCode: pkg.plan.code as PlanCode,
@@ -407,7 +445,7 @@ function isDowngrade(
     includesAppointments: current.includesAppointments ?? false,
     includesDelivery: current.includesDelivery ?? false,
   });
-  return next < now;
+  return next < now || (next === now && queuePacks < (current.queuePacks ?? 0));
 }
 
 function feature(until: Date | null, now: Date): PackageFeature {

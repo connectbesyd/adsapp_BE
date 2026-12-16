@@ -34,6 +34,11 @@ model Shop {
   timings            Json?
   whatsapp           String?
   landline           String?
+  /// Optional social links shown as icons on the public shop page; full https URLs checked by `shopSocialSchema`.
+  instagramUrl       String?                               @map("instagram_url")
+  facebookUrl        String?                               @map("facebook_url")
+  youtubeUrl         String?                               @map("youtube_url")
+  linkedinUrl        String?                               @map("linkedin_url")
   status             ShopStatus                            @default(setting_up)
   statusReason       String?                               @map("status_reason")
   /// Last completed wizard step, so the owner resumes where they stopped.
@@ -53,6 +58,9 @@ model Shop {
   /// The package includes Appointments (the token system) until then; set
   /// only by billing. Tokens already given out stay valid after it ends.
   appointmentsUntil  DateTime?                             @map("appointments_until") @db.Timestamptz(3)
+  /// Extra appointment queue packs (+5 each) of the package being paid for;
+  /// set only by billing (BillingSyncService), 0 without Appointments.
+  queuePacks         Int                                   @default(0) @map("queue_packs")
   /// The owner's switch; delivery is live only while the add-on is active too.
   deliveryEnabled    Boolean                               @default(false) @map("delivery_enabled")
   deliveryRadiusM    Int?                                  @map("delivery_radius_m")
@@ -171,7 +179,8 @@ model Item {
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  shop       Shop        @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  shop       Shop          @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  variants   ItemVariant[]
   offers     OfferItem[]
   orderItems OrderItem[]
 
@@ -179,6 +188,28 @@ model Item {
   // Browse search: ILIKE '%q%' (audit PA-20).
   @@index([name(ops: raw("gin_trgm_ops"))], type: Gin, map: "items_name_trgm_idx")
   @@map("items")
+}
+
+/// Sizes or quantities of one item, each with its own price (decided 14 Dec
+/// 2026), e.g. tea powder 2 kg / 4 kg / 5 kg. An item with variants is ordered
+/// by variant; its own price and offer price are a copy of its cheapest
+/// variant's (for "from ₹X", sorting and offer-item badges). Variants don't
+/// count against the package's item limit.
+model ItemVariant {
+  id         String  @id @default(uuid(7)) @db.Uuid
+  itemId     String  @map("item_id") @db.Uuid
+  /// e.g. "2 kg", "500 ml", "XL".
+  label      String
+  price      Int // paise
+  offerPrice Int?    @map("offer_price") // paise, below price
+  inStock    Boolean @default(true) @map("in_stock")
+  sortOrder  Int     @default(0) @map("sort_order")
+
+  item       Item        @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  orderItems OrderItem[]
+
+  @@index([itemId, sortOrder])
+  @@map("item_variants")
 }
 
 enum DiscountType {
@@ -251,6 +282,11 @@ model Offer {
   publishedAt   DateTime?    @map("published_at") @db.Timestamptz(3)
   /// Set when followers were notified, so a re-publish never notifies twice.
   notifiedAt    DateTime?    @map("notified_at") @db.Timestamptz(3)
+  /// Set by the cleanup job `offerPurgeDays` after the post ended (decided
+  /// 14 Dec 2026): photos, terms, linked items, likes and saves are gone; only
+  /// the title, dates, counts and daily stats stay, for Insights. The owner's
+  /// offer list and actions no longer see it.
+  purgedAt      DateTime?    @map("purged_at") @db.Timestamptz(3)
   createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
 

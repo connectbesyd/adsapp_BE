@@ -19,6 +19,7 @@ import { SettingsService } from '../../common/settings/settings.service';
 import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { StorageService } from '../../infra/storage/storage.module';
+import { hasVerifiedPhone, phoneNotVerified } from '../auth/verified-phone';
 import { assertInIndia } from '../places/places.service';
 import {
   eventPhotoPrefix,
@@ -68,6 +69,7 @@ export class LocalEventsService {
 
   /** A pre-signed PUT for one event photo (`events/<userId>/…`); then `confirmUpload`. */
   async upload(userId: string, input: UploadInput): Promise<UploadTicket> {
+    await this.assertMayPost(userId);
     await this.rateLimit.consume(
       `event-upload:${userId}`,
       UPLOAD_LIMIT.limit,
@@ -215,11 +217,15 @@ export class LocalEventsService {
     }
   }
 
-  /** A manager may have stopped this account from posting events (A-11b). */
+  /**
+   * A manager may have stopped this account from posting events (A-11b), and
+   * posting needs a phone verified by a WhatsApp code (16 Dec 2026). Checked
+   * on photo upload, create and checkout.
+   */
   async assertMayPost(userId: string): Promise<void> {
     const row = await this.prisma.user.findUnique({
       where: { id: userId },
-      select: { canPostEvents: true },
+      select: { canPostEvents: true, phone: true, phoneVerifiedAt: true },
     });
     if (!row?.canPostEvents) {
       throw new AppError(
@@ -228,6 +234,7 @@ export class LocalEventsService {
         HttpStatus.FORBIDDEN,
       );
     }
+    if (!hasVerifiedPhone(row)) throw phoneNotVerified();
   }
 
   private async assertPhotos(userId: string, images: string[]): Promise<void> {

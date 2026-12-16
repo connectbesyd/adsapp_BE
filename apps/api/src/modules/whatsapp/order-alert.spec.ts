@@ -63,6 +63,15 @@ describe('order alert text (S-25)', () => {
     expect(text).toContain(`and ${40 - shown} more`);
   });
 
+  it('names the size ordered after the item (14 Dec 2026)', () => {
+    expect(
+      itemsText([
+        { name: 'Tea powder', variantLabel: '2 kg', quantity: 2, lineTotal: 90000 },
+        { name: 'Dal', variantLabel: null, quantity: 1, lineTotal: 14000 },
+      ]),
+    ).toBe('Tea powder 2 kg ×2 ₹900, Dal ×1 ₹140');
+  });
+
   it('cuts one very long item name too', () => {
     const text = itemsText([
       { name: 'x'.repeat(1000), quantity: 1, lineTotal: 100 },

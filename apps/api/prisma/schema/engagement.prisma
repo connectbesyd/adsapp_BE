@@ -172,15 +172,22 @@ model OrderItem {
   id           String  @id @default(uuid(7)) @db.Uuid
   orderId      String  @map("order_id") @db.Uuid
   itemId       String? @map("item_id") @db.Uuid
+  /// The size ordered, for items with variants.
+  variantId    String? @map("variant_id") @db.Uuid
   name         String
+  /// Copy of the variant's label at order time, e.g. "2 kg".
+  variantLabel String? @map("variant_label")
   priceAtOrder Int     @map("price_at_order") // paise
   quantity     Int
   lineTotal    Int     @map("line_total") // paise
 
-  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
-  item  Item? @relation(fields: [itemId], references: [id], onDelete: SetNull)
+  order   Order        @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  item    Item?        @relation(fields: [itemId], references: [id], onDelete: SetNull)
+  variant ItemVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
 
   @@index([orderId])
+  // Deleting a variant sets its order lines' variant_id to null.
+  @@index([variantId])
   @@map("order_items")
 }
 

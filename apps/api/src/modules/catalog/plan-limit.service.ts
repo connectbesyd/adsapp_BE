@@ -157,6 +157,22 @@ export class PlanLimitService {
   }
 
   /**
+   * How many store items the shop may have: its package's `maxItems`, never
+   * above the platform ceiling (`maxItemsPerShop`). A package without Delivery
+   * that still has Delivery on from another paid row (an upgrade's overlap)
+   * gets the ceiling, so its items aren't blocked for those days.
+   */
+  async itemLimit(
+    db: Tx,
+    shopId: string,
+    ceiling: number,
+  ): Promise<{ limit: number; by: 'package' | 'platform' }> {
+    const pkg = await this.limits(db, shopId);
+    if (!pkg.includesDelivery || pkg.maxItems >= ceiling) return { limit: ceiling, by: 'platform' };
+    return { limit: pkg.maxItems, by: 'package' };
+  }
+
+  /**
    * Store items are only for shops that take orders (S-06): home delivery,
    * with a package that includes Delivery, switched on. `reason` says what to fix.
    */

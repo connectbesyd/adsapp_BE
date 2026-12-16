@@ -1,7 +1,8 @@
 import { ErrorCode } from '@adsapp/shared';
 import type { AppError } from '../../common/errors/app-error';
+import type { SettingsService } from '../../common/settings/settings.service';
 import type { PrismaService } from '../../infra/prisma/prisma.service';
-import { offerState } from './catalog.mapper';
+import { offerDeletesAt, offerState } from './catalog.mapper';
 import { OffersService } from './offers.service';
 import type { PlanLimitService } from './plan-limit.service';
 import type { ShopMediaService } from '../shops/shop-media.service';
@@ -45,6 +46,10 @@ describe('OffersService (S-08, S-09)', () => {
     assertCouponsAllowed: jest.fn(),
   };
   const notifier = { announceOffer: jest.fn() };
+  let offerMaxDays = 90;
+  const settings = {
+    get: jest.fn(() => Promise.resolve({ offerMaxDays, offerPurgeDays: 7 })),
+  } as unknown as SettingsService;
   const service = new OffersService(
     prisma as unknown as PrismaService,
     limits as unknown as PlanLimitService,
@@ -53,6 +58,7 @@ describe('OffersService (S-08, S-09)', () => {
       assertKeys: jest.fn(),
     } as unknown as ShopMediaService,
     notifier as unknown as NotifierService,
+    settings,
   );
   const errorCode = (p: Promise<unknown>) => p.catch((e: AppError) => e.code);
   const row = (extra: Record<string, unknown> = {}) => ({
@@ -86,6 +92,17 @@ describe('OffersService (S-08, S-09)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     offer = row();
+    offerMaxDays = 90;
+  });
+
+  it("reads one offer of the caller's shop, never a purged post or another shop's", async () => {
+    offer = row({ title: 'Onam sale' });
+    await expect(service.get('s1', 'o1')).resolves.toMatchObject({ id: 'o1', title: 'Onam sale' });
+    expect(db.offer.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'o1', shopId: 's1', purgedAt: null } }),
+    );
+    offer = null as unknown as Record<string, unknown>;
+    await expect(errorCode(service.get('s2', 'o1'))).resolves.toBe(ErrorCode.NOT_FOUND);
   });
 
   it('needs 1 to 3 photos on create and edit (S-08)', async () => {
@@ -115,6 +132,7 @@ describe('OffersService (S-08, S-09)', () => {
       limits as unknown as PlanLimitService,
       { url: (k: string) => k, assertKeys } as unknown as ShopMediaService,
       notifier as unknown as NotifierService,
+      settings,
     );
     await expect(
       strict.create('s1', { ...input, images: [photo, 'shops/other-shop/poster/x.jpg'] }),
@@ -326,6 +344,43 @@ describe('OffersService (S-08, S-09)', () => {
       expect(limits.assertCanAdd).toHaveBeenCalledWith(db, 's1', 'coupon', { excludeId: 'c1' });
       expect(notifier.announceOffer).toHaveBeenCalledWith('o1', 'offer', input.validFrom);
     });
+  });
+
+  it('a post runs at most offerMaxDays from its start; older dates stay until changed (14 Dec 2026)', async () => {
+    const long = { ...input, validTo: new Date(input.validFrom.getTime() + 91 * day) };
+    const err = await service.create('s1', long).catch((e: AppError) => e);
+    expect(err).toMatchObject({ code: ErrorCode.VALIDATION_FAILED, details: { maxDays: 90 } });
+    expect(db.offer.create).not.toHaveBeenCalled();
+    await expect(errorCode(service.replace('s1', 'o1', long))).resolves.toBe(
+      ErrorCode.VALIDATION_FAILED,
+    );
+    // An older post already that long can still be edited if its dates don't change.
+    offer = row({ validTo: long.validTo });
+    db.offer.update.mockResolvedValueOnce(offer);
+    await expect(
+      service.replace('s1', 'o1', { ...long, title: 'New title' }),
+    ).resolves.toBeTruthy();
+    // The admin setting decides.
+    offerMaxDays = 120;
+    db.offer.create.mockResolvedValue(row());
+    await expect(service.create('s1', long)).resolves.toBeTruthy();
+  });
+
+  it('a cleaned-up post is gone for the owner: only Insights keeps it', async () => {
+    await service.publish('s1', 'o1').catch(() => undefined);
+    expect(db.offer.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'o1', shopId: 's1', purgedAt: null } }),
+    );
+  });
+
+  it('tells the owner when an ended post is deleted: offerPurgeDays after it ended and was last changed', () => {
+    const updatedAt = new Date(now - 3 * day);
+    const live = { status: 'active', validTo: new Date(now + day), updatedAt };
+    expect(offerDeletesAt(live, 7, new Date(now))).toBeNull();
+    const expired = { ...live, validTo: new Date(now - day) };
+    expect(offerDeletesAt(expired, 7, new Date(now))).toEqual(new Date(now + 6 * day));
+    const ended = { ...live, status: 'ended' };
+    expect(offerDeletesAt(ended, 7, new Date(now))).toEqual(new Date(now + 4 * day));
   });
 
   it("can't touch another shop's offer", async () => {

@@ -1,4 +1,4 @@
-import { ErrorCode } from '@adsapp/shared';
+import { ErrorCode, shopSocialSchema } from '@adsapp/shared';
 import { AppError } from '../../common/errors/app-error';
 import type { PrismaService } from '../../infra/prisma/prisma.service';
 import { argOf } from '../../testing/mock-args';
@@ -28,6 +28,10 @@ describe('ShopProfileService (S-02)', () => {
     timings: null,
     whatsapp: '+919000000001',
     landline: null,
+    instagramUrl: null,
+    facebookUrl: null,
+    youtubeUrl: null,
+    linkedinUrl: null,
     deliveryEnabled: false,
     deliveryAddonUntil: null,
     deliveryRadiusM: null,
@@ -190,6 +194,35 @@ describe('ShopProfileService (S-02)', () => {
           }),
         ),
       ).resolves.toBe(ErrorCode.MEDIA_INVALID);
+      expect(shop.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('social links', () => {
+    it('saves the links as given and clears the missing ones', async () => {
+      const input = shopSocialSchema.parse({ instagram: 'instagram.com/ravistores', youtube: '' });
+      await service.updateSocial(SHOP, input);
+      expect(argOf(shop.update)).toEqual({
+        where: { id: SHOP },
+        data: {
+          instagramUrl: 'https://instagram.com/ravistores',
+          facebookUrl: null,
+          youtubeUrl: null,
+          linkedinUrl: null,
+        },
+      });
+    });
+
+    it('is not a wizard step', async () => {
+      await service.updateSocial(SHOP, shopSocialSchema.parse({}));
+      expect(argOf<{ data: object }>(shop.update).data).not.toHaveProperty('wizardStep');
+    });
+
+    it('is blocked while the shop is suspended', async () => {
+      shop.findUniqueOrThrow.mockResolvedValue({ ...shopRow, status: 'suspended' });
+      await expect(errorCode(service.updateSocial(SHOP, shopSocialSchema.parse({})))).resolves.toBe(
+        ErrorCode.SHOP_SUSPENDED,
+      );
       expect(shop.update).not.toHaveBeenCalled();
     });
   });

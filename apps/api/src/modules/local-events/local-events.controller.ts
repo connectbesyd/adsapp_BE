@@ -13,6 +13,7 @@ import {
   ApiBearerAuth,
   ApiConflictResponse,
   ApiCreatedResponse,
+  ApiForbiddenResponse,
   ApiNoContentResponse,
   ApiOkResponse,
   ApiOperation,
@@ -62,6 +63,10 @@ export class LocalEventsController {
     description: 'PUT the file there, then send the key to POST /events/uploads/confirm.',
   })
   @ApiCreatedResponse({ type: UploadTicketDto })
+  @ApiForbiddenResponse({
+    description:
+      'PHONE_NOT_VERIFIED (verify a phone by WhatsApp code first) or EVENT_POSTING_BLOCKED',
+  })
   upload(@CurrentUser() user: RequestUser, @Body() body: EventUploadDto): Promise<UploadTicket> {
     return this.events.upload(user.id, body);
   }
@@ -86,6 +91,10 @@ export class LocalEventsController {
       'The place can be anywhere in India (OUTSIDE_SERVICE_AREA otherwise); the event must end within the admin limit (default 30 days). Only you see a draft.',
   })
   @ApiCreatedResponse({ type: MyEventDto })
+  @ApiForbiddenResponse({
+    description:
+      'PHONE_NOT_VERIFIED (verify a phone by WhatsApp code first) or EVENT_POSTING_BLOCKED',
+  })
   @ApiUnprocessableEntityResponse({
     description: 'EVENT_IMAGE_REQUIRED, EVENT_DATES_INVALID, OUTSIDE_SERVICE_AREA or MEDIA_INVALID',
   })

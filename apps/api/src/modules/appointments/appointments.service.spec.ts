@@ -102,7 +102,10 @@ describe('AppointmentsService.book (U-35)', () => {
       ),
     },
   };
+  /** The customer's phone, verified by a WhatsApp code (booking needs it, 16 Dec 2026). */
+  let customer: { phone: string | null; phoneVerifiedAt: Date | null };
   const prisma = {
+    user: { findUnique: jest.fn(() => Promise.resolve(customer)) },
     shop: { findUnique: jest.fn(() => Promise.resolve(shop)) },
     appointmentSettings: { findUnique: jest.fn(() => Promise.resolve(settings)) },
     appointmentQueue: { findMany: jest.fn(() => Promise.resolve(queues)) },
@@ -129,6 +132,7 @@ describe('AppointmentsService.book (U-35)', () => {
     jest.clearAllMocks();
     dayCount = 0;
     upcomingCount = 0;
+    customer = { phone: '+919000000009', phoneVerifiedAt: new Date() };
     shop = {
       id: 's1',
       name: 'City Clinic',
@@ -195,6 +199,19 @@ describe('AppointmentsService.book (U-35)', () => {
     settings = { ...settings, autoApprove: false };
     const view = await service.book('u1', input, NOW);
     expect(view.status).toBe('pending');
+  });
+
+  it('booking needs a phone verified by a WhatsApp code, checked first', async () => {
+    customer = { phone: null, phoneVerifiedAt: null };
+    await expect(failure(service.book('u1', input, NOW))).resolves.toMatchObject({
+      code: ErrorCode.PHONE_NOT_VERIFIED,
+    });
+    customer = { phone: '+919000000009', phoneVerifiedAt: null };
+    await expect(failure(service.book('u1', input, NOW))).resolves.toMatchObject({
+      code: ErrorCode.PHONE_NOT_VERIFIED,
+    });
+    expect(prisma.shop.findUnique).not.toHaveBeenCalled();
+    expect(tx.appointment.create).not.toHaveBeenCalled();
   });
 
   it("owners and staff can't book at their own shop", async () => {

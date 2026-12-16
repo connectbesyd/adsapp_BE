@@ -39,7 +39,7 @@ export class WhatsappSendService {
             addressSnapshot: true,
             shop: { select: { name: true } },
             items: {
-              select: { name: true, quantity: true, lineTotal: true },
+              select: { name: true, variantLabel: true, quantity: true, lineTotal: true },
               orderBy: { name: 'asc' },
             },
           },

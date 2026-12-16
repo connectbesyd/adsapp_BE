@@ -44,6 +44,8 @@ describe('ShopOrdersService (S-11, S-12, rule 6)', () => {
       findFirst: jest.fn(() => Promise.resolve(current)),
       updateMany: jest.fn(() => Promise.resolve({ count: moved })),
       findUniqueOrThrow: jest.fn().mockResolvedValue(order),
+      findMany: jest.fn().mockResolvedValue([]),
+      count: jest.fn().mockResolvedValue(0),
     },
     orderStatusEvent: { create: jest.fn() },
     activityLog: { create: jest.fn() },
@@ -112,6 +114,15 @@ describe('ShopOrdersService (S-11, S-12, rule 6)', () => {
     current = null;
     await expect(errorCode(service.move('s2', 'x', 'o1', { status: 'accepted' }))).resolves.toBe(
       ErrorCode.NOT_FOUND,
+    );
+  });
+
+  it('pages the "In progress" tab on the server: accepted, preparing and out for delivery', async () => {
+    await service.list('s1', { status: 'in_progress', limit: 30 });
+    expect(db.order.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { shopId: 's1', status: { in: ['accepted', 'preparing', 'out_for_delivery'] } },
+      }),
     );
   });
 });

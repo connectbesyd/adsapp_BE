@@ -1,4 +1,9 @@
-import { FREE_PACKAGE_LIMITS, type PackageLimits, type PlanCode } from '@adsapp/shared';
+import {
+  FREE_PACKAGE_LIMITS,
+  type PackageLimits,
+  type PlanCode,
+  queueLimitWithPacks,
+} from '@adsapp/shared';
 import type { Prisma } from '../../generated/prisma/client';
 import type { PrismaService } from '../../infra/prisma/prisma.service';
 
@@ -31,6 +36,9 @@ export const shopPackageSelect = {
   notifyFollowers: true,
   allInsights: true,
   whatsappCreditsMonthly: true,
+  maxItems: true,
+  maxOrdersMonthly: true,
+  premiumBadge: true,
   plan: { select: { code: true } },
 } satisfies Prisma.PackageSelect;
 
@@ -47,10 +55,18 @@ export const FREE_SHOP_PACKAGE: Readonly<ShopPackage> = {
   ...FREE_PACKAGE_LIMITS,
 };
 
-export function toShopPackage(row: PackagePick | null | undefined): ShopPackage {
+/**
+ * `queuePacks` (Shop.queuePacks) adds the extra queues the shop pays for to
+ * the package's `maxAppointmentQueues`.
+ */
+export function toShopPackage(row: PackagePick | null | undefined, queuePacks = 0): ShopPackage {
   if (!row) return { ...FREE_SHOP_PACKAGE };
   const { plan, ...rest } = row;
-  return { ...rest, planCode: plan.code };
+  return {
+    ...rest,
+    maxAppointmentQueues: queueLimitWithPacks(rest, queuePacks),
+    planCode: plan.code,
+  };
 }
 
 /**
@@ -61,7 +77,7 @@ export function toShopPackage(row: PackagePick | null | undefined): ShopPackage 
 export async function shopPackage(db: Db, shopId: string): Promise<ShopPackage> {
   const shop = await db.shop.findUnique({
     where: { id: shopId },
-    select: { package: { select: shopPackageSelect } },
+    select: { queuePacks: true, package: { select: shopPackageSelect } },
   });
-  return toShopPackage(shop?.package);
+  return toShopPackage(shop?.package, shop?.queuePacks ?? 0);
 }

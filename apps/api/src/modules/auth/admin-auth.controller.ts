@@ -51,7 +51,7 @@ export class AdminAuthController {
   @ApiCookieAuth(COOKIES.ADMIN_REFRESH)
   @ApiOperation({
     summary: 'New access token from the admin refresh cookie',
-    description: 'Fails after ADMIN_IDLE_TIMEOUT (30 min) without a refresh: idle logout.',
+    description: 'Fails after ADMIN_IDLE_TIMEOUT (1 hour) without a refresh: idle logout.',
   })
   @ApiOkResponse({ type: AuthResultDto })
   refresh(@Req() req: Request, @Res({ passthrough: true }) res: Response): Promise<AuthResult> {

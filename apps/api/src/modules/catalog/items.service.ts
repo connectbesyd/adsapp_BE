@@ -18,7 +18,8 @@ import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { INCOMING_PREFIX } from '../media/media-keys';
 import { ShopMediaService, shopMediaPrefix } from '../shops/shop-media.service';
-import { toItem } from './catalog.mapper';
+import { itemInclude, toItem } from './catalog.mapper';
+import { itemPrice, saveVariants } from './item-variants';
 import { PlanLimitService } from './plan-limit.service';
 
 type ItemInput = z.output<typeof itemInputSchema>;
@@ -37,9 +38,11 @@ const itemRemoved = () =>
  * The shop's store items (S-06, S-07): add, edit, hide, bulk add. Only shops
  * that take orders can list items (ITEMS_NEED_ORDERS otherwise); when a shop
  * stops taking orders its items are kept but read-only and hidden from
- * customers. The plan limits offer posts, not items; a shop has at most
- * `maxItemsPerShop` items, an admin setting (ITEMS_LIMIT_REACHED, audit LIM-15), and the
- * list comes a page at a time.
+ * customers. A shop has at most its package's `maxItems` items (Basic + Delivery
+ * 50, Premium + Delivery 100 by default), never more than the admin setting
+ * `maxItemsPerShop` (ITEMS_LIMIT_REACHED, audit LIM-15), and the list comes a
+ * page at a time. An item can have up to 10 sizes, each with its own price
+ * (`item-variants.ts`); sizes don't count against the item limit.
  */
 @Injectable()
 export class ItemsService {
@@ -56,17 +59,21 @@ export class ItemsService {
    */
   async list(shopId: string, page = 1): Promise<ItemList> {
     const size = ITEM_LIMITS.PAGE_SIZE;
-    const [ids, total, access, { maxItemsPerShop }] = await Promise.all([
+    const { maxItemsPerShop } = await this.settings.get();
+    const [ids, total, access, cap] = await Promise.all([
       this.prisma.$queryRaw<{ id: string }[]>`
         SELECT id FROM items WHERE shop_id = ${shopId}::uuid
         ORDER BY (offer_price IS NULL), sort_order, name, id
         LIMIT ${size + 1} OFFSET ${(page - 1) * size}`,
       this.prisma.item.count({ where: { shopId } }),
       this.limits.itemsAccess(this.prisma, shopId),
-      this.settings.get(),
+      this.limits.itemLimit(this.prisma, shopId, maxItemsPerShop),
     ]);
     const pageIds = ids.slice(0, size).map((r) => r.id);
-    const rows = await this.prisma.item.findMany({ where: { id: { in: pageIds } } });
+    const rows = await this.prisma.item.findMany({
+      where: { id: { in: pageIds } },
+      include: itemInclude,
+    });
     const byId = new Map(rows.map((r) => [r.id, r]));
     const items = pageIds.flatMap((id) => {
       const row = byId.get(id);
@@ -77,7 +84,7 @@ export class ItemsService {
       page,
       hasMore: ids.length > size,
       total,
-      limit: maxItemsPerShop,
+      limit: cap.limit,
       itemsEnabled: access.enabled,
     };
   }
@@ -102,8 +109,13 @@ export class ItemsService {
     const { maxItemsPerShop } = await this.settings.get();
     const row = await this.prisma.$transaction(async (tx) => {
       await this.limits.assertItemsAllowed(tx, shopId);
-      await assertRoomForItems(tx, shopId, 1, maxItemsPerShop);
-      return tx.item.create({ data: { shopId, ...fields(input), photo: input.photo ?? null } });
+      const cap = await this.limits.itemLimit(tx, shopId, maxItemsPerShop);
+      await assertRoomForItems(tx, shopId, 1, cap);
+      const item = await tx.item.create({
+        data: { shopId, ...fields(input), ...itemPrice(input), photo: input.photo ?? null },
+      });
+      await saveVariants(tx, item.id, input.variants);
+      return tx.item.findUniqueOrThrow({ where: { id: item.id }, include: itemInclude });
     });
     return toItem(row, (k) => this.media.url(k));
   }
@@ -120,9 +132,11 @@ export class ItemsService {
       if (!current) throw notFound();
       if (current.removedAt && !input.isHidden) throw itemRemoved();
       await this.limits.assertItemsAllowed(tx, shopId);
+      await saveVariants(tx, id, input.variants);
       return tx.item.update({
         where: { id },
-        data: { ...fields(input), photo: input.photo ?? null },
+        data: { ...fields(input), ...itemPrice(input), photo: input.photo ?? null },
+        include: itemInclude,
       });
     });
     return toItem(row, (k) => this.media.url(k));
@@ -133,9 +147,15 @@ export class ItemsService {
     const { maxItemsPerShop } = await this.settings.get();
     return this.prisma.$transaction(async (tx) => {
       await this.limits.assertItemsAllowed(tx, shopId);
-      await assertRoomForItems(tx, shopId, input.items.length, maxItemsPerShop);
+      const cap = await this.limits.itemLimit(tx, shopId, maxItemsPerShop);
+      await assertRoomForItems(tx, shopId, input.items.length, cap);
       const { count } = await tx.item.createMany({
-        data: input.items.map((i) => ({ shopId, ...fields(i) })),
+        data: input.items.map((i) => ({
+          shopId,
+          ...fields(i),
+          price: i.price,
+          offerPrice: i.offerPrice ?? null,
+        })),
       });
       return { created: count };
     });
@@ -143,37 +163,40 @@ export class ItemsService {
 }
 
 /**
- * ITEMS_LIMIT_REACHED when adding `adding` items would pass `limit` (the
- * `maxItemsPerShop` setting). Locks the shop row, so two requests at once
- * can't both pass the check.
+ * ITEMS_LIMIT_REACHED when adding `adding` items would pass the shop's item
+ * limit (its package's `maxItems`, or the `maxItemsPerShop` setting when lower).
+ * Locks the shop row, so two requests at once can't both pass the check.
  */
 export async function assertRoomForItems(
   tx: Prisma.TransactionClient,
   shopId: string,
   adding: number,
-  limit: number,
+  { limit, by }: { limit: number; by: 'package' | 'platform' },
 ): Promise<void> {
   await tx.$queryRaw`SELECT 1 FROM shops WHERE id = ${shopId}::uuid FOR UPDATE`;
   const count = await tx.item.count({ where: { shopId } });
-  if (count + adding > limit) {
-    throw new AppError(
-      ErrorCode.ITEMS_LIMIT_REACHED,
-      count >= limit
-        ? `A shop can have at most ${limit.toLocaleString('en-IN')} items. Remove some to add more.`
-        : `A shop can have at most ${limit.toLocaleString('en-IN')} items; you have ${count.toLocaleString('en-IN')}, so you can add ${limit - count} more.`,
-      HttpStatus.CONFLICT,
-      { limit, count },
-    );
-  }
+  if (count + adding <= limit) return;
+  const n = limit.toLocaleString('en-IN');
+  const who =
+    by === 'package' ? `Your package allows ${n} items` : `A shop can have at most ${n} items`;
+  throw new AppError(
+    ErrorCode.ITEMS_LIMIT_REACHED,
+    count >= limit
+      ? by === 'package'
+        ? `${who}. Remove some, or choose a bigger package, to add more.`
+        : `${who}. Remove some to add more.`
+      : `${who}; you have ${count.toLocaleString('en-IN')}, so you can add ${limit - count} more.`,
+    HttpStatus.CONFLICT,
+    { limit, count, by },
+  );
 }
 
-function fields(i: Omit<ItemInput, 'photo'>) {
+/** Everything but the photo and the price (`itemPrice`: sizes decide it when there are any). */
+function fields(i: Pick<ItemInput, 'name' | 'description' | 'category' | 'inStock' | 'isHidden'>) {
   return {
     name: i.name,
     description: i.description ?? null,
     category: i.category ?? null,
-    price: i.price,
-    offerPrice: i.offerPrice ?? null,
     inStock: i.inStock,
     isHidden: i.isHidden,
   };

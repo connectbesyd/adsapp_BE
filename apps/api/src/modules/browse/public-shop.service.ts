@@ -25,8 +25,9 @@ import { readSchedule } from '../appointments/appointment-days';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { placeRefs } from '../places/places.service';
 import { StorageService } from '../../infra/storage/storage.module';
-import { discountPercent } from '../catalog/catalog.mapper';
+import { discountPercent, toVariant } from '../catalog/catalog.mapper';
 import { savedOfferIds, shopSaved } from '../saves/saved-lookup';
+import { toSocialLinks } from '../shops/shop.mapper';
 
 const liveOfferWhere = (now: Date): Prisma.OfferWhereInput => ({
   status: 'active',
@@ -79,6 +80,7 @@ export class PublicShopService {
           include: offerInclude,
         },
         appointmentSettings: { select: { enabled: true } },
+        package: { select: { premiumBadge: true } },
         appointmentQueues: {
           where: { active: true, disabledAt: null, archivedAt: null },
           select: { schedule: true },
@@ -86,6 +88,7 @@ export class PublicShopService {
       },
     });
     if (!shop) throw notFound('This shop is not on Adsapp right now.');
+    const premium = shop.package?.premiumBadge ?? false;
 
     const offerIds = shop.offers.map((o) => o.id);
     const [location, following, claimed, liked, saved, isSaved, events, places] = await Promise.all(
@@ -132,8 +135,10 @@ export class PublicShopService {
       isOpenNow: isOpenAt(timings, now),
       whatsapp: shop.whatsapp,
       landline: shop.landline,
+      social: toSocialLinks(shop),
       followerCount: shop.followerCount,
       isFollowing: userId ? following !== null : null,
+      isOwner: !!userId && userId === shop.ownerId,
       isSaved,
       delivery: this.delivery(shop, itemsShown, timings, now),
       takesAppointments: appointmentsAccess(
@@ -144,7 +149,7 @@ export class PublicShopService {
       ).open,
       offers: shop.offers
         .filter((o) => postShown(o, now, claimed))
-        .map((o) => this.offer(o, now, userId ? claimed : null, liked, saved, itemsShown)),
+        .map((o) => this.offer(o, now, userId ? claimed : null, liked, saved, itemsShown, premium)),
       items: firstItems.items,
       itemsHasMore: firstItems.hasMore,
       events,
@@ -181,18 +186,29 @@ export class PublicShopService {
       FROM items WHERE shop_id = ${shopId}::uuid AND NOT is_hidden
       ORDER BY (offer_price IS NULL), sort_order, name, id
       LIMIT ${size + 1} OFFSET ${(page - 1) * size}`;
-    const items: PublicItem[] = rows.slice(0, size).map((i) => ({
-      id: i.id,
-      name: i.name,
-      description: i.description,
-      category: i.category,
-      photo: this.media(i.photo),
-      price: i.price,
-      offerPrice: i.offer_price,
-      discountPercent: discountPercent(i.price, i.offer_price),
-      isOfferItem: i.offer_price !== null,
-      inStock: i.in_stock,
-    }));
+    const pageRows = rows.slice(0, size);
+    const variants = await this.prisma.itemVariant.findMany({
+      where: { itemId: { in: pageRows.map((i) => i.id) } },
+      orderBy: { sortOrder: 'asc' },
+    });
+    const sizesOf = new Map<string, typeof variants>();
+    for (const v of variants) sizesOf.set(v.itemId, [...(sizesOf.get(v.itemId) ?? []), v]);
+    const items: PublicItem[] = pageRows.map((i) => {
+      const sizes = sizesOf.get(i.id) ?? [];
+      return {
+        id: i.id,
+        name: i.name,
+        description: i.description,
+        category: i.category,
+        photo: this.media(i.photo),
+        price: i.price,
+        offerPrice: i.offer_price,
+        discountPercent: discountPercent(i.price, i.offer_price),
+        isOfferItem: i.offer_price !== null,
+        inStock: i.in_stock && (sizes.length === 0 || sizes.some((v) => v.inStock)),
+        variants: sizes.map(toVariant),
+      };
+    });
     return { items, page, hasMore: rows.length > size };
   }
 
@@ -240,6 +256,7 @@ export class PublicShopService {
             planCode: true,
             deliveryAddonUntil: true,
             deliveryEnabled: true,
+            package: { select: { premiumBadge: true } },
           },
         },
       },
@@ -256,7 +273,15 @@ export class PublicShopService {
       throw notFound('This coupon has ended or is not available.');
     }
     return {
-      ...this.offer(offer, now, userId ? claimed : null, liked, saved, itemsShown),
+      ...this.offer(
+        offer,
+        now,
+        userId ? claimed : null,
+        liked,
+        saved,
+        itemsShown,
+        offer.shop.package?.premiumBadge ?? false,
+      ),
       shop: {
         id: offer.shop.id,
         slug: offer.shop.slug,
@@ -276,6 +301,8 @@ export class PublicShopService {
     liked: Set<string> | null,
     saved: Set<string> | null,
     itemsShown: boolean,
+    /** The shop's package shows the Premium label. */
+    premium: boolean,
   ): PublicOffer {
     const c = o.coupon;
     const live = couponLive(c, now);
@@ -294,6 +321,7 @@ export class PublicShopService {
       validFrom: o.validFrom.toISOString(),
       validTo: o.validTo.toISOString(),
       publishedAt: o.publishedAt?.toISOString() ?? null,
+      premium,
       terms: o.terms,
       items: (itemsShown ? o.items : [])
         .filter((i) => !i.item.isHidden)

@@ -1,5 +1,12 @@
 import { HttpStatus } from '@nestjs/common';
-import { type AppointmentSchedule, ErrorCode, queueBookable, type ShopRole } from '@adsapp/shared';
+import {
+  APPOINTMENT_QUEUE_HARD_MAX,
+  type AppointmentSchedule,
+  ErrorCode,
+  QUEUE_PACK_SIZE,
+  queueBookable,
+  type ShopRole,
+} from '@adsapp/shared';
 import { AppError } from '../../common/errors/app-error';
 import type { Prisma } from '../../generated/prisma/client';
 import type { PrismaService } from '../../infra/prisma/prisma.service';
@@ -165,7 +172,11 @@ export async function applyPackageQueueLimit(
     WITH ranked AS (
       SELECT q.id,
              row_number() OVER (PARTITION BY q.shop_id ORDER BY q.created_at, q.id)
-               <= p.max_appointment_queues AS keep
+               <= LEAST(
+                    p.max_appointment_queues
+                      + CASE WHEN p.includes_appointments THEN s.queue_packs * ${QUEUE_PACK_SIZE} ELSE 0 END,
+                    ${APPOINTMENT_QUEUE_HARD_MAX}
+                  ) AS keep
       FROM appointment_queues q
       JOIN shops s ON s.id = q.shop_id
       JOIN packages p ON p.id = s.package_id

@@ -1,6 +1,6 @@
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { ErrorCode, formatRupees, GST_PERCENT } from '@adsapp/shared';
+import { ErrorCode, formatRupees, GST_PERCENT, QUEUE_PACK_SIZE } from '@adsapp/shared';
 import { AppError } from '../../common/errors/app-error';
 import { SettingsService } from '../../common/settings/settings.service';
 import { type Env } from '../../config/env.schema';
@@ -14,7 +14,12 @@ type Tx = Prisma.TransactionClient;
 
 const invoiceInclude = {
   subscription: {
-    select: { kind: true, plan: { select: { name: true } }, package: { select: { name: true } } },
+    select: {
+      kind: true,
+      queuePacks: true,
+      plan: { select: { name: true } },
+      package: { select: { name: true } },
+    },
   },
   shop: { select: { owner: { select: { email: true } } } },
   user: { select: { email: true } },
@@ -202,7 +207,11 @@ function describe(p: {
   if (p.purpose === 'whatsapp_recharge') {
     return `Adsapp WhatsApp order alerts: ${p.whatsappCredits ?? ''} credits`.replace(':  ', ': ');
   }
-  if (p.subscription?.package) return `Adsapp ${p.subscription.package.name} (1 month)`;
+  if (p.subscription?.package) {
+    const packs = p.subscription.queuePacks;
+    const extra = packs > 0 ? ` + ${packs * QUEUE_PACK_SIZE} appointment queues` : '';
+    return `Adsapp ${p.subscription.package.name}${extra} (1 month)`;
+  }
   return `Adsapp ${p.subscription?.plan?.name ?? ''} plan (1 month)`.replace('  ', ' ');
 }
 

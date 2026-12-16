@@ -9,7 +9,7 @@ export interface AlertOrder {
   note: string | null;
   addressSnapshot: unknown;
   shop: { name: string };
-  items: { name: string; quantity: number; lineTotal: number }[];
+  items: { name: string; variantLabel?: string | null; quantity: number; lineTotal: number }[];
 }
 
 /**
@@ -47,7 +47,10 @@ export function orderAlertBody(order: AlertOrder): string[] {
 
 /** "Rice 5 kg ×2 ₹500, Dal ×1 ₹140 … and 3 more" within MAX_ITEMS_TEXT. */
 export function itemsText(items: AlertOrder['items']): string {
-  const parts = items.map((i) => `${i.name} ×${i.quantity} ₹${formatRupees(i.lineTotal)}`);
+  const parts = items.map(
+    (i) =>
+      `${i.name}${i.variantLabel ? ` ${i.variantLabel}` : ''} ×${i.quantity} ₹${formatRupees(i.lineTotal)}`,
+  );
   let text = '';
   for (let n = 0; n < parts.length; n++) {
     const rest = parts.length - n - 1;

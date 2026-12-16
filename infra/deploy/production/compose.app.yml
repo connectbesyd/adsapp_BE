@@ -82,6 +82,13 @@ services:
     image: ${WEB_IMAGE:-adsapp-web:missing}
     profiles: ['frontend']
     restart: unless-stopped
+    environment:
+      # Server-rendered pages call the API inside the network, not through Caddy.
+      API_INTERNAL_URL: http://api:4000
+      # The same value as SSR_BROWSE_KEY in api.env: these calls all come from
+      # this container's one IP, so the API exempts them from its per-IP browse
+      # limit (with a platform-wide ceiling instead). Set it in .env.
+      SSR_BROWSE_KEY: ${SSR_BROWSE_KEY:-}
     expose:
       - '3000'
     logging: *logging

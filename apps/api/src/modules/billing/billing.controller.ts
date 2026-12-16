@@ -73,7 +73,7 @@ export class BillingController {
   @ApiConflictResponse({ description: 'ALREADY_SUBSCRIBED or PLAN_UNAVAILABLE' })
   @ApiServiceUnavailableResponse({ description: 'PAYMENTS_UNAVAILABLE (Razorpay not set up yet)' })
   subscribe(@CurrentShop() shop: ShopAccessContext, @Body() body: SubscribeDto): Promise<Checkout> {
-    return this.subscriptions.subscribe(shop.shopId, body.package);
+    return this.subscriptions.subscribe(shop.shopId, body.package, body.queuePacks);
   }
 
   @Post('verify')

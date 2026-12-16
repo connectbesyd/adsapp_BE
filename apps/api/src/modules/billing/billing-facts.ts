@@ -20,6 +20,7 @@ const factsSelect = {
   graceUntil: true,
   cancelAtPeriodEnd: true,
   packageId: true,
+  queuePacks: true,
   plan: { select: { code: true } },
   package: { select: { includesAppointments: true, includesDelivery: true } },
 } satisfies Prisma.SubscriptionSelect;
@@ -100,6 +101,7 @@ export interface StoredBilling {
   packageId: string | null;
   deliveryAddonUntil: Date | null;
   appointmentsUntil: Date | null;
+  queuePacks: number;
 }
 
 /**
@@ -110,9 +112,16 @@ export function billingChanges(
   shop: StoredBilling,
   eff: EffectiveBilling,
   packageId: string | null,
-): { planChanged: boolean; packageChanged: boolean; datesChanged: boolean; any: boolean } {
+): {
+  planChanged: boolean;
+  packageChanged: boolean;
+  datesChanged: boolean;
+  queuePacksChanged: boolean;
+  any: boolean;
+} {
   const planChanged = eff.planCode !== shop.planCode;
   const packageChanged = packageId !== shop.packageId;
+  const queuePacksChanged = eff.queuePacks !== shop.queuePacks;
   const datesChanged =
     !sameTime(eff.deliveryAddonUntil, shop.deliveryAddonUntil) ||
     !sameTime(eff.appointmentsUntil, shop.appointmentsUntil);
@@ -120,7 +129,8 @@ export function billingChanges(
     planChanged,
     packageChanged,
     datesChanged,
-    any: planChanged || packageChanged || datesChanged,
+    queuePacksChanged,
+    any: planChanged || packageChanged || datesChanged || queuePacksChanged,
   };
 }
 

@@ -22,6 +22,7 @@ import { StorageService } from '../../infra/storage/storage.module';
 import type { RequestUser } from '../auth/decorators';
 import { toSubscriptionSummary } from '../billing/billing.mapper';
 import { ShopStatusService, type ShopStatusAction } from '../moderation/shop-status.service';
+import { shopContacts } from './contact-mask';
 
 type Query = z.output<typeof adminShopQuerySchema>;
 type Edit = z.output<typeof adminShopEditSchema>;
@@ -155,8 +156,8 @@ export class AdminShopsService {
       addressLine: shop.addressLine,
       landmark: shop.landmark,
       pincode: shop.pincode,
-      whatsapp: shop.whatsapp,
-      landline: shop.landline,
+      // Support sees the shop's numbers masked, like the owner's (rule 13).
+      ...shopContacts(shop, actor.role === 'support'),
       photos: shop.photos.map((k) => this.media(k)!),
       deliveryAddonUntil: shop.deliveryAddonUntil?.toISOString() ?? null,
       deliveryEnabled: shop.deliveryEnabled,
