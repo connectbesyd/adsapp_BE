@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { mediaSchema, shopTimingsSchema } from './shops';
+import { COUPON_DESIGNS, OfferKind } from './catalog.js';
+import { mediaSchema, shopTimingsSchema } from './shops.js';
 
 /**
  * Coupons from the customer's side (U-14, U-15) and the shop's Redeem space
@@ -37,6 +38,10 @@ export const walletCouponSchema = z.object({
   redeemedAt: z.iso.datetime().nullable(),
   offer: z.object({
     id: z.string(),
+    /** `coupon` = from a coupon-only post (no poster; the app draws the card). */
+    kind: z.enum(OfferKind),
+    /** The coupon card template the owner picked. */
+    couponDesign: z.enum(COUPON_DESIGNS),
     title: z.string(),
     discountLabel: z.string(),
     terms: z.string().nullable(),
@@ -100,5 +105,9 @@ export const redemptionSchema = z.object({
 });
 export type Redemption = z.infer<typeof redemptionSchema>;
 
-export const recentRedemptionsSchema = z.object({ redemptions: z.array(redemptionSchema) });
+export const recentRedemptionsSchema = z.object({
+  redemptions: z.array(redemptionSchema),
+  /** Every redemption at this shop since India midnight, not just the last 20 listed. */
+  todayCount: z.number().int().min(0),
+});
 export type RecentRedemptions = z.infer<typeof recentRedemptionsSchema>;

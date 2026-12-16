@@ -2,40 +2,75 @@
 
 enum PlanCode {
   free
+  /// The 5-post level, sold only with Appointments and/or Delivery.
+  starter
   basic
   premium
 
   @@map("plan_code")
 }
 
-/// Admin-editable plan limits and prices (A-09). Defaults live in
-/// packages/shared/src/plans.ts and are seeded.
+/// A plan level: Free, 5 posts (starter), Basic, Premium. Levels only order
+/// and group the packages; every limit and price is on Package (A-09).
 model Plan {
-  id                   String   @id @default(uuid(7)) @db.Uuid
-  code                 PlanCode @unique
-  name                 String
-  priceMonthly         Int      @map("price_monthly") // paise, excl. GST
-  /// Live offer posts at a time (S-05): published and not yet ended.
-  /// Drafts, paused, ended and removed offers don't count.
-  maxOffers            Int      @map("max_offers")
-  maxCoupons           Int      @map("max_coupons")
-  maxBanners           Int      @map("max_banners")
-  /// Staff logins besides the owner (S-18): Free 0, Basic 1, Premium 1.
-  maxStaff             Int      @default(0) @map("max_staff")
-  /// Whether this plan can buy the Delivery add-on (orders are delivery only).
-  deliveryAddonAllowed Boolean  @map("delivery_addon_allowed")
-  priorityRanking      Boolean  @map("priority_ranking")
-  notifyFollowers      Boolean  @map("notify_followers")
-  allInsights          Boolean  @map("all_insights")
-  razorpayPlanId       String?  @unique @map("razorpay_plan_id")
-  isActive             Boolean  @default(true) @map("is_active")
-  sortOrder            Int      @default(0) @map("sort_order")
-  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt            DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id        String   @id @default(uuid(7)) @db.Uuid
+  code      PlanCode @unique
+  name      String
+  sortOrder Int      @default(0) @map("sort_order")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   subscriptions Subscription[]
+  packages      Package[]
 
   @@map("plans")
+}
+
+/// What a shop buys (S-04): a plan level (its limits are on Plan) plus what it
+/// includes, at one fixed monthly price (A-09). One subscription per shop.
+/// Defaults in packages/shared/src/packages.ts, seeded.
+model Package {
+  id                     String   @id @default(uuid(7)) @db.Uuid
+  code                   String   @unique
+  name                   String
+  planId                 String   @map("plan_id") @db.Uuid
+  includesAppointments   Boolean  @default(false) @map("includes_appointments")
+  includesDelivery       Boolean  @default(false) @map("includes_delivery")
+  priceMonthly           Int      @default(0) @map("price_monthly") // paise, excl. GST
+  /// Live offer posts at a time (S-05): published and not yet ended.
+  /// Drafts, paused, ended and removed offers don't count.
+  maxOffers              Int      @default(0) @map("max_offers")
+  maxCoupons             Int      @default(0) @map("max_coupons")
+  maxBanners             Int      @default(0) @map("max_banners")
+  /// Staff logins besides the owner (S-18).
+  maxStaff               Int      @default(0) @map("max_staff")
+  /// Live shop videos (S-20).
+  maxShopVideos          Int      @default(0) @map("max_shop_videos")
+  /// Appointment queues (doctors, chairs, bays); 0 without Appointments.
+  maxAppointmentQueues   Int      @default(0) @map("max_appointment_queues")
+  priorityRanking        Boolean  @default(false) @map("priority_ranking")
+  notifyFollowers        Boolean  @default(false) @map("notify_followers")
+  allInsights            Boolean  @default(false) @map("all_insights")
+  /// WhatsApp order alerts included each India month (S-25); unused ones lapse.
+  whatsappCreditsMonthly Int      @default(0) @map("whatsapp_credits_monthly")
+  /// Store items with photos (S-06); 0 without Delivery. The maxItemsPerShop setting stays the ceiling.
+  maxItems               Int      @default(0) @map("max_items")
+  /// Orders a shop can take each India month; 0 without Delivery. Rejected and cancelled don't count.
+  maxOrdersMonthly       Int      @default(0) @map("max_orders_monthly")
+  /// "Premium" label on the shop's offer posts.
+  premiumBadge           Boolean  @default(false) @map("premium_badge")
+  razorpayPlanId         String?  @unique @map("razorpay_plan_id")
+  isActive               Boolean  @default(true) @map("is_active")
+  sortOrder              Int      @default(0) @map("sort_order")
+  createdAt              DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt              DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  plan          Plan           @relation(fields: [planId], references: [id], onDelete: Restrict)
+  subscriptions Subscription[]
+  shops         Shop[]
+
+  @@unique([planId, includesAppointments, includesDelivery])
+  @@map("packages")
 }
 
 enum SubscriptionStatus {
@@ -48,29 +83,32 @@ enum SubscriptionStatus {
   @@map("subscription_status")
 }
 
-/// What a subscription pays for. The Delivery add-on is its own monthly
-/// Razorpay subscription (its own mandate), next to the plan's.
+/// What a subscription pays for: only a package now. The old separately sold
+/// Delivery add-on was removed (OE-1, 10 Dec 2026).
 enum SubscriptionKind {
   plan
-  delivery_addon
 
   @@map("subscription_kind")
 }
 
-/// One row per Razorpay subscription (S-04, A-06): a shop's plan or its
-/// Delivery add-on. Rows are the source of truth; Shop.planCode and
-/// Shop.deliveryAddonUntil are derived from them by BillingSyncService.
-/// Free shops have no row. A row without razorpaySubscriptionId was granted
+/// One row per Razorpay subscription (S-04, A-06): a shop's package. Rows are
+/// the source of truth; Shop.planCode and Shop.deliveryAddonUntil are derived
+/// from them by BillingSyncService. Free shops have no row. A row without razorpaySubscriptionId was granted
 /// by a super admin (manual activation before Razorpay KYC, or a goodwill period).
 model Subscription {
   id                     String             @id @default(uuid(7)) @db.Uuid
   shopId                 String             @map("shop_id") @db.Uuid
   kind                   SubscriptionKind   @default(plan)
-  /// The plan bought (kind = plan); null for the Delivery add-on.
-  planId                 String?            @map("plan_id") @db.Uuid
+  /// The plan level.
+  planId                 String             @map("plan_id") @db.Uuid
+  /// The package bought; null for rows made before packages.
+  packageId              String?            @map("package_id") @db.Uuid
   status                 SubscriptionStatus @default(pending)
   /// Price per month when bought, incl. GST (paise). Kept until the shop switches.
   amount                 Int                @default(0)
+  /// Extra appointment queue packs (+5 each, QUEUE_PACK_SIZE) bought with the
+  /// package; part of `amount`. Never changes on a row: a different number is a new subscription.
+  queuePacks             Int                @default(0) @map("queue_packs")
   razorpaySubscriptionId String?            @unique @map("razorpay_subscription_id")
   /// The Razorpay plan this subscription was created with.
   razorpayPlanId         String?            @map("razorpay_plan_id")
@@ -83,11 +121,20 @@ model Subscription {
   /// Cancelled by the owner: runs to currentPeriodEnd, then ends (no renewal).
   cancelAtPeriodEnd      Boolean            @default(false) @map("cancel_at_period_end")
   cancelledAt            DateTime?          @map("cancelled_at") @db.Timestamptz(3)
+  /// A package bought to start later (a downgrade or a resume, audit B3/B4):
+  /// when it starts. Set once its checkout is authorised at Razorpay; the row
+  /// stays pending until the first charge activates it. Null = starts when paid.
+  startsAt               DateTime?          @map("starts_at") @db.Timestamptz(3)
+  /// Ended here but Razorpay hasn't confirmed the cancel yet: the worker's
+  /// `billing.cancel-remote` job retries (audit B2). Cleared on success or by
+  /// the subscription.cancelled webhook.
+  remoteCancelPending    Boolean            @default(false) @map("remote_cancel_pending")
   createdAt              DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt              DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   shop     Shop      @relation(fields: [shopId], references: [id])
-  plan     Plan?     @relation(fields: [planId], references: [id], onDelete: Restrict)
+  plan     Plan      @relation(fields: [planId], references: [id], onDelete: Restrict)
+  package  Package?  @relation(fields: [packageId], references: [id], onDelete: Restrict)
   payments Payment[]
 
   @@index([shopId, kind, status])
@@ -97,10 +144,11 @@ model Subscription {
 
 enum PaymentPurpose {
   subscription
-  delivery_addon
   banner
   /// A paid event post (U-31), paid by its poster.
   event
+  /// A pack of WhatsApp alert credits (S-25).
+  whatsapp_recharge
 
   @@map("payment_purpose")
 }
@@ -126,11 +174,20 @@ model Payment {
   userId            String?        @map("user_id") @db.Uuid
   /// The event paid for; null once the poster deleted it (the record stays for GST).
   eventId           String?        @map("event_id") @db.Uuid
-  /// GST place of supply fixed when an event payment is paid (the event's state), so
-  /// the invoice never changes even if the event is deleted later.
+  /// GST place of supply fixed when the payment is paid: the state of the shop's
+  /// pincode, or of an event's point. With the buyer fields below, the invoice
+  /// never changes after it is issued, even if the shop or event changes later.
   placeOfSupply     String?        @map("place_of_supply")
+  /// Who the invoice is billed to, frozen when it is paid: the shop's name, its
+  /// owner's name and its address (or the poster's name for an event).
+  buyerName         String?        @map("buyer_name")
+  buyerContact      String?        @map("buyer_contact")
+  buyerAddress      String?        @map("buyer_address")
   subscriptionId    String?        @map("subscription_id") @db.Uuid
   bannerId          String?        @map("banner_id") @db.Uuid
+  /// The WhatsApp pack bought, and its credits frozen at checkout (S-25).
+  whatsappPackId    String?        @map("whatsapp_pack_id") @db.Uuid
+  whatsappCredits   Int?           @map("whatsapp_credits")
   purpose           PaymentPurpose
   amount            Int // paise, incl. GST
   gstAmount         Int            @default(0) @map("gst_amount") // paise
@@ -156,6 +213,7 @@ model Payment {
   event        LocalEvent?   @relation(fields: [eventId], references: [id], onDelete: SetNull)
   subscription Subscription? @relation(fields: [subscriptionId], references: [id])
   banner       Banner?       @relation(fields: [bannerId], references: [id])
+  whatsappPack WhatsappPack? @relation(fields: [whatsappPackId], references: [id], onDelete: SetNull)
 
   @@index([shopId, createdAt])
   @@index([userId, createdAt])
@@ -189,11 +247,11 @@ enum BannerStatus {
   @@map("banner_status")
 }
 
-/// Offer banners shown first in an area's feed (U-04). Premium: 3 per shop.
+/// Area banners shown first in the feed near the shop (U-04): to users whose
+/// search circle comes within `bannerReachKm` of the shop's pin. Premium only.
 model Banner {
   id           String       @id @default(uuid(7)) @db.Uuid
   shopId       String       @map("shop_id") @db.Uuid
-  areaId       String       @map("area_id") @db.Uuid
   offerId      String?      @map("offer_id") @db.Uuid
   image        String
   startsAt     DateTime     @map("starts_at") @db.Timestamptz(3)
@@ -207,12 +265,24 @@ model Banner {
   updatedAt    DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   shop       Shop      @relation(fields: [shopId], references: [id], onDelete: Cascade)
-  area       Area      @relation(fields: [areaId], references: [id])
   offer      Offer?    @relation(fields: [offerId], references: [id], onDelete: SetNull)
   reviewedBy User?     @relation(fields: [reviewedById], references: [id], onDelete: SetNull)
   payments   Payment[]
 
-  @@index([areaId, status, startsAt, endsAt])
+  @@index([status, endsAt])
   @@index([shopId])
   @@map("banners")
+}
+
+/// Razorpay plans for a package with extra queue packs (14 Dec 2026): one per
+/// package, pack count and monthly amount incl. GST, made on first checkout.
+/// A package alone keeps using `Package.razorpayPlanId`.
+model RazorpayPlan {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  /// `<packageId>:<packs>:<amount>`; a price change makes a new key.
+  key            String   @unique
+  razorpayPlanId String   @map("razorpay_plan_id")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@map("razorpay_plans")
 }

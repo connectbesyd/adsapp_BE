@@ -1,34 +1,43 @@
-import { PLAN_RANK, type PlanCode } from '@adsapp/shared';
+import { packageRank, type PlanCode } from '@adsapp/shared';
 
 /**
  * Pure billing rules (S-04), kept apart so they are easy to test.
  *
- * Which plan a shop has comes from its subscription rows, never from a flag:
+ * What a shop has comes from its subscription rows, never from a flag:
  *  - pending (checkout not finished) and expired give nothing;
  *  - an auto-renewing Razorpay subscription (active or past_due) gives its
- *    plan until the paid month ends plus the grace days, so a late renewal
+ *    package until the paid month ends plus the grace days, so a late renewal
  *    or a failed payment doesn't drop the shop at once;
  *  - a manual grant, or a subscription set to end, gives exactly its paid
  *    period; a subscription cancelled now ends now (currentPeriodEnd is moved).
- * When two plan rows overlap (just after a switch) the higher plan wins.
+ * A shop buys one package: a plan level plus Appointments and/or Delivery.
+ * When two package rows overlap (just after a switch, or with a manual grant)
+ * the higher package gives the plan level, and each of Delivery and
+ * Appointments stays on while any paid row includes it.
  */
 
 export type SubStatus = 'pending' | 'active' | 'past_due' | 'cancelled' | 'expired';
 
 export interface SubscriptionFacts {
   id: string;
-  kind: 'plan' | 'delivery_addon';
+  kind: 'plan';
   planCode: PlanCode | null;
   status: SubStatus;
   razorpaySubscriptionId: string | null;
   currentPeriodEnd: Date | null;
   graceUntil: Date | null;
   cancelAtPeriodEnd: boolean;
+  /** The package bought; absent on rows made before packages. */
+  packageId?: string | null;
+  includesAppointments?: boolean;
+  includesDelivery?: boolean;
+  /** Extra appointment queue packs bought with it. */
+  queuePacks?: number;
 }
 
 const DAY = 86_400_000;
 
-/** Until when this subscription gives its plan or the add-on (null = not at all). */
+/** Until when this subscription gives its package (null = not at all). */
 export function grantEnd(sub: SubscriptionFacts, graceDays: number): Date | null {
   if (!sub.currentPeriodEnd) return null;
   switch (sub.status) {
@@ -46,39 +55,62 @@ export function grantEnd(sub: SubscriptionFacts, graceDays: number): Date | null
 
 export interface EffectiveBilling {
   planCode: PlanCode;
-  /** The row giving the plan; null on Free. */
+  /** The row giving the plan level and package; null on Free. */
   planSubscriptionId: string | null;
-  /** Delivery add-on paid until (Shop.deliveryAddonUntil); null = none. */
+  /** The package of that row; null on Free (and for rows made before packages). */
+  packageId: string | null;
+  /** Delivery paid until (Shop.deliveryAddonUntil); null = none. */
   deliveryAddonUntil: Date | null;
+  /** Appointments paid until (Shop.appointmentsUntil); null = none. */
+  appointmentsUntil: Date | null;
+  /** Extra queue packs of the row giving the package (Shop.queuePacks); 0 on Free. */
+  queuePacks: number;
 }
+
+const later = (a: Date | null, b: Date): Date => (a && a > b ? a : b);
 
 export function effectiveBilling(
   subs: SubscriptionFacts[],
   now: Date,
   graceDays: number,
 ): EffectiveBilling {
-  let best: { code: PlanCode; id: string; end: Date } | null = null;
-  let addonUntil: Date | null = null;
+  let best: {
+    code: PlanCode;
+    id: string;
+    packageId: string | null;
+    rank: number;
+    end: Date;
+    queuePacks: number;
+  } | null = null;
+  let deliveryUntil: Date | null = null;
+  let appointmentsUntil: Date | null = null;
   for (const sub of subs) {
     const end = grantEnd(sub, graceDays);
     if (!end || end <= now) continue;
-    if (sub.kind === 'delivery_addon') {
-      if (!addonUntil || end > addonUntil) addonUntil = end;
-      continue;
-    }
+    const includesAppointments = sub.includesAppointments ?? false;
+    const includesDelivery = sub.includesDelivery ?? false;
+    if (includesDelivery) deliveryUntil = later(deliveryUntil, end);
+    if (includesAppointments) appointmentsUntil = later(appointmentsUntil, end);
     const code = sub.planCode ?? 'free';
-    if (
+    const rank = packageRank({ planCode: code, includesAppointments, includesDelivery });
+    const queuePacks = includesAppointments ? (sub.queuePacks ?? 0) : 0;
+    // Same package: more queue packs win, then the later end.
+    const better =
       !best ||
-      PLAN_RANK[code] > PLAN_RANK[best.code] ||
-      (PLAN_RANK[code] === PLAN_RANK[best.code] && end > best.end)
-    ) {
-      best = { code, id: sub.id, end };
+      rank > best.rank ||
+      (rank === best.rank && queuePacks > best.queuePacks) ||
+      (rank === best.rank && queuePacks === best.queuePacks && end > best.end);
+    if (better) {
+      best = { code, id: sub.id, packageId: sub.packageId ?? null, rank, end, queuePacks };
     }
   }
   return {
     planCode: best?.code ?? 'free',
     planSubscriptionId: best?.id ?? null,
-    deliveryAddonUntil: addonUntil,
+    packageId: best?.packageId ?? null,
+    deliveryAddonUntil: deliveryUntil,
+    appointmentsUntil,
+    queuePacks: best?.queuePacks ?? 0,
   };
 }
 

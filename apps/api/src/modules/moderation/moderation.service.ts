@@ -437,7 +437,7 @@ export class ModerationService {
         targetTitle: r.targetType === 'shop' ? null : (titles.get(r.targetId) ?? null),
         reason: r.reason,
         note: r.note,
-        photo: r.photo ? { key: r.photo, url: this.storage.publicUrl(r.photo) } : null,
+        photo: r.photo ? this.storage.media(r.photo) : null,
         status: r.status,
         resolutionNote: r.resolutionNote,
         reporter: r.reporter,

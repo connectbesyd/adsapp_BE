@@ -6,8 +6,6 @@ import { PrismaService } from '../../../infra/prisma/prisma.service';
 import type { PushJobData } from '../notification-jobs';
 
 const FCM_SCOPE = 'https://www.googleapis.com/auth/firebase.messaging';
-/** Parallel requests to FCM per job. */
-const CONCURRENCY = 20;
 
 /**
  * Browser push through Firebase Cloud Messaging (HTTP v1 API), signed with
@@ -21,6 +19,8 @@ export class PushService {
   private readonly client: JWT | null;
   private readonly projectId: string | undefined;
   private readonly webBase: string;
+  /** Parallel requests to FCM per job (`PUSH_PARALLEL`, LIM-17). */
+  private readonly parallel: number;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -34,6 +34,7 @@ export class PushService {
         ? new JWT({ email, key: key.replace(/\\n/g, '\n'), scopes: [FCM_SCOPE] })
         : null;
     this.webBase = config.get('WEB_APP_URL', { infer: true }).replace(/\/+$/, '');
+    this.parallel = config.get('PUSH_PARALLEL', { infer: true }) ?? 20;
   }
 
   get enabled(): boolean {
@@ -57,9 +58,9 @@ export class PushService {
 
     const dead: string[] = [];
     let sent = 0;
-    for (let i = 0; i < tokens.length; i += CONCURRENCY) {
+    for (let i = 0; i < tokens.length; i += this.parallel) {
       const results = await Promise.all(
-        tokens.slice(i, i + CONCURRENCY).map((t) => this.sendOne(accessToken, t.fcmToken, job)),
+        tokens.slice(i, i + this.parallel).map((t) => this.sendOne(accessToken, t.fcmToken, job)),
       );
       results.forEach((result, j) => {
         if (result === 'ok') sent++;

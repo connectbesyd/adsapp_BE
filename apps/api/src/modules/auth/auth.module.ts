@@ -5,12 +5,14 @@ import { JwtModule } from '@nestjs/jwt';
 import { type Env } from '../../config/env.schema';
 import { AdminAuthController } from './admin-auth.controller';
 import { AdminAuthService } from './admin-auth.service';
+import { TurnstileService } from './turnstile.service';
 import { AuthSessionService } from './auth-session.service';
 import { AuthController } from './auth.controller';
 import { GoogleIdentityService } from './google/google-identity.service';
 import { AuthGuard } from './guards/auth.guard';
 import { RolesGuard } from './guards/roles.guard';
 import { ShopAccessGuard } from './guards/shop-access.guard';
+import { OtpSendGate } from './otp/otp-send-gate.service';
 import { OtpSender } from './otp/otp-sender.service';
 import { OtpService } from './otp/otp.service';
 import { OwnerSignupController } from './owner-signup.controller';
@@ -42,6 +44,7 @@ import { UserAuthService } from './user-auth.service';
   providers: [
     OtpService,
     OtpSender,
+    OtpSendGate,
     GoogleIdentityService,
     TokenService,
     AuthCookies,
@@ -49,6 +52,7 @@ import { UserAuthService } from './user-auth.service';
     UserAuthService,
     OwnerSignupService,
     AdminAuthService,
+    TurnstileService,
     StaffAuthService,
     // Order matters: AuthGuard sets req.user; RolesGuard and ShopAccessGuard read it.
     { provide: APP_GUARD, useClass: AuthGuard },

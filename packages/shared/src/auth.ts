@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { UserRole } from './enums';
+import { UserRole } from './enums.js';
 
 /**
  * Auth request/response schemas (U-11, S-01, A-01). The API validates with
@@ -27,14 +27,21 @@ const consent = z.literal(true, 'Consent to the Terms and Privacy Policy is requ
 
 // ─── End-user OTP login (U-11) ──────────────────────────────────────
 
-const smsTarget = z.object({ channel: z.literal('sms'), phone: phoneSchema });
+/** Phone codes go by WhatsApp (authentication template); there is no SMS. */
+const phoneTarget = z.object({ channel: z.literal('whatsapp'), phone: phoneSchema });
 const emailTarget = z.object({ channel: z.literal('email'), email: emailSchema });
 
-export const otpSendSchema = z.discriminatedUnion('channel', [smsTarget, emailTarget]);
+/** Cloudflare Turnstile token; needed only after CAPTCHA_REQUIRED (audit SEC-2). */
+const captcha = { captchaToken: z.string().min(1).max(2048).optional() };
+
+export const otpSendSchema = z.discriminatedUnion('channel', [
+  phoneTarget.extend(captcha),
+  emailTarget.extend(captcha),
+]);
 export type OtpSendInput = z.input<typeof otpSendSchema>;
 
 export const otpVerifySchema = z.discriminatedUnion('channel', [
-  smsTarget.extend({ code: otpCodeSchema, consent }),
+  phoneTarget.extend({ code: otpCodeSchema, consent }),
   emailTarget.extend({ code: otpCodeSchema, consent }),
 ]);
 export type OtpVerifyInput = z.input<typeof otpVerifySchema>;
@@ -57,11 +64,12 @@ export type GoogleLoginInput = z.input<typeof googleLoginSchema>;
 
 // ─── Shop owner sign-up (S-01): phone OTP, then email OTP ───────────
 
-export const ownerSignupPhoneSchema = z.object({ phone: phoneSchema });
+export const ownerSignupPhoneSchema = z.object({ phone: phoneSchema, ...captcha });
 export const ownerSignupPhoneVerifySchema = z.object({ phone: phoneSchema, code: otpCodeSchema });
 export const ownerSignupEmailSchema = z.object({
   signupToken: z.string().min(1),
   email: emailSchema,
+  ...captcha,
 });
 export const ownerSignupEmailVerifySchema = z.object({
   signupToken: z.string().min(1),
@@ -82,6 +90,8 @@ export type OwnerSignupPhoneVerified = z.infer<typeof ownerSignupPhoneVerifiedSc
 export const adminLoginSchema = z.object({
   email: emailSchema,
   password: z.string().min(1).max(256),
+  /** Cloudflare Turnstile token; needed only after CAPTCHA_REQUIRED. */
+  captchaToken: z.string().min(1).max(2048).optional(),
 });
 export const adminLoginVerifySchema = z.object({
   challengeId: z.string().min(1),

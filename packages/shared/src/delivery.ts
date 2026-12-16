@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { SHOP_LIMITS, type ShopTimings } from './shops';
-import { indiaClock, isOpenAt } from './time';
+import { SHOP_LIMITS, type ShopTimings } from './shops.js';
+import { indiaClock, isOpenAt } from './time.js';
 
 /**
  * Home delivery (the only way to order). The settings open only after the

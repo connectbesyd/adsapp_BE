@@ -7,6 +7,7 @@ import { argOf } from '../../testing/mock-args';
 import type { EventsService } from '../analytics/events.service';
 import type { NotifierService } from '../notifications/notifier.service';
 import { OrdersService } from './orders.service';
+import type { WhatsappAlertsService } from '../whatsapp/whatsapp-alerts.service';
 
 const DAY = 86_400_000;
 const ITEM_A = '0196f2a0-0000-7000-8000-00000000000a';
@@ -22,11 +23,10 @@ describe('OrdersService (U-16, U-17, rule 6)', () => {
   let shop: Record<string, unknown> | null;
   let address: Record<string, unknown>[];
   let items: Record<string, unknown>[];
-  let customer: { name: string | null; phone: string | null };
+  let customer: { name: string | null; phone: string | null; phoneVerifiedAt: Date | null };
   let created: Record<string, unknown>;
   const db = {
     shop: { findUnique: jest.fn(() => Promise.resolve(shop)), findUniqueOrThrow: jest.fn() },
-    plan: { findUnique: jest.fn().mockResolvedValue({ deliveryAddonAllowed: true }) },
     user: { findUniqueOrThrow: jest.fn(() => Promise.resolve(customer)) },
     item: { findMany: jest.fn(() => Promise.resolve(items)) },
     order: {
@@ -41,12 +41,15 @@ describe('OrdersService (U-16, U-17, rule 6)', () => {
   const prisma = { ...db, $transaction: jest.fn((fn: (tx: typeof db) => unknown) => fn(db)) };
   const notifier = { notify: jest.fn() };
   const events = { record: jest.fn() };
+  const whatsapp = { orderPlaced: jest.fn() };
+  const rateLimit = { consume: jest.fn() };
   const service = new OrdersService(
     prisma as unknown as PrismaService,
-    { consume: jest.fn() } as unknown as RateLimitService,
+    rateLimit as unknown as RateLimitService,
     { publicUrl: (k: string) => k } as unknown as StorageService,
     notifier as unknown as NotifierService,
     events as unknown as EventsService,
+    whatsapp as unknown as WhatsappAlertsService,
   );
   const place = (extra: Record<string, unknown> = {}) =>
     service.place('u1', {
@@ -99,6 +102,7 @@ describe('OrdersService (U-16, U-17, rule 6)', () => {
         offerPrice: 12000,
         inStock: true,
         isHidden: false,
+        variants: [],
       },
       {
         id: ITEM_B,
@@ -107,9 +111,10 @@ describe('OrdersService (U-16, U-17, rule 6)', () => {
         offerPrice: null,
         inStock: true,
         isHidden: false,
+        variants: [],
       },
     ];
-    customer = { name: 'Asha', phone: '+919000000002' };
+    customer = { name: 'Asha', phone: '+919000000002', phoneVerifiedAt: new Date() };
     created = {
       id: 'o1',
       number: 10234n,
@@ -162,6 +167,8 @@ describe('OrdersService (U-16, U-17, rule 6)', () => {
       'owner1',
       'staff1',
     ]);
+    // And the WhatsApp order alert is queued after the order is saved (S-25).
+    expect(whatsapp.orderPlaced).toHaveBeenCalledWith('o1', expect.any(Date));
     expect(events.record).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'order', refId: 'o1' }),
     );
@@ -212,15 +219,21 @@ describe('OrdersService (U-16, U-17, rule 6)', () => {
     await expect(errorCode(place())).resolves.toBe(ErrorCode.NOT_FOUND);
   });
 
-  it('needs a phone so the shop can call: the account one, or contactPhone', async () => {
-    customer = { name: 'Asha', phone: null };
-    await expect(errorCode(place())).resolves.toBe(ErrorCode.PHONE_REQUIRED);
-    await place({ contactPhone: '+919000000003' });
+  it('needs a phone verified by a WhatsApp code, checked before anything else', async () => {
+    customer = { name: 'Asha', phone: null, phoneVerifiedAt: null };
+    await expect(errorCode(place())).resolves.toBe(ErrorCode.PHONE_NOT_VERIFIED);
+    customer = { name: 'Asha', phone: '+919000000002', phoneVerifiedAt: null };
+    await expect(errorCode(place())).resolves.toBe(ErrorCode.PHONE_NOT_VERIFIED);
+    // Refused before the day's order allowance is counted.
+    expect(rateLimit.consume).not.toHaveBeenCalled();
+    expect(db.order.create).not.toHaveBeenCalled();
+  });
+
+  it("the shop calls the account's verified phone", async () => {
+    await place();
     expect(
       argOf<{ data: { addressSnapshot: unknown } }>(db.order.create).data.addressSnapshot,
-    ).toMatchObject({
-      customerPhone: '+919000000003',
-    });
+    ).toMatchObject({ customerPhone: '+919000000002' });
   });
 
   it('refuses hidden or out-of-stock items, a small order and a changed total', async () => {
@@ -231,6 +244,70 @@ describe('OrdersService (U-16, U-17, rule 6)', () => {
     await expect(errorCode(place())).resolves.toBe(ErrorCode.BELOW_MIN_ORDER);
     shop = { ...shop, minOrderValue: null };
     await expect(errorCode(place({ expectedTotal: 30000 }))).resolves.toBe(ErrorCode.PRICE_CHANGED);
+  });
+
+  it('prices an item with sizes by the size picked and copies its label (14 Dec 2026)', async () => {
+    const TWO_KG = '0196f2a0-0000-7000-8000-0000000000c2';
+    const FIVE_KG = '0196f2a0-0000-7000-8000-0000000000c5';
+    items[1] = {
+      ...items[1],
+      name: 'Tea powder',
+      variants: [
+        { id: TWO_KG, label: '2 kg', price: 50000, offerPrice: 45000, inStock: true },
+        { id: FIVE_KG, label: '5 kg', price: 110000, offerPrice: null, inStock: true },
+      ],
+    };
+    await place({
+      items: [
+        { itemId: ITEM_B, variantId: TWO_KG, quantity: 2 },
+        { itemId: ITEM_B, variantId: FIVE_KG, quantity: 1 },
+      ],
+    });
+    const data = argOf<{ data: { items: { create: unknown[] } } }>(db.order.create).data;
+    expect(data.items.create).toEqual([
+      expect.objectContaining({
+        name: 'Tea powder',
+        variantLabel: '2 kg',
+        variant: { connect: { id: TWO_KG } },
+        priceAtOrder: 45000,
+        lineTotal: 90000,
+      }),
+      expect.objectContaining({ variantLabel: '5 kg', priceAtOrder: 110000, lineTotal: 110000 }),
+    ]);
+  });
+
+  it('refuses a missing, unknown or out-of-stock size, and a size on an item without sizes', async () => {
+    const TWO_KG = '0196f2a0-0000-7000-8000-0000000000c2';
+    const OTHER = '0196f2a0-0000-7000-8000-0000000000ff';
+    items[1] = {
+      ...items[1],
+      variants: [{ id: TWO_KG, label: '2 kg', price: 50000, offerPrice: null, inStock: true }],
+    };
+    const lines = (variantId?: string) => ({
+      items: [{ itemId: ITEM_B, quantity: 1, ...(variantId && { variantId }) }],
+    });
+    await expect(errorCode(place(lines()))).resolves.toBe(ErrorCode.ITEM_UNAVAILABLE);
+    await expect(errorCode(place(lines(OTHER)))).resolves.toBe(ErrorCode.ITEM_UNAVAILABLE);
+    items[1] = {
+      ...items[1],
+      variants: [{ id: TWO_KG, label: '2 kg', price: 50000, offerPrice: null, inStock: false }],
+    };
+    const err = await place(lines(TWO_KG)).catch((e: AppError) => e);
+    expect(err).toMatchObject({
+      code: ErrorCode.ITEM_UNAVAILABLE,
+      details: { itemIds: [ITEM_B], lines: [{ itemId: ITEM_B, variantId: TWO_KG }] },
+    });
+    // Kurti has no sizes, so a size id is stale.
+    await expect(
+      errorCode(place({ items: [{ itemId: ITEM_A, variantId: TWO_KG, quantity: 1 }] })),
+    ).resolves.toBe(ErrorCode.ITEM_UNAVAILABLE);
+    expect(db.order.create).not.toHaveBeenCalled();
+  });
+
+  it('refuses a total above ORDER_LIMITS.MAX_TOTAL instead of overflowing the column (LIM-18)', async () => {
+    items[0] = { ...items[0], price: 100_000_000, offerPrice: null }; // ₹10 lakh each
+    await expect(errorCode(place())).resolves.toBe(ErrorCode.ORDER_TOO_LARGE);
+    expect(db.order.create).not.toHaveBeenCalled();
   });
 
   it('the customer can cancel only before the shop accepts', async () => {

@@ -1,8 +1,10 @@
 import { z } from 'zod';
-import { subscriptionSummarySchema } from './billing';
-import { ShopStatus } from './enums';
-import { orderEventSchema, orderLineSchema, OrderStatus } from './orders';
-import { mediaSchema } from './shops';
+import { subscriptionSummarySchema } from './billing.js';
+import { ShopStatus } from './enums.js';
+import { orderEventSchema, orderLineSchema, OrderStatus } from './orders.js';
+import { pincodeSchema, placeRefSchema } from './places.js';
+import { mediaSchema } from './shops.js';
+import { PLAN_CODES } from './plans.js';
 
 /**
  * Admin panel views (A-03 – A-05, A-10, A-12, A-13). Contacts are masked for
@@ -62,8 +64,16 @@ export const adminShopQuerySchema = z.object({
   /** Name, slug, owner phone or email. */
   q: z.string().trim().min(1).max(100).optional(),
   status: z.enum(ShopStatus).optional(),
-  plan: z.enum(['free', 'basic', 'premium']).optional(),
-  areaId: z.uuid().optional(),
+  plan: z.enum(PLAN_CODES).optional(),
+  pincode: pincodeSchema.optional(),
+  /** District or state name, any case (e.g. "Ernakulam", "Kerala"). */
+  district: z.string().trim().min(2).max(60).optional(),
+  state: z.string().trim().min(2).max(60).optional(),
+  /** Only shops whose pin is far from the other shops of their pincode (a typo or a wrong pin). */
+  pincodeSuspect: z
+    .enum(['true', 'false'])
+    .transform((v) => v === 'true')
+    .optional(),
   categoryId: z.uuid().optional(),
   ...page,
 });
@@ -75,8 +85,10 @@ export const adminShopSummarySchema = z.object({
   slug: z.string(),
   status: z.enum(ShopStatus),
   statusReason: z.string().nullable(),
-  planCode: z.enum(['free', 'basic', 'premium']),
-  area: z.object({ id: z.string(), name: z.string() }).nullable(),
+  planCode: z.enum(PLAN_CODES),
+  place: placeRefSchema.nullable(),
+  /** The pin is far from the other shops of this pincode: check the pin and pincode with the owner. */
+  pincodeSuspect: z.boolean(),
   category: z.object({ id: z.string(), name: z.string() }).nullable(),
   owner: z.object({
     id: z.string(),
@@ -270,23 +282,7 @@ export const lookupResultSchema = z.object({
 });
 export type LookupResult = z.infer<typeof lookupResultSchema>;
 
-// ─── Cities, areas and categories (A-10) ────────────────────────────
-
-export const cityInputSchema = z.object({
-  name: z.string().trim().min(2).max(60),
-  state: z.string().trim().min(2).max(60),
-  isActive: z.boolean().default(true),
-});
-export type CityInput = z.input<typeof cityInputSchema>;
-
-export const adminCitySchema = z.object({
-  id: z.string(),
-  name: z.string(),
-  state: z.string(),
-  isActive: z.boolean(),
-  areaCount: z.number().int(),
-});
-export type AdminCity = z.infer<typeof adminCitySchema>;
+// ─── Categories (A-10) ──────────────────────────────────────────────
 
 const slug = z
   .string()
@@ -294,33 +290,6 @@ const slug = z
   .toLowerCase()
   .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Lower-case letters, digits and dashes')
   .max(60);
-
-/** A service area: a centre point and a radius (shops are assigned by their pin). */
-export const areaInputSchema = z.object({
-  cityId: z.uuid(),
-  name: z.string().trim().min(2).max(60),
-  /** Made from the city and area name when left out. */
-  slug: slug.optional(),
-  lat: z.number().min(-90).max(90),
-  lng: z.number().min(-180).max(180),
-  radiusM: z.number().int().min(500).max(30_000),
-  isActive: z.boolean().default(true),
-});
-export type AreaInput = z.input<typeof areaInputSchema>;
-
-export const adminAreaSchema = z.object({
-  id: z.string(),
-  cityId: z.string(),
-  cityName: z.string(),
-  name: z.string(),
-  slug: z.string(),
-  lat: z.number().nullable(),
-  lng: z.number().nullable(),
-  radiusM: z.number().int(),
-  isActive: z.boolean(),
-  shopCount: z.number().int(),
-});
-export type AdminArea = z.infer<typeof adminAreaSchema>;
 
 export const categoryInputSchema = z.object({
   name: z.string().trim().min(2).max(60),

@@ -1,4 +1,14 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Post, Query, Req } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  ParseUUIDPipe,
+  Post,
+  Query,
+  Req,
+} from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiConflictResponse,
@@ -6,10 +16,13 @@ import {
   ApiForbiddenResponse,
   ApiOkResponse,
   ApiOperation,
+  ApiServiceUnavailableResponse,
   ApiTags,
+  ApiUnprocessableEntityResponse,
 } from '@nestjs/swagger';
 import {
   createReportSchema,
+  type Media,
   type ModerationQueue,
   moderationQueueQuerySchema,
   moderationQueueSchema,
@@ -26,6 +39,7 @@ import type { Request } from 'express';
 import { createZodDto } from 'nestjs-zod';
 import { clientInfo } from '../../common/http/client-info';
 import { CurrentUser, type RequestUser, Roles } from '../auth/decorators';
+import { MediaDto, UploadConfirmDto } from '../shops/shops.dto';
 import { ModerationService } from './moderation.service';
 import { ReportsService } from './reports.service';
 
@@ -60,10 +74,25 @@ export class ReportsController {
   }
 
   @Post('uploads')
-  @ApiOperation({ summary: 'Pre-signed upload for the optional photo; send the key as `photo`' })
+  @ApiOperation({
+    summary: 'Pre-signed upload for the optional photo',
+    description: 'PUT the file there, then send the key to POST /reports/uploads/confirm.',
+  })
   @ApiCreatedResponse({ type: UploadTicketDto })
   upload(@CurrentUser() user: RequestUser, @Body() body: ReportUploadDto): Promise<UploadTicket> {
     return this.reports.upload(user.id, body);
+  }
+
+  @Post('uploads/confirm')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Check and prepare the uploaded photo; send the returned key as `photo`',
+  })
+  @ApiOkResponse({ type: MediaDto })
+  @ApiUnprocessableEntityResponse({ description: 'MEDIA_INVALID { field, reason }' })
+  @ApiServiceUnavailableResponse({ description: 'MEDIA_NOT_READY: try again' })
+  confirmUpload(@CurrentUser() user: RequestUser, @Body() body: UploadConfirmDto): Promise<Media> {
+    return this.reports.confirmUpload(user.id, body.key);
   }
 }
 

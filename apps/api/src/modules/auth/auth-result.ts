@@ -22,13 +22,22 @@ export function toLoginOutcome(
   isNewUser: boolean,
 ): LoginOutcome {
   return {
-    result: {
-      accessToken: tokens.accessToken,
-      expiresIn: tokens.expiresIn,
-      user: { id: user.id, role: user.role, name: user.name, phone: user.phone, email: user.email },
-      isNewUser,
-    },
+    result: toAuthResult(user, tokens, isNewUser),
     refreshToken: tokens.refreshToken,
     refreshExpiresAt: tokens.refreshExpiresAt,
+  };
+}
+
+/** The response body: the access token and who is logged in. */
+export function toAuthResult(
+  user: AuthUser,
+  tokens: { accessToken: string; expiresIn: number },
+  isNewUser: boolean,
+): AuthResult {
+  return {
+    accessToken: tokens.accessToken,
+    expiresIn: tokens.expiresIn,
+    user: { id: user.id, role: user.role, name: user.name, phone: user.phone, email: user.email },
+    isNewUser,
   };
 }

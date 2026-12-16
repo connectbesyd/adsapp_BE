@@ -1,4 +1,13 @@
-import { Controller, Get, Header, Param, ParseUUIDPipe, Query, Res } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Header,
+  Param,
+  ParseUUIDPipe,
+  Query,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiNotFoundResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type {
   BannerList,
@@ -6,6 +15,7 @@ import type {
   EventPage,
   FeedPage,
   OfferPage,
+  PublicItemPage,
   PublicShop,
   ShopPage,
 } from '@adsapp/shared';
@@ -21,12 +31,15 @@ import {
   FeedPageDto,
   FeedQueryDto,
   OfferPageDto,
+  PublicItemPageDto,
+  PublicItemPageQueryDto,
   PublicShopDto,
   ShopPageDto,
 } from './browse.dto';
 import { BrowseService } from './browse.service';
 import { EventsBrowseService } from './events-browse.service';
 import { PublicShopService } from './public-shop.service';
+import { BrowseRateLimitGuard } from '../../common/rate-limit/browse-rate-limit.guard';
 
 /**
  * Guest browsing (U-04 – U-10, U-19). No login; the location in the query is
@@ -34,6 +47,7 @@ import { PublicShopService } from './public-shop.service';
  */
 @ApiTags('browse')
 @Controller('browse')
+@UseGuards(BrowseRateLimitGuard)
 export class BrowseController {
   constructor(
     private readonly browse: BrowseService,
@@ -116,6 +130,22 @@ export class BrowseController {
   @ApiNotFoundResponse({ description: 'NOT_FOUND: no live shop with this link' })
   shop(@Param('slug') slug: string, @CurrentUser() user?: RequestUser): Promise<PublicShop> {
     return this.shops.shop(slug, user?.id);
+  }
+
+  @Public()
+  @Get('shops/:slug/items')
+  @ApiOperation({
+    summary: "More of a shop's items, 50 a page (U-09, LIM-15)",
+    description:
+      'The shop page carries page 1 (itemsHasMore says if there is more). Visible items, offer items first; empty when the shop does not take orders.',
+  })
+  @ApiOkResponse({ type: PublicItemPageDto })
+  @ApiNotFoundResponse({ description: 'NOT_FOUND: no live shop with this link' })
+  items(
+    @Param('slug') slug: string,
+    @Query() query: PublicItemPageQueryDto,
+  ): Promise<PublicItemPage> {
+    return this.shops.items(slug, query.page);
   }
 
   @OptionalAuth()

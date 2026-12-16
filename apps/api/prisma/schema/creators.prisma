@@ -1,0 +1,268 @@
+// Videos (U-24 – U-27, S-20, A-11a) and the creator programme (PRD §9a,
+// CR-01 – CR-18): creators, codes, code sign-ups, coins and reel requests.
+// Rules in packages/shared/src/{videos,creators,coins,reel-requests}.ts.
+
+enum VideoPlatform {
+  youtube
+
+  @@map("video_platform")
+}
+
+enum VideoStatus {
+  live
+  hidden // by a manager, until restored
+  removed // by a manager
+  unavailable // YouTube no longer serves it (daily check)
+
+  @@map("video_status")
+}
+
+/// A YouTube Short on Adsapp. Adsapp never hosts the file: only the id,
+/// title, thumbnail and channel from oEmbed. One post per YouTube video.
+model CreatorVideo {
+  id              String                                @id @default(uuid(7)) @db.Uuid
+  /// Who posted it (the owner, for shop videos).
+  userId          String                                @map("user_id") @db.Uuid
+  /// The approved creator who posted it as a reel (CR-05); null for shop videos
+  /// and videos posted before the programme.
+  creatorId       String?                               @map("creator_id") @db.Uuid
+  /// Posted from the shop dashboard (S-20): placed at the shop pin, counts to the plan limit.
+  byShop          Boolean                               @default(false) @map("by_shop")
+  /// Tagged shop (a shop video's own shop).
+  shopId          String?                               @map("shop_id") @db.Uuid
+  platform        VideoPlatform                         @default(youtube)
+  externalId      String                                @map("external_id")
+  title           String
+  thumbnailUrl    String?                               @map("thumbnail_url")
+  channelName     String                                @map("channel_name")
+  /// "@handle" (lower case) from oEmbed's author_url, when given.
+  channelHandle   String?                               @map("channel_handle")
+  caption         String?
+  location        Unsupported("geography(Point,4326)")?
+  placeName       String                                @map("place_name")
+  paidPartnership Boolean                               @default(false) @map("paid_partnership")
+  /// Shop videos: the owner hid it from the shop page and feed.
+  hiddenByOwner   Boolean                               @default(false) @map("hidden_by_owner")
+  status          VideoStatus                           @default(live)
+  statusReason    String?                               @map("status_reason")
+  /// Last time YouTube oEmbed confirmed it.
+  checkedAt       DateTime?                             @map("checked_at") @db.Timestamptz(3)
+  createdAt       DateTime                              @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime                              @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user    User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  creator CreatorProfile? @relation(fields: [creatorId], references: [userId], onDelete: SetNull)
+  shop    Shop?           @relation(fields: [shopId], references: [id], onDelete: SetNull)
+
+  @@unique([platform, externalId])
+  @@index([location], type: Gist)
+  @@index([status, createdAt])
+  @@index([userId, createdAt])
+  @@index([shopId, status])
+  @@index([creatorId, status])
+  @@map("creator_videos")
+}
+
+enum CreatorApplicationStatus {
+  pending
+  approved
+  rejected
+  withdrawn
+
+  @@map("creator_application_status")
+}
+
+/// An application to become a creator (CR-01). One pending per user
+/// (partial unique index). Screenshots are private keys, deleted after the decision.
+model CreatorApplication {
+  id                   String                   @id @default(uuid(7)) @db.Uuid
+  userId               String                   @map("user_id") @db.Uuid
+  channelHandle        String                   @map("channel_handle")
+  channelUrl           String                   @map("channel_url")
+  subscribers          Int
+  screenshots          String[]                 @default([])
+  /// Home pincode (India Post directory).
+  homePincode          String?                  @map("home_pincode")
+  categoryIds          String[]                 @default([]) @map("category_ids") @db.Uuid
+  bio                  String
+  status               CreatorApplicationStatus @default(pending)
+  rejectReason         String?                  @map("reject_reason")
+  reviewedById         String?                  @map("reviewed_by_id") @db.Uuid
+  reviewedAt           DateTime?                @map("reviewed_at") @db.Timestamptz(3)
+  screenshotsDeletedAt DateTime?                @map("screenshots_deleted_at") @db.Timestamptz(3)
+  createdAt            DateTime                 @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+  @@index([userId, createdAt])
+  @@map("creator_applications")
+}
+
+enum CreatorStatus {
+  active
+  revoked // by a manager: no posting, reels out of the feed, code stops
+  blocked // revoked and can't apply again
+  deleted // the account was deleted
+
+  @@map("creator_status")
+}
+
+/// An approved creator (CR-03). The user keeps role `user`; this row is the approval.
+model CreatorProfile {
+  userId          String        @id @map("user_id") @db.Uuid
+  /// "@handle", lower case; one creator per channel. Cleared when the account is deleted.
+  channelHandle   String?       @unique @map("channel_handle")
+  channelUrl      String?       @map("channel_url")
+  bio             String
+  /// Home pincode: the creator is ranked among creators of its district. Null only for rows from before places.
+  homePincode     String?       @map("home_pincode")
+  categoryIds     String[]      @default([]) @map("category_ids") @db.Uuid
+  status          CreatorStatus @default(active)
+  statusReason    String?       @map("status_reason")
+  approvedById    String        @map("approved_by_id") @db.Uuid
+  approvedAt      DateTime      @map("approved_at") @db.Timestamptz(3)
+  /// Credited code sign-ups in the last `pointsWindowDays` (worker, every 15 min).
+  points          Int           @default(0)
+  /// When `points` last changed (the recount skips rows whose count is the same).
+  pointsCountedAt DateTime?     @map("points_counted_at") @db.Timestamptz(3)
+  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user    User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  videos  CreatorVideo[]
+  codes   CreatorCode[]
+  signups CodeSignup[]
+
+  @@index([status, homePincode, points])
+  @@map("creator_profiles")
+}
+
+enum CreatorCodeStatus {
+  active
+  off // switched off by a manager; can be switched on again
+  replaced // a new number was issued; never works again
+
+  @@map("creator_code_status")
+}
+
+/// A creator's code (CR-06), e.g. ADHI-25-W. One active or off per creator
+/// (partial unique index); replaced codes stay for history.
+model CreatorCode {
+  id          String            @id @default(uuid(7)) @db.Uuid
+  creatorId   String            @map("creator_id") @db.Uuid
+  /// As shared: "ADHI-25-W".
+  code        String
+  /// Normalised for look-up: "ADHI25W".
+  codeKey     String            @unique @map("code_key")
+  namePart    String            @map("name_part")
+  number      Int
+  dayLetter   String            @map("day_letter")
+  status      CreatorCodeStatus @default(active)
+  signupCount Int               @default(0) @map("signup_count")
+  createdAt   DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  creator CreatorProfile @relation(fields: [creatorId], references: [userId], onDelete: Cascade)
+  signups CodeSignup[]
+
+  @@index([creatorId])
+  @@map("creator_codes")
+}
+
+enum CodeSignupStatus {
+  waiting_for_phone // saved; coins once the account verifies a phone
+  credited
+  refused // the phone already had a bonus on another account
+  voided // taken back by a manager (CR-17)
+
+  @@map("code_signup_status")
+}
+
+/// One account's use of a creator code (CR-07, CR-08). One per account; one
+/// bonus per phone ever (phoneHash, an HMAC, kept after the account is deleted).
+model CodeSignup {
+  id           String           @id @default(uuid(7)) @db.Uuid
+  codeId       String           @map("code_id") @db.Uuid
+  creatorId    String           @map("creator_id") @db.Uuid
+  userId       String?          @unique @map("user_id") @db.Uuid
+  coins        Int              @default(0)
+  phoneHash    String?          @unique @map("phone_hash")
+  signupIp     String?          @map("signup_ip")
+  /// phone, email or google.
+  signedUpWith String?          @map("signed_up_with")
+  status       CodeSignupStatus @default(waiting_for_phone)
+  creditedAt   DateTime?        @map("credited_at") @db.Timestamptz(3)
+  voidedById   String?          @map("voided_by_id") @db.Uuid
+  voidedAt     DateTime?        @map("voided_at") @db.Timestamptz(3)
+  voidReason   String?          @map("void_reason")
+  createdAt    DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  code    CreatorCode    @relation(fields: [codeId], references: [id], onDelete: Cascade)
+  creator CreatorProfile @relation(fields: [creatorId], references: [userId], onDelete: Cascade)
+  user    User?          @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([codeId, createdAt])
+  @@index([creatorId, creditedAt])
+  @@index([status, creditedAt])
+  @@map("code_signups")
+}
+
+enum CoinReason {
+  signup_bonus
+  voided
+  admin_adjustment
+
+  @@map("coin_reason")
+}
+
+/// The coins ledger (CR-09): insert only. Written with User.coinBalance in one
+/// transaction by CoinLedgerService, nowhere else.
+model CoinTransaction {
+  id           String     @id @default(uuid(7)) @db.Uuid
+  userId       String     @map("user_id") @db.Uuid
+  amount       Int
+  reason       CoinReason
+  /// The CodeSignup behind it.
+  refId        String?    @map("ref_id") @db.Uuid
+  description  String
+  balanceAfter Int        @map("balance_after")
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("coin_transactions")
+}
+
+enum ReelRequestStatus {
+  open
+  closed
+  removed // by a manager (CR-14)
+
+  @@map("reel_request_status")
+}
+
+/// A shop asking for an ad reel (CR-12); only creators near the shop see it.
+/// `ended` is derived from endsAt (like events).
+model ReelRequest {
+  id              String            @id @default(uuid(7)) @db.Uuid
+  shopId          String            @map("shop_id") @db.Uuid
+  title           String
+  details         String
+  creatorOffer    String?           @map("creator_offer")
+  images          String[]          @default([])
+  categoryIds     String[]          @default([]) @map("category_ids") @db.Uuid
+  endsAt          DateTime          @map("ends_at") @db.Timestamptz(3)
+  status          ReelRequestStatus @default(open)
+  statusReason    String?           @map("status_reason")
+  viewCount       Int               @default(0) @map("view_count")
+  contactTapCount Int               @default(0) @map("contact_tap_count")
+  createdAt       DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  @@index([status, endsAt])
+  @@index([shopId, status])
+  @@map("reel_requests")
+}

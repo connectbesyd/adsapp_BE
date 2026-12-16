@@ -15,6 +15,7 @@ describe('RedeemService (S-13, rule 5)', () => {
       findUniqueOrThrow: jest.fn(() => Promise.resolve(claim)),
       updateMany: jest.fn(() => Promise.resolve({ count: updated })),
       findMany: jest.fn(),
+      count: jest.fn(),
     },
     coupon: { update: jest.fn() },
   };
@@ -117,5 +118,15 @@ describe('RedeemService (S-13, rule 5)', () => {
       ErrorCode.NOT_YOUR_COUPON,
     );
     expect(db.couponClaim.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("counts today's redemptions on the server, not just the 20 listed", async () => {
+    db.couponClaim.findMany.mockResolvedValue([]);
+    db.couponClaim.count.mockResolvedValue(37);
+    await expect(service.recent('s1')).resolves.toEqual({ redemptions: [], todayCount: 37 });
+    const where = (db.couponClaim.count.mock.calls[0] as unknown as [{ where: { redeemedAt: { gte: Date } } }])[0].where;
+    expect(where).toMatchObject({ shopId: 's1', status: 'redeemed' });
+    // Since India midnight: 18:30 UTC the day before.
+    expect(where.redeemedAt.gte.toISOString()).toMatch(/T18:30:00\.000Z$/);
   });
 });

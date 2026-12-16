@@ -20,12 +20,8 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import {
-  type AdminArea,
-  adminAreaSchema,
   type AdminCategory,
   adminCategorySchema,
-  type AdminCity,
-  adminCitySchema,
   type AdminOverview,
   adminOverviewSchema,
   adminReasonSchema,
@@ -40,9 +36,7 @@ import {
   type AdminUserPage,
   adminUserPageSchema,
   adminUserQuerySchema,
-  areaInputSchema,
   categoryInputSchema,
-  cityInputSchema,
   type LookupResult,
   lookupQuerySchema,
   lookupResultSchema,
@@ -77,12 +71,6 @@ class AdminReasonDto extends createZodDto(adminReasonSchema) {}
 class AdminReportOptionDto extends createZodDto(reportOptionSchema) {}
 class AdminLookupQueryDto extends createZodDto(lookupQuerySchema) {}
 class AdminLookupResultDto extends createZodDto(lookupResultSchema) {}
-class AdminCityInputDto extends createZodDto(cityInputSchema) {}
-class AdminCityDto extends createZodDto(adminCitySchema) {}
-class AdminCityListDto extends createZodDto(z.object({ cities: z.array(adminCitySchema) })) {}
-class AdminAreaInputDto extends createZodDto(areaInputSchema) {}
-class AdminAreaDto extends createZodDto(adminAreaSchema) {}
-class AdminAreaListDto extends createZodDto(z.object({ areas: z.array(adminAreaSchema) })) {}
 class AdminCategoryInputDto extends createZodDto(categoryInputSchema) {}
 class AdminCategoryDto extends createZodDto(adminCategorySchema) {}
 class AdminCategoryListDto extends createZodDto(
@@ -134,7 +122,8 @@ export class AdminShopsController {
   @Roles(...ALL)
   @Get()
   @ApiOperation({
-    summary: 'Search and filter shops by name, owner contact, status, plan, area, category',
+    summary:
+      'Search and filter shops by name, owner contact, status, plan, pincode, district, state, category; pincodeSuspect=true lists shops whose pin is far from their pincode',
   })
   @ApiOkResponse({ type: AdminShopPageDto })
   list(@CurrentUser() actor: RequestUser, @Query() q: AdminShopQueryDto): Promise<AdminShopPage> {
@@ -305,73 +294,12 @@ export class AdminUsersController {
   }
 }
 
-/** Cities, areas and categories (A-10). Managers and above; support can view. */
+/** Shop categories (A-10). Managers and above; support can view. Places come from pincodes. */
 @ApiTags('admin / places')
 @ApiBearerAuth()
 @Controller('admin')
 export class AdminPlacesController {
   constructor(private readonly places: AdminPlacesService) {}
-
-  @Roles(...ALL)
-  @Get('cities')
-  @ApiOkResponse({ type: AdminCityListDto })
-  async cities(): Promise<{ cities: AdminCity[] }> {
-    return { cities: await this.places.cities() };
-  }
-
-  @Roles(...MANAGERS)
-  @Post('cities')
-  @ApiCreatedResponse({ type: AdminCityDto })
-  createCity(
-    @CurrentUser() actor: RequestUser,
-    @Body() body: AdminCityInputDto,
-    @Req() req: Request,
-  ): Promise<AdminCity> {
-    return this.places.saveCity(actor.id, null, body, ip(req));
-  }
-
-  @Roles(...MANAGERS)
-  @Put('cities/:id')
-  @ApiOkResponse({ type: AdminCityDto })
-  updateCity(
-    @CurrentUser() actor: RequestUser,
-    @Param('id', uuid()) id: string,
-    @Body() body: AdminCityInputDto,
-    @Req() req: Request,
-  ): Promise<AdminCity> {
-    return this.places.saveCity(actor.id, id, body, ip(req));
-  }
-
-  @Roles(...ALL)
-  @Get('areas')
-  @ApiOkResponse({ type: AdminAreaListDto })
-  async areas(): Promise<{ areas: AdminArea[] }> {
-    return { areas: await this.places.areas() };
-  }
-
-  @Roles(...MANAGERS)
-  @Post('areas')
-  @ApiOperation({ summary: 'Add a service area: centre point and radius' })
-  @ApiCreatedResponse({ type: AdminAreaDto })
-  createArea(
-    @CurrentUser() actor: RequestUser,
-    @Body() body: AdminAreaInputDto,
-    @Req() req: Request,
-  ): Promise<AdminArea> {
-    return this.places.saveArea(actor.id, null, body, ip(req));
-  }
-
-  @Roles(...MANAGERS)
-  @Put('areas/:id')
-  @ApiOkResponse({ type: AdminAreaDto })
-  updateArea(
-    @CurrentUser() actor: RequestUser,
-    @Param('id', uuid()) id: string,
-    @Body() body: AdminAreaInputDto,
-    @Req() req: Request,
-  ): Promise<AdminArea> {
-    return this.places.saveArea(actor.id, id, body, ip(req));
-  }
 
   @Roles(...ALL)
   @Get('categories')

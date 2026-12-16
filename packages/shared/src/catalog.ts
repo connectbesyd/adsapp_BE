@@ -1,12 +1,13 @@
 import { z } from 'zod';
-import { mediaKeySchema, mediaSchema } from './shops';
+import { mediaKeySchema, mediaSchema } from './shops.js';
 
 /**
  * Shop catalogue (S-05 – S-09): items, offers and the coupon attached to an
  * offer. Money is integer paise. Offers need a paid plan, and the plan caps
  * how many are live at a time (Basic 20, Premium 80); coupons are capped by
  * the plan too. Store items are only for shops that take orders
- * (`shopTakesOrders`) and are unlimited, with or without an offer price.
+ * (`shopTakesOrders`) and are not limited by the plan, with or without an
+ * offer price (only by the `maxItemsPerShop` setting).
  */
 
 /** Up to ₹10,00,000. */
@@ -16,6 +17,22 @@ const paise = z.number().int().positive().max(100_000_000);
 const dateTime = z.iso.datetime({ offset: true }).transform((v) => new Date(v));
 
 // ─── Items (S-06, S-07) ─────────────────────────────────────────────
+
+/**
+ * Items are not limited by the package, but a shop has at most the admin's
+ * `maxItemsPerShop` setting (default 2,000; audit LIM-15: a shop page must
+ * never load tens of thousands of rows; `ITEMS_LIMIT_REACHED { limit, count }`).
+ * Lists come a page at a time.
+ */
+export const ITEM_LIMITS = {
+  PAGE_SIZE: 50,
+} as const;
+
+/** Owner and staff lists (`GET /shop/items`, `GET /shop/offers`): one page, 1-based. */
+export const catalogListQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).max(1000).default(1),
+});
+export type CatalogListQuery = z.infer<typeof catalogListQuerySchema>;
 
 const itemFields = z.object({
   name: z.string().trim().min(1).max(100),
@@ -36,17 +53,83 @@ const offerBelowPriceIssue = {
   path: ['offerPrice'],
 };
 
-/** Body of POST /shop/items and PUT /shop/items/:id (the whole item). */
-export const itemInputSchema = itemFields
-  .extend({ photo: mediaKeySchema.nullish() })
+/**
+ * Sizes or quantities of one item, each with its own price (decided 14 Dec
+ * 2026), e.g. tea powder 2 kg / 4 kg / 5 kg / 6 kg. They don't count against
+ * the package's item limit.
+ */
+export const ITEM_VARIANT_LIMITS = { MAX: 10, LABEL_MAX: 30 } as const;
+
+/** One size in an item form. `id` keeps an existing size (carts that hold it stay valid). */
+export const itemVariantInputSchema = z
+  .object({
+    id: z.uuid().optional(),
+    /** e.g. "2 kg", "500 ml", "XL". */
+    label: z.string().trim().min(1).max(ITEM_VARIANT_LIMITS.LABEL_MAX),
+    price: paise,
+    offerPrice: paise.nullish(),
+    inStock: z.boolean().default(true),
+  })
   .refine(offerBelowPrice, offerBelowPriceIssue);
+export type ItemVariantInput = z.input<typeof itemVariantInputSchema>;
+
+/**
+ * Body of POST /shop/items and PUT /shop/items/:id (the whole item). With
+ * `variants`, the customer picks one and each has its own price; the item's
+ * `price` and `offerPrice` are then ignored (the server copies the cheapest
+ * size's). Without, `price` is required.
+ */
+export const itemInputSchema = itemFields
+  .extend({
+    price: paise.nullish(),
+    photo: mediaKeySchema.nullish(),
+    /** Up to ITEM_VARIANT_LIMITS.MAX sizes, in display order; none = one price. */
+    variants: z.array(itemVariantInputSchema).max(ITEM_VARIANT_LIMITS.MAX).default([]),
+  })
+  .superRefine((i, ctx) => {
+    if (i.variants.length === 0) {
+      if (i.price == null) {
+        ctx.addIssue({ code: 'custom', path: ['price'], message: 'Enter the price' });
+      } else if (i.offerPrice != null && i.offerPrice >= i.price) {
+        ctx.addIssue({ code: 'custom', ...offerBelowPriceIssue });
+      }
+      return;
+    }
+    const seen = new Set<string>();
+    i.variants.forEach((v, n) => {
+      const key = v.label.toLowerCase();
+      if (seen.has(key)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['variants', n, 'label'],
+          message: 'This size is listed twice',
+        });
+      }
+      seen.add(key);
+    });
+    const ids = i.variants.flatMap((v) => (v.id ? [v.id] : []));
+    if (new Set(ids).size !== ids.length) {
+      ctx.addIssue({ code: 'custom', path: ['variants'], message: 'A size is listed twice' });
+    }
+  });
 export type ItemInput = z.input<typeof itemInputSchema>;
 
-/** Bulk add (S-06): the web app parses the CSV and sends the rows; all or nothing. */
+/** Bulk add (S-06): the web app parses the CSV and sends the rows; all or nothing. Single price only. */
 export const importItemsSchema = z.object({
   items: z.array(itemFields.refine(offerBelowPrice, offerBelowPriceIssue)).min(1).max(200),
 });
 export type ImportItemsInput = z.input<typeof importItemsSchema>;
+
+export const itemVariantSchema = z.object({
+  id: z.string(),
+  label: z.string(),
+  price: z.number().int(),
+  offerPrice: z.number().int().nullable(),
+  /** Whole percent off when there is an offer price. */
+  discountPercent: z.number().int().nullable(),
+  inStock: z.boolean(),
+});
+export type ItemVariant = z.infer<typeof itemVariantSchema>;
 
 export const itemSchema = z.object({
   id: z.string(),
@@ -54,6 +137,7 @@ export const itemSchema = z.object({
   description: z.string().nullable(),
   category: z.string().nullable(),
   photo: mediaSchema.nullable(),
+  /** With variants: the cheapest size's price ("from ₹X"). */
   price: z.number().int(),
   offerPrice: z.number().int().nullable(),
   /** Whole percent off when there is an offer price. */
@@ -61,13 +145,22 @@ export const itemSchema = z.object({
   isOfferItem: z.boolean(),
   inStock: z.boolean(),
   isHidden: z.boolean(),
+  /** Sizes in display order; empty = one price. */
+  variants: z.array(itemVariantSchema),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 });
 export type Item = z.infer<typeof itemSchema>;
 
 export const itemListSchema = z.object({
+  /** This page (ITEM_LIMITS.PAGE_SIZE), offer items first (S-07). */
   items: z.array(itemSchema),
+  page: z.number().int(),
+  hasMore: z.boolean(),
+  /** All the shop's items, hidden ones too. */
+  total: z.number().int(),
+  /** The `maxItemsPerShop` setting; `total` can be above it after the admin lowers it. */
+  limit: z.number().int(),
   /**
    * False when the shop doesn't take orders (no active Delivery add-on, or
    * delivery switched off): items can't be added or edited and are hidden
@@ -87,6 +180,36 @@ export const DiscountType = {
 } as const;
 export type DiscountType = (typeof DiscountType)[keyof typeof DiscountType];
 
+/**
+ * `offer` = an offer post with 1 to 3 photos and an optional coupon (S-08, S-09).
+ * `coupon` = a coupon-only post (decided 10 Dec 2026): no photos (the app draws
+ * the coupon card), takes a coupon slot of the package and never an offer
+ * slot, and shows only while its coupon can be claimed. The kind is set on
+ * create and never changes.
+ */
+export const OfferKind = {
+  OFFER: 'offer',
+  COUPON: 'coupon',
+} as const;
+export type OfferKind = (typeof OfferKind)[keyof typeof OfferKind];
+
+/**
+ * Coupon card templates the web app draws (decided 11 Dec 2026). The owner
+ * picks one; it shows on a coupon-only post and on the scratch card of any
+ * coupon. Cosmetic, so it can change even after the first claim.
+ */
+export const COUPON_DESIGNS = ['classic', 'festive', 'paper', 'gold', 'neon'] as const;
+export type CouponDesign = (typeof COUPON_DESIGNS)[number];
+
+/**
+ * How long a post can run (decided 14 Dec 2026): at most the `offerMaxDays`
+ * setting (default 90) from its start, checked by the server
+ * (`VALIDATION_FAILED` on `validTo`); the schema only stops anything above
+ * a year. `offerPurgeDays` (default 7) after a post ends, its photos, terms,
+ * linked items, likes and saves are deleted; Insights keeps its numbers.
+ */
+export const OFFER_LIMITS = { MAX_DAYS_CEILING: 366 } as const;
+
 /** Photos per offer post (S-08): at least one, at most three; the first is the cover. */
 export const OFFER_PHOTOS = { MIN: 1, MAX: 3 } as const;
 
@@ -103,9 +226,13 @@ export const postPhotosSchema = z
 /** Body of POST /shop/offers and PUT /shop/offers/:id. */
 export const offerInputSchema = z
   .object({
+    /** Set on create; an edit must send the post's own kind. */
+    kind: z.enum(OfferKind).default('offer'),
+    /** The coupon card template (COUPON_DESIGNS). */
+    couponDesign: z.enum(COUPON_DESIGNS).default('classic'),
     title: z.string().trim().min(3).max(100),
-    /** 1 to 3 photos (S-08); an offer can't be saved without one. */
-    images: postPhotosSchema,
+    /** Offer: 1 to 3 photos (S-08), it can't be saved without one. Coupon-only: none. */
+    images: postPhotosSchema.default([]),
     discountType: z.enum(DiscountType),
     /** percent: 1–100; flat: paise off. Not used for buy-X-get-Y or free item. */
     discountValue: z.number().int().positive().nullish(),
@@ -133,8 +260,11 @@ export const offerInputSchema = z
     if (o.discountType === 'buy_x_get_y' && (o.buyQty == null || o.getQty == null)) {
       need('buyQty', 'Enter how many to buy and how many free');
     }
+    if (o.kind === 'coupon' && o.images.length > 0) {
+      need('images', 'A coupon has no photos: the app designs the coupon card');
+    }
     if (o.validTo <= o.validFrom) need('validTo', 'The end must be after the start');
-    if (o.validTo.getTime() - o.validFrom.getTime() > 366 * 86_400_000) {
+    if (o.validTo.getTime() - o.validFrom.getTime() > OFFER_LIMITS.MAX_DAYS_CEILING * 86_400_000) {
       need('validTo', 'An offer can run for at most a year');
     }
   });
@@ -177,6 +307,9 @@ export type CouponSummary = z.infer<typeof couponSummarySchema>;
 
 export const ownerOfferSchema = z.object({
   id: z.string(),
+  /** `coupon` = a coupon-only post: no photos, takes a coupon slot only. */
+  kind: z.enum(OfferKind),
+  couponDesign: z.enum(COUPON_DESIGNS),
   title: z.string(),
   /** The cover: the first of `images` (kept for older clients). */
   poster: mediaSchema.nullable(),
@@ -199,11 +332,29 @@ export const ownerOfferSchema = z.object({
   coupon: couponSummarySchema.nullable(),
   /** True once someone claimed the coupon: discount, terms, dates and coupon limits can't change. */
   locked: z.boolean(),
+  /**
+   * When an ended post's photos and details are deleted (the `offerPurgeDays`
+   * setting after it ended; Insights keeps its numbers). Null while it can
+   * still run. Until then the owner can change the dates to run it again.
+   */
+  deletesAt: z.iso.datetime().nullable(),
   publishedAt: z.iso.datetime().nullable(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 });
 export type OwnerOffer = z.infer<typeof ownerOfferSchema>;
+
+/**
+ * `GET /shop/offers`, a page (ITEM_LIMITS.PAGE_SIZE) at a time (LIM-15):
+ * drafts, live, scheduled and paused offers first, then ended and removed
+ * ones; newest first inside each.
+ */
+export const ownerOfferListSchema = z.object({
+  offers: z.array(ownerOfferSchema),
+  page: z.number().int(),
+  hasMore: z.boolean(),
+});
+export type OwnerOfferList = z.infer<typeof ownerOfferListSchema>;
 
 /** "20% off", "₹50 off", "Buy 2 get 1 free", "Free item". */
 export function discountLabel(o: {

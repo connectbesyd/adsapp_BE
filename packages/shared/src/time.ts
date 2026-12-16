@@ -1,4 +1,4 @@
-import { type ShopTimings, WEEKDAYS, type Weekday } from './shops';
+import { type ShopTimings, WEEKDAYS, type Weekday } from './shops.js';
 
 /** India Standard Time: UTC+05:30, no daylight saving. Shop hours are local times. */
 const IST_OFFSET_MINUTES = 330;
@@ -19,6 +19,11 @@ export function indiaDate(at: Date = new Date()): string {
 /** The instant an India calendar day starts (00:00 IST), for "YYYY-MM-DD". */
 export function indiaDayStart(date: string): Date {
   return new Date(Date.parse(`${date}T00:00:00Z`) - IST_OFFSET_MINUTES * 60_000);
+}
+
+/** The instant the India calendar month of `at` starts (the 1st, 00:00 IST). */
+export function indiaMonthStart(at: Date = new Date()): Date {
+  return indiaDayStart(`${indiaDate(at).slice(0, 7)}-01`);
 }
 
 /** "YYYY-MM-DD" plus n days (n may be negative). */

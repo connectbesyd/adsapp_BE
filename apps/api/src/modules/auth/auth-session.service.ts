@@ -4,7 +4,7 @@ import type { Request, Response } from 'express';
 import { AppError } from '../../common/errors/app-error';
 import { clientInfo } from '../../common/http/client-info';
 import { PrismaService } from '../../infra/prisma/prisma.service';
-import { authUserSelect, type LoginOutcome, toLoginOutcome } from './auth-result';
+import { authUserSelect, type LoginOutcome, toAuthResult, toLoginOutcome } from './auth-result';
 import { AuthCookies } from './tokens/auth-cookies';
 import { type SessionKind, TokenService } from './tokens/token.service';
 
@@ -34,7 +34,14 @@ export class AuthSessionService {
         where: { id: tokens.userId },
         select: authUserSelect,
       });
-      return this.complete(res, kind, toLoginOutcome(user, tokens, false));
+      const { refreshToken, refreshExpiresAt } = tokens;
+      if (refreshToken === null || refreshExpiresAt === null) {
+        // Another request just rotated this token and set the new cookie:
+        // answer with an access token only and leave the cookie alone (SEC-11).
+        return toAuthResult(user, tokens, false);
+      }
+      const issued = { ...tokens, refreshToken, refreshExpiresAt };
+      return this.complete(res, kind, toLoginOutcome(user, issued, false));
     } catch (error) {
       if (error instanceof AppError) this.cookies.clear(res, kind);
       throw error;

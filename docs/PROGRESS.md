@@ -28,6 +28,7 @@ _Last updated: 27 November 2026._
 | Support tickets | S-16, A-14 | Done, not committed |
 | Videos: YouTube Shorts links by users and shops, radius feed, reports | U-24 – U-27, S-20, A-11a | Not started (added to the PRD 23 Nov; Instagram Reels are Phase 2, U-28) |
 | Offer photos (1–3, required), likes and shares | S-08, U-05, U-19, U-29 | Done, not committed (PRD v1.2) |
+| Saved offers and shops (private bookmark list) | U-39 | Done, not committed (12 Dec 2026; web app too) |
 | Popular feed order (likes × nearness × freshness × Premium boost) | U-34, U-04, U-07 | Done, not committed |
 | Paid local events: post, Events feed, likes, checkout, invoices | U-30 – U-32 | Done, not committed (paying needs Razorpay keys and an event price) |
 | Event reports and event moderation | U-33, A-11b | Done, not committed |
@@ -36,7 +37,7 @@ All checks pass: typecheck, lint, build and 390 unit tests. Every flow below was
 
 ## Decisions made
 
-1. **Shop owners log in by phone or email OTP only; staff with a login ID + password the owner made** (decided 21 Nov; no phone or email on staff logins). "Continue with Google" is for end users. Until SMS is approved (DLT), test numbers `9000000001`–`9000000003` accept the code `123456` in development.
+1. **Shop owners log in by phone or email OTP only; staff with a login ID + password the owner made** (decided 21 Nov; no phone or email on staff logins). "Continue with Google" is for end users. Until WhatsApp is on (phone codes go by WhatsApp; no SMS), test numbers `9000000001`–`9000000003` accept the code `123456` in development.
 2. **Staff on a plan downgrade are paused, not deleted.** They come back automatically when the shop renews or upgrades.
 3. **One super admin, created only on the server.** Everyone else is invited down the hierarchy super admin → admin → manager → support, and sets their own password from an emailed link.
 4. **Orders are home delivery only, and only with the Delivery add-on.** There are no pickup orders. Delivery settings appear only after the shop buys the add-on, and only billing switches it on (no manual switch; the super admin can grant it). When the add-on ends, the settings are kept but paused.
@@ -260,9 +261,19 @@ Claims, redemptions, follows and orders are recorded by the server. Events go in
 | --- | --- | --- |
 | `POST` / `PUT /shop/offers` | Owner, staff | **`images` (1–3 keys, cover first) replaces `poster`**; none → `OFFER_IMAGE_REQUIRED`. Publishing an old draft without a photo is refused too. Responses keep `poster` (= first photo) and add `images`, `likeCount` |
 | `PUT` / `DELETE /offers/:id/like` | Customer (`user`, `owner`) | Idempotent; answers `{ liked, likeCount }`. Only live offers; owners can't like their own shop's (`FORBIDDEN`); 60 a minute |
-| `POST /events { type: 'share', shopId, refId: offerId }` | Anyone | Counts a share for the shop's charts |
 
-Feed cards, the shop page and the offer page carry `images`, `likeCount` and `liked` (null for guests). Daily `likes` (from the like rows) and `shares` are in the insights charts and per-offer stats. Deleting an account removes its likes and lowers the counts.
+Feed cards, the shop page and the offer page carry `images`, `likeCount` and `liked` (null for guests). Daily `likes` (from the like rows) are in the insights charts and per-offer stats. Shares are not counted (6 Dec 2026, migration `20261206120000_drop_share_counts` dropped the `share` event and the `shares` columns). Deleting an account removes its likes and lowers the counts.
+
+## Saved offers and shops (U-39, 12 Dec 2026)
+
+| Endpoint | Who | What it does |
+| --- | --- | --- |
+| `PUT` / `DELETE /offers/:id/save` | Customer (`user`, `owner`) | Idempotent; answers `{ saved }`. Only live offers of live shops (`NOT_FOUND`); at most 500 (`SAVE_LIMIT_REACHED { kind, limit }`); removing always works |
+| `PUT` / `DELETE /shops/:shopId/save` | Customer (`user`, `owner`) | The same for live shops; at most 500 |
+| `GET /me/saved/offers?page=` | Customer | 20 a page, newest save first; `available: false` for ended or removed offers and paused shops |
+| `GET /me/saved/shops?page=` | Customer | 20 a page, newest save first; `isLive: false` for paused or suspended shops |
+
+Feed cards and the offer page carry `saved`, the shop page `isSaved` (null for guests). Private: no count anywhere, the shop is never told. Account deletion deletes the saves. Migration `20261211194203_saved_offers_shops`.
 
 ## Popular feed order (U-34)
 
@@ -341,7 +352,7 @@ New migrations (ones already applied are never edited):
 - Feed ranking numbers: 5 km, 7 days, ×1.5 for Premium (admin settings).
 
 **Needed before launch**
-- **SMS provider.** Owner sign-up needs real SMS (MSG91 after DLT approval).
+- **Phone codes by WhatsApp.** SMS/MSG91 was dropped on 7 Dec 2026: every phone OTP goes by the WhatsApp authentication template. Owner sign-up needs Meta business verification and the `adsapp_verification_code` template approved.
 - **Google client ID.** Create one in Google Cloud Console.
 - **Razorpay:** KYC, then `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, and a webhook to `<API>/webhooks/razorpay` with `RAZORPAY_WEBHOOK_SECRET` (events: subscription.*, payment.captured, order.paid, payment.failed, refund.processed). Test once in Razorpay test mode: the flow was only run against a local mock.
 - **Invoices:** the company's legal name, GSTIN, address and state (`INVOICE_SELLER_*`); SAC 998365 is used for the line. Have the accountant check the invoice format.
@@ -365,7 +376,7 @@ New migrations (ones already applied are never edited):
 ## For the frontend
 
 - The full API is described at `/docs` (Swagger) when the API is running. Request and response shapes are zod schemas in `packages/shared/src`: `auth`, `shops`, `admins`, `catalog`, `coupons`, `browse`, `profile`, `billing`, `orders`, `notifications`, `insights`, `moderation`, `admin-panel`, `support`, `likes`, `events`.
-- **Breaking (PRD v1.2):** the offer form sends `images` (1–3 keys from `POST /shop/catalog/uploads` with kind `poster`) instead of `poster`. Cards: swipe `images` in a 4:5 frame, heart = `PUT`/`DELETE /offers/:id/like` (asks for login), Share = phone share sheet, then `POST /events { type: 'share' }`.
+- **Breaking (PRD v1.2):** the offer form sends `images` (1–3 keys from `POST /shop/catalog/uploads` with kind `poster`) instead of `poster`. Cards: swipe `images` in a 4:5 frame, heart = `PUT`/`DELETE /offers/:id/like` (asks for login), Share = phone share sheet only (no event).
 - **Events:** draft → `GET /events/pricing` → checkout → Razorpay Checkout with `order_id` → verify. When `available` is false, show "Posting events opens soon".
 - **Shared helpers:**
   - `isOpenAt(timings)`: open or closed in India time.

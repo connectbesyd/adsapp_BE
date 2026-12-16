@@ -1,37 +1,36 @@
-import { randomUUID } from 'node:crypto';
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import {
-  ErrorCode,
+  type Media,
   type ShopMediaKind,
   type shopUploadSchema,
   type UploadTicket,
 } from '@adsapp/shared';
 import type { z } from 'zod';
-import { AppError } from '../../common/errors/app-error';
 import { RateLimitService } from '../../common/rate-limit/rate-limit.service';
 import { StorageService } from '../../infra/storage/storage.module';
+import { INCOMING_PREFIX } from '../media/media-keys';
+import { MediaService } from '../media/media.service';
 
 type UploadRequest = z.output<typeof shopUploadSchema>;
-
-const EXTENSIONS: Record<UploadRequest['contentType'], string> = {
-  'image/jpeg': 'jpg',
-  'image/png': 'png',
-  'image/webp': 'webp',
-};
 
 /** Uploads per shop per hour (wizard + edits; generous). */
 const UPLOAD_LIMIT = { limit: 60, windowSeconds: 3600 };
 
+/** Where a shop's images of one kind live: a saved key proves which shop and field it is for. */
+export const shopMediaPrefix = (shopId: string, kind: ShopMediaKind) => `shops/${shopId}/${kind}/`;
+
 /**
- * Shop images: logo, shop-front (signboard) photo, banner and gallery photos.
- * Keys are `shops/<shopId>/<kind>/<uuid>.<ext>`, so a saved key proves which
- * shop and field it was issued for.
+ * Shop images: logo, shop-front (signboard) photo, banner and gallery photos,
+ * item photos, offer photos and area banners. Keys are
+ * `shops/<shopId>/<kind>/<uuid>` (WebP sizes; older images `<uuid>.<ext>`).
+ * Upload → confirm → save, see `packages/shared/src/media.ts`.
  */
 @Injectable()
 export class ShopMediaService {
   constructor(
     private readonly storage: StorageService,
     private readonly rateLimit: RateLimitService,
+    private readonly media: MediaService,
   ) {}
 
   async createUpload(shopId: string, request: UploadRequest): Promise<UploadTicket> {
@@ -41,30 +40,40 @@ export class ShopMediaService {
       UPLOAD_LIMIT.windowSeconds,
       'Too many uploads. Please try again later.',
     );
-    const key = `shops/${shopId}/${request.kind}/${randomUUID()}.${EXTENSIONS[request.contentType]}`;
-    const put = await this.storage.presignPut(key, request.contentType, request.size);
-    return { key, ...put };
+    return this.media.ticket(
+      shopMediaPrefix(shopId, request.kind),
+      request.contentType,
+      request.size,
+    );
   }
 
-  /** Throws MEDIA_INVALID unless the key was issued for this shop and kind of image. */
-  assertKey(shopId: string, kind: ShopMediaKind, key: string, field: string): void {
-    if (!isShopMediaKey(shopId, kind, key)) {
-      throw new AppError(
-        ErrorCode.MEDIA_INVALID,
-        'This image was not uploaded for this field. Please upload it again.',
-        HttpStatus.UNPROCESSABLE_ENTITY,
-        { field },
-      );
-    }
+  /**
+   * Checks and resizes an uploaded image; returns the key to save. The kind
+   * comes from the key, and must be one of `kinds` (the catalogue endpoint
+   * allows only item and offer photos).
+   */
+  confirm(shopId: string, kinds: readonly ShopMediaKind[], incomingKey: string): Promise<Media> {
+    const kind =
+      kinds.find((k) =>
+        incomingKey.startsWith(`${INCOMING_PREFIX}${shopMediaPrefix(shopId, k)}`),
+      ) ?? kinds[0]!;
+    return this.media.confirm(`shop:${shopId}`, incomingKey, shopMediaPrefix(shopId, kind), kind);
   }
 
-  url(key: string): string {
-    return this.storage.publicUrl(key);
+  /**
+   * Throws MEDIA_INVALID unless every key is a confirmed image of this shop and
+   * kind (or one saved before) whose file is there.
+   */
+  assertKeys(
+    shopId: string,
+    kind: ShopMediaKind,
+    keys: readonly string[],
+    field: string,
+  ): Promise<void> {
+    return this.media.assertImages(shopMediaPrefix(shopId, kind), keys, field);
   }
-}
 
-const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
-
-export function isShopMediaKey(shopId: string, kind: ShopMediaKind, key: string): boolean {
-  return new RegExp(`^shops/${shopId}/${kind}/${UUID}\\.(?:jpg|png|webp)$`).test(key);
+  url(key: string): Media {
+    return this.storage.media(key);
+  }
 }

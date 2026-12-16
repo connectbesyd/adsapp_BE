@@ -17,10 +17,12 @@ import { AppError } from '../../common/errors/app-error';
 import { type Env } from '../../config/env.schema';
 import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../infra/prisma/prisma.service';
+import { placeRefs } from '../places/places.service';
 import { StorageService } from '../../infra/storage/storage.module';
 import type { RequestUser } from '../auth/decorators';
 import { toSubscriptionSummary } from '../billing/billing.mapper';
 import { ShopStatusService, type ShopStatusAction } from '../moderation/shop-status.service';
+import { shopContacts } from './contact-mask';
 
 type Query = z.output<typeof adminShopQuerySchema>;
 type Edit = z.output<typeof adminShopEditSchema>;
@@ -29,7 +31,6 @@ const DAY = 86_400_000;
 
 const summaryInclude = {
   owner: { select: { id: true, name: true, phone: true, email: true } },
-  area: { select: { id: true, name: true } },
   category: { select: { id: true, name: true } },
   _count: { select: { reports: { where: { status: 'open' } } } },
 } satisfies Prisma.ShopInclude;
@@ -58,11 +59,29 @@ export class AdminShopsService {
   }
 
   async list(actor: RequestUser, q: Query): Promise<AdminShopPage> {
+    const inPlace =
+      q.district || q.state
+        ? (
+            await this.prisma.pincode.findMany({
+              where: {
+                ...(q.district && { district: { equals: q.district, mode: 'insensitive' } }),
+                ...(q.state && { state: { equals: q.state, mode: 'insensitive' } }),
+              },
+              select: { pincode: true },
+            })
+          ).map((p) => p.pincode)
+        : null;
+    const pincodes = q.pincode
+      ? inPlace
+        ? inPlace.filter((p) => p === q.pincode)
+        : [q.pincode]
+      : inPlace;
     const rows = await this.prisma.shop.findMany({
       where: {
         ...(q.status && { status: q.status }),
         ...(q.plan && { planCode: q.plan }),
-        ...(q.areaId && { areaId: q.areaId }),
+        ...(pincodes && { pincode: { in: pincodes } }),
+        ...(q.pincodeSuspect !== undefined && { pincodeSuspect: q.pincodeSuspect }),
         ...(q.categoryId && { categoryId: q.categoryId }),
         ...(q.q && {
           OR: [
@@ -137,8 +156,8 @@ export class AdminShopsService {
       addressLine: shop.addressLine,
       landmark: shop.landmark,
       pincode: shop.pincode,
-      whatsapp: shop.whatsapp,
-      landline: shop.landline,
+      // Support sees the shop's numbers masked, like the owner's (rule 13).
+      ...shopContacts(shop, actor.role === 'support'),
       photos: shop.photos.map((k) => this.media(k)!),
       deliveryAddonUntil: shop.deliveryAddonUntil?.toISOString() ?? null,
       deliveryEnabled: shop.deliveryEnabled,
@@ -209,6 +228,10 @@ export class AdminShopsService {
       SELECT id, ST_Y(location::geometry) AS lat, ST_X(location::geometry) AS lng
       FROM shops WHERE id = ANY(${rows.map((r) => r.id)}::uuid[]) AND location IS NOT NULL`;
     const byId = new Map(points.map((p) => [p.id, { lat: p.lat, lng: p.lng }]));
+    const places = await placeRefs(
+      this.prisma,
+      rows.map((r) => r.pincode),
+    );
     const masked = actor.role === 'support';
     return rows.map((s) => ({
       id: s.id,
@@ -217,7 +240,8 @@ export class AdminShopsService {
       status: s.status,
       statusReason: s.statusReason,
       planCode: s.planCode,
-      area: s.area,
+      place: s.pincode ? (places.get(s.pincode) ?? null) : null,
+      pincodeSuspect: s.pincodeSuspect,
       category: s.category,
       owner: {
         id: s.owner.id,
@@ -240,6 +264,6 @@ export class AdminShopsService {
   }
 
   private media(key: string | null) {
-    return key ? { key, url: this.storage.publicUrl(key) } : null;
+    return key ? this.storage.media(key) : null;
   }
 }

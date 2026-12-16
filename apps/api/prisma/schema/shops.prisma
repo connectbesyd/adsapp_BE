@@ -14,7 +14,6 @@ enum ShopStatus {
 model Shop {
   id                 String                                @id @default(uuid(7)) @db.Uuid
   ownerId            String                                @unique @map("owner_id") @db.Uuid
-  areaId             String?                               @map("area_id") @db.Uuid
   categoryId         String?                               @map("category_id") @db.Uuid
   name               String
   /// Public URL segment for share links (U-19).
@@ -27,11 +26,19 @@ model Shop {
   location           Unsupported("geography(Point,4326)")?
   addressLine        String?                               @map("address_line")
   landmark           String?
+  /// Required with the location; one of India Post's pincodes (`pincodes`). Makes the shop part of that place.
   pincode            String?
+  /// The pin is far from the other live shops of this pincode (hourly places job): a typo or a wrong pin.
+  pincodeSuspect     Boolean                               @default(false) @map("pincode_suspect")
   /// { mon: [{ open: "09:00", close: "21:00" }], …, holidays: ["sun"] } — validated by zod.
   timings            Json?
   whatsapp           String?
   landline           String?
+  /// Optional social links shown as icons on the public shop page; full https URLs checked by `shopSocialSchema`.
+  instagramUrl       String?                               @map("instagram_url")
+  facebookUrl        String?                               @map("facebook_url")
+  youtubeUrl         String?                               @map("youtube_url")
+  linkedinUrl        String?                               @map("linkedin_url")
   status             ShopStatus                            @default(setting_up)
   statusReason       String?                               @map("status_reason")
   /// Last completed wizard step, so the owner resumes where they stopped.
@@ -39,12 +46,21 @@ model Shop {
   termsAcceptedAt    DateTime?                             @map("terms_accepted_at") @db.Timestamptz(3)
   publishedAt        DateTime?                             @map("published_at") @db.Timestamptz(3)
   wentLiveAt         DateTime?                             @map("went_live_at") @db.Timestamptz(3)
-  /// Current effective plan; kept in sync with Subscription by the billing module.
+  /// Current plan level; kept in sync with Subscription by the billing module.
   planCode           PlanCode                              @default(free) @map("plan_code")
+  /// The package being paid for, whose limits apply (A-09); null = Free.
+  /// Set only by billing (BillingSyncService).
+  packageId          String?                               @map("package_id") @db.Uuid
   /// Orders are home delivery only, and only with the Delivery add-on: it is
   /// active while this is in the future (set by billing). Without it the
   /// settings below are kept but paused, and items are hidden.
   deliveryAddonUntil DateTime?                             @map("delivery_addon_until") @db.Timestamptz(3)
+  /// The package includes Appointments (the token system) until then; set
+  /// only by billing. Tokens already given out stay valid after it ends.
+  appointmentsUntil  DateTime?                             @map("appointments_until") @db.Timestamptz(3)
+  /// Extra appointment queue packs (+5 each) of the package being paid for;
+  /// set only by billing (BillingSyncService), 0 without Appointments.
+  queuePacks         Int                                   @default(0) @map("queue_packs")
   /// The owner's switch; delivery is live only while the add-on is active too.
   deliveryEnabled    Boolean                               @default(false) @map("delivery_enabled")
   deliveryRadiusM    Int?                                  @map("delivery_radius_m")
@@ -63,13 +79,14 @@ model Shop {
 
   owner         User             @relation(fields: [ownerId], references: [id])
   staff         ShopStaff[]
-  area          Area?            @relation(fields: [areaId], references: [id])
+  package       Package?         @relation(fields: [packageId], references: [id], onDelete: SetNull)
   category      Category?        @relation(fields: [categoryId], references: [id])
   items         Item[]
   offers        Offer[]
   coupons       Coupon[]
   couponClaims  CouponClaim[]
   followers     Follow[]
+  savedBy       SavedShop[]
   notifications Notification[]
   orders        Order[]
   banners       Banner[]
@@ -82,10 +99,23 @@ model Shop {
   /// Local events the owner tagged to this shop (U-30).
   localEvents   LocalEvent[]
 
+  appointmentSettings AppointmentSettings?
+  appointmentSessions AppointmentSession[]
+  appointmentQueues   AppointmentQueue[]
+  appointments        Appointment[]
+  videos              CreatorVideo[]
+  reelRequests        ReelRequest[]
+  whatsappAlerts      ShopWhatsapp?
+  whatsappCredits     WhatsappCreditEntry[]
+  whatsappMessages    WhatsappMessage[]
+
   @@index([location], type: Gist)
   @@index([status, categoryId])
-  @@index([areaId, status])
+  @@index([pincode, status])
   @@index([createdAt])
+  /// Admin shop search (`contains` = ILIKE '%…%'): trigram indexes, else a full scan (LIM-19).
+  @@index([name(ops: raw("gin_trgm_ops"))], type: Gin, map: "shops_name_trgm_idx")
+  @@index([slug(ops: raw("gin_trgm_ops"))], type: Gin, map: "shops_slug_trgm_idx")
   @@map("shops")
 }
 
@@ -121,9 +151,11 @@ model ShopStaff {
   disabledAt         DateTime? @map("disabled_at") @db.Timestamptz(3)
   createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  shop    Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
-  user    User @relation("StaffMember", fields: [userId], references: [id], onDelete: Cascade)
-  addedBy User @relation("StaffAddedBy", fields: [addedById], references: [id])
+  shop    Shop                    @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  user    User                    @relation("StaffMember", fields: [userId], references: [id], onDelete: Cascade)
+  addedBy User                    @relation("StaffAddedBy", fields: [addedById], references: [id])
+  /// Appointment queues this login handles; none = all of them.
+  queues  AppointmentQueueStaff[]
 
   @@index([shopId])
   @@map("shop_staff")
@@ -147,12 +179,37 @@ model Item {
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  shop       Shop        @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  shop       Shop          @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  variants   ItemVariant[]
   offers     OfferItem[]
   orderItems OrderItem[]
 
   @@index([shopId, isHidden])
+  // Browse search: ILIKE '%q%' (audit PA-20).
+  @@index([name(ops: raw("gin_trgm_ops"))], type: Gin, map: "items_name_trgm_idx")
   @@map("items")
+}
+
+/// Sizes or quantities of one item, each with its own price (decided 14 Dec
+/// 2026), e.g. tea powder 2 kg / 4 kg / 5 kg. An item with variants is ordered
+/// by variant; its own price and offer price are a copy of its cheapest
+/// variant's (for "from ₹X", sorting and offer-item badges). Variants don't
+/// count against the package's item limit.
+model ItemVariant {
+  id         String  @id @default(uuid(7)) @db.Uuid
+  itemId     String  @map("item_id") @db.Uuid
+  /// e.g. "2 kg", "500 ml", "XL".
+  label      String
+  price      Int // paise
+  offerPrice Int?    @map("offer_price") // paise, below price
+  inStock    Boolean @default(true) @map("in_stock")
+  sortOrder  Int     @default(0) @map("sort_order")
+
+  item       Item        @relation(fields: [itemId], references: [id], onDelete: Cascade)
+  orderItems OrderItem[]
+
+  @@index([itemId, sortOrder])
+  @@map("item_variants")
 }
 
 enum DiscountType {
@@ -162,6 +219,26 @@ enum DiscountType {
   free_item
 
   @@map("discount_type")
+}
+
+/// An offer post (photos + optional coupon), or a coupon-only post: no photos,
+/// the app draws the coupon card, and it shows only while its coupon can be claimed.
+enum OfferKind {
+  offer
+  coupon
+
+  @@map("offer_kind")
+}
+
+/// How the app draws the coupon (5 templates in the web app); the owner picks one.
+enum CouponDesign {
+  classic
+  festive
+  paper
+  gold
+  neon
+
+  @@map("coupon_design")
 }
 
 enum OfferStatus {
@@ -179,6 +256,12 @@ enum OfferStatus {
 model Offer {
   id            String       @id @default(uuid(7)) @db.Uuid
   shopId        String       @map("shop_id") @db.Uuid
+  /// `coupon` = a coupon-only post (no photos; DB check offers_coupon_no_images_chk).
+  /// It takes a coupon slot, never an offer slot.
+  kind          OfferKind    @default(offer)
+  /// The coupon card template the owner picked (coupon-only posts, and the
+  /// scratch card of an offer's coupon). Cosmetic: can change after a claim.
+  couponDesign  CouponDesign @default(classic) @map("coupon_design")
   title         String
   /// 1 to 3 photo keys in display order; the first is the cover (S-08). The
   /// API requires at least one; the DB checks at most 3 (offers_images_max_chk),
@@ -199,6 +282,11 @@ model Offer {
   publishedAt   DateTime?    @map("published_at") @db.Timestamptz(3)
   /// Set when followers were notified, so a re-publish never notifies twice.
   notifiedAt    DateTime?    @map("notified_at") @db.Timestamptz(3)
+  /// Set by the cleanup job `offerPurgeDays` after the post ended (decided
+  /// 14 Dec 2026): photos, terms, linked items, likes and saves are gone; only
+  /// the title, dates, counts and daily stats stay, for Insights. The owner's
+  /// offer list and actions no longer see it.
+  purgedAt      DateTime?    @map("purged_at") @db.Timestamptz(3)
   createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt     DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -209,9 +297,12 @@ model Offer {
   notifications Notification[]
   dailyStats    OfferDailyStats[]
   likes         OfferLike[]
+  savedBy       SavedOffer[]
 
   @@index([shopId, status])
   @@index([status, validTo])
+  // Browse search: ILIKE '%q%' (audit PA-20).
+  @@index([title(ops: raw("gin_trgm_ops"))], type: Gin, map: "offers_title_trgm_idx")
   @@map("offers")
 }
 
@@ -288,5 +379,8 @@ model CouponClaim {
   @@unique([couponId, userId])
   @@index([userId, status])
   @@index([shopId, redeemedAt])
+  /// The 15-minute rollup reads claims by time (P5). The partial index on
+  /// redeemed_at (redeemed rows only) is SQL-only: migration 20261206150000.
+  @@index([createdAt])
   @@map("coupon_claims")
 }

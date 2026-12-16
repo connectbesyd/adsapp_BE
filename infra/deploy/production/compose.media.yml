@@ -1,0 +1,36 @@
+# Production photo-processing Droplet(s) (audit LIM-8, PA-12). Same image as
+# the API, started as a worker that runs only the `media` queue, so a festival
+# morning's uploads don't wait behind analytics or push, and capacity grows by
+# adding Droplets running this file. No inbound ports (Cloud Firewall: SSH
+# from the team's IPs only).
+#
+# Files next to this one on the Droplet (not in git):
+#   .env       API_IMAGE (same tag as the app Droplet); MEDIA_CONCURRENCY = the
+#              Droplet's vCPU count (default 2); optional MEDIA_DB_POOL_MAX
+#   api.env    the same environment as the API (see api.env.example)
+#   certs/     db-ca.crt (the managed database's CA certificate)
+#
+# Sizing: one image takes ~0.9 s of one CPU (3000 × 2000 photo), so each
+# vCPU handles ~1 photo a second. Uploads wait up to 30 s for their photo
+# (MEDIA_NOT_READY after that), so keep the queue short: watch the waiting
+# count and add Droplets before a festival. Once this runs, set
+# WORKER_QUEUES=all,-media on the main worker (compose.worker.yml).
+name: adsapp-media
+
+services:
+  media:
+    image: ${API_IMAGE:?set API_IMAGE in .env}
+    restart: unless-stopped
+    env_file: api.env
+    environment:
+      WORKER_QUEUES: media
+      MEDIA_CONCURRENCY: ${MEDIA_CONCURRENCY:-2}
+      # Photo processing barely touches the database.
+      DB_POOL_MAX: ${MEDIA_DB_POOL_MAX:-2}
+    volumes:
+      - ./certs/db-ca.crt:/certs/db-ca.crt:ro
+    command: ['node', 'dist/worker.js']
+    stop_grace_period: 60s
+    logging:
+      driver: json-file
+      options: { max-size: '20m', max-file: '5' }

@@ -1,32 +1,40 @@
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { ErrorCode, formatRupees, GST_PERCENT } from '@adsapp/shared';
+import { ErrorCode, formatRupees, GST_PERCENT, QUEUE_PACK_SIZE } from '@adsapp/shared';
 import { AppError } from '../../common/errors/app-error';
 import { SettingsService } from '../../common/settings/settings.service';
 import { type Env } from '../../config/env.schema';
 import type { Prisma } from '../../generated/prisma/client';
 import { MailService } from '../../infra/mail/mail.module';
 import { PrismaService } from '../../infra/prisma/prisma.service';
+import { placeRefs } from '../places/places.service';
 import { financialYear, invoiceNumber } from './billing-rules';
 
 type Tx = Prisma.TransactionClient;
 
 const invoiceInclude = {
-  subscription: { select: { kind: true, plan: { select: { name: true } } } },
-  shop: {
+  subscription: {
     select: {
-      name: true,
-      addressLine: true,
-      pincode: true,
-      area: { select: { name: true, city: { select: { name: true, state: true } } } },
-      owner: { select: { name: true, email: true, phone: true } },
+      kind: true,
+      queuePacks: true,
+      plan: { select: { name: true } },
+      package: { select: { name: true } },
     },
   },
-  user: { select: { name: true, email: true } },
+  shop: { select: { owner: { select: { email: true } } } },
+  user: { select: { email: true } },
   event: { select: { title: true } },
 } satisfies Prisma.PaymentInclude;
 
 type InvoiceRow = Prisma.PaymentGetPayload<{ include: typeof invoiceInclude }>;
+
+/** The buyer fields frozen on a payment when it is paid. */
+export interface InvoiceBuyer {
+  buyerName: string;
+  buyerContact: string | null;
+  buyerAddress: string | null;
+  placeOfSupply: string | null;
+}
 
 /**
  * GST invoices for paid payments (S-04, U-31): consecutive numbers per
@@ -34,7 +42,9 @@ type InvoiceRow = Prisma.PaymentGetPayload<{ include: typeof invoiceInclude }>;
  * transaction), an HTML invoice that can be opened or printed, and an email
  * copy when the payment is made. Shop payments are billed to the shop and
  * emailed to the owner; event payments are billed to the poster and emailed to
- * them, with the place of supply stored on the payment when it was paid.
+ * them. Who it is billed to (name, contact, address, place of supply) is
+ * stored on the payment when it is paid (`buyer`), so an invoice never changes
+ * after it is issued.
  * Amounts include 18% GST: CGST 9% + SGST 9% when the place of supply is the
  * seller's state, else IGST 18%.
  */
@@ -61,6 +71,28 @@ export class InvoiceService {
   async nextNumber(tx: Tx, paidAt: Date): Promise<string> {
     const fy = financialYear(paidAt);
     return invoiceNumber(fy, await this.settings.nextInSequence(tx, `invoice_seq:${fy}`));
+  }
+
+  /**
+   * Who a shop payment is billed to, as of now: the shop's name, its owner's
+   * name, its address and the state of its pincode. Store it on the payment in
+   * the transaction that marks it paid.
+   */
+  async buyer(tx: Tx, shopId: string): Promise<InvoiceBuyer> {
+    const shop = await tx.shop.findUniqueOrThrow({
+      where: { id: shopId },
+      select: { name: true, addressLine: true, pincode: true, owner: { select: { name: true } } },
+    });
+    const place = shop.pincode ? (await placeRefs(tx, [shop.pincode])).get(shop.pincode) : undefined;
+    const address = [shop.addressLine, place?.name, place?.district, shop.pincode]
+      .filter(Boolean)
+      .join(', ');
+    return {
+      buyerName: shop.name,
+      buyerContact: shop.owner.name || null,
+      buyerAddress: address || null,
+      placeOfSupply: place?.state ?? null,
+    };
   }
 
   /** The invoice page (HTML) of a paid payment of this shop. */
@@ -107,9 +139,21 @@ export class InvoiceService {
     }
   }
 
+  /** The invoice HTML, billed to the buyer stored on the payment when it was paid. */
   private render(p: InvoiceRow): string {
+    return this.page(p, {
+      name: p.buyerName ?? 'Adsapp customer',
+      contact: p.buyerContact ?? '',
+      address: p.buyerAddress ?? '',
+      state: p.placeOfSupply,
+    });
+  }
+
+  private page(
+    p: InvoiceRow,
+    buyer: { name: string; contact: string; address: string; state: string | null },
+  ): string {
     const taxable = p.amount - p.gstAmount;
-    const buyer = billedTo(p);
     const shopState = buyer.state;
     const intraState = !!shopState && shopState.toLowerCase() === this.seller.state.toLowerCase();
     const half = Math.floor(p.gstAmount / 2);
@@ -150,41 +194,24 @@ ${p.refundedAmount > 0 ? `<p>Refunded: ${rupees(p.refundedAmount)}</p>` : ''}
   }
 }
 
-/** Who the invoice is billed to: the shop, or the person who paid for an event post. */
-function billedTo(p: InvoiceRow): {
-  name: string;
-  contact: string;
-  address: string;
-  state: string | null;
-} {
-  if (p.purpose === 'event' || !p.shop) {
-    return {
-      name: p.user?.name ?? 'Adsapp customer',
-      contact: '',
-      address: '',
-      state: p.placeOfSupply,
-    };
-  }
-  return {
-    name: p.shop.name,
-    contact: p.shop.owner.name ?? '',
-    address: [p.shop.addressLine, p.shop.area?.name, p.shop.area?.city.name, p.shop.pincode]
-      .filter(Boolean)
-      .join(', '),
-    state: p.shop.area?.city.state ?? null,
-  };
-}
-
 function describe(p: {
   purpose: string;
+  whatsappCredits?: number | null;
   subscription: InvoiceRow['subscription'];
   event: InvoiceRow['event'];
 }): string {
   if (p.purpose === 'event') {
     return p.event ? `Adsapp event post: ${p.event.title}` : 'Adsapp event post';
   }
-  if (p.purpose === 'delivery_addon') return 'Adsapp Delivery add-on (1 month)';
   if (p.purpose === 'banner') return 'Adsapp banner slot';
+  if (p.purpose === 'whatsapp_recharge') {
+    return `Adsapp WhatsApp order alerts: ${p.whatsappCredits ?? ''} credits`.replace(':  ', ': ');
+  }
+  if (p.subscription?.package) {
+    const packs = p.subscription.queuePacks;
+    const extra = packs > 0 ? ` + ${packs * QUEUE_PACK_SIZE} appointment queues` : '';
+    return `Adsapp ${p.subscription.package.name}${extra} (1 month)`;
+  }
   return `Adsapp ${p.subscription?.plan?.name ?? ''} plan (1 month)`.replace('  ', ' ');
 }
 

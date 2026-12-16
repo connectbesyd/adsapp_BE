@@ -1,40 +1,34 @@
-// Reference data managed by admins (A-10): cities, areas and categories.
+// Reference data: India Post pincodes, places (pincodes with live shops) and
+// shop categories (A-10).
 
-model City {
-  id        String   @id @default(uuid(7)) @db.Uuid
+/// India Post's pincode directory, one row per pincode (`pnpm --filter api
+/// pincodes:import <csv>`): the main post office's locality, district and
+/// state, and the average of its offices' coordinates when India Post has them.
+model Pincode {
+  pincode   String                                @id
   name      String
+  district  String
   state     String
-  isActive  Boolean  @default(true) @map("is_active")
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
-
-  areas Area[]
-
-  @@unique([name, state])
-  @@map("cities")
-}
-
-/// A service area (pilot area first). Modelled as a centre point + radius;
-/// banners show to users whose search circle overlaps the area circle.
-model Area {
-  id        String                                @id @default(uuid(7)) @db.Uuid
-  cityId    String                                @map("city_id") @db.Uuid
-  name      String
-  slug      String                                @unique
   centre    Unsupported("geography(Point,4326)")?
-  radiusM   Int                                   @default(5000) @map("radius_m")
-  isActive  Boolean                               @default(true) @map("is_active")
-  createdAt DateTime                              @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime                              @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  city        City         @relation(fields: [cityId], references: [id])
-  shops       Shop[]
-  banners     Banner[]
-  localEvents LocalEvent[]
-
-  @@unique([cityId, name])
   @@index([centre], type: Gist)
-  @@map("areas")
+  @@index([district, state])
+  @@map("pincodes")
+}
+
+/// A pincode with live shops (rebuilt every hour by the maintenance worker):
+/// the middle of its shops, the radius that covers most of them and the
+/// count. Listed near users once `shopCount` reaches `placeMinShops`.
+model Place {
+  pincode   String                               @id
+  centre    Unsupported("geography(Point,4326)")
+  radiusKm  Int                                  @map("radius_km")
+  shopCount Int                                  @map("shop_count")
+  updatedAt DateTime                             @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  @@index([centre], type: Gist)
+  @@map("places")
 }
 
 model Category {

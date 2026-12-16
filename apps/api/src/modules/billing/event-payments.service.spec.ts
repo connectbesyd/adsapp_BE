@@ -7,6 +7,7 @@ import type { LocalEventsService } from '../local-events/local-events.service';
 import type { NotifierService } from '../notifications/notifier.service';
 import { EventPaymentsService } from './event-payments.service';
 import type { InvoiceService } from './invoice.service';
+import { OrderPaymentsService } from './order-payments.service';
 import type { RazorpayClient, RazorpayPayment } from './razorpay.client';
 import type { SubscriptionEventsService } from './subscription-events.service';
 
@@ -22,13 +23,19 @@ describe('EventPaymentsService (U-31, rule 11)', () => {
       findUnique: jest.fn(() => Promise.resolve(toSettle)),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
     },
+    user: { findUnique: jest.fn().mockResolvedValue({ name: 'Anu' }) },
     payment: {
       findFirst: jest.fn(),
       create: jest.fn().mockResolvedValue({ id: 'pay-row-1' }),
       update: jest.fn(),
       updateMany: jest.fn(),
     },
-    $queryRaw: jest.fn(() => Promise.resolve(locked ? [locked] : [])),
+    // The payment row lock, or the event's state (place of supply) from the pincodes.
+    $queryRaw: jest.fn((sql: TemplateStringsArray) =>
+      Promise.resolve(
+        sql.join('').includes('pincodes') ? [{ state: 'Kerala' }] : locked ? [locked] : [],
+      ),
+    ),
   };
   const prisma = { ...db, $transaction: jest.fn((fn: (tx: typeof db) => unknown) => fn(db)) };
   const razorpay = {
@@ -55,6 +62,11 @@ describe('EventPaymentsService (U-31, rule 11)', () => {
   const service = new EventPaymentsService(
     prisma as unknown as PrismaService,
     razorpay as unknown as RazorpayClient,
+    new OrderPaymentsService(
+      prisma as unknown as PrismaService,
+      razorpay as unknown as RazorpayClient,
+      invoices as unknown as InvoiceService,
+    ),
     settings as unknown as SettingsService,
     invoices as unknown as InvoiceService,
     subscriptionEvents as unknown as SubscriptionEventsService,
@@ -86,7 +98,6 @@ describe('EventPaymentsService (U-31, rule 11)', () => {
       status: 'draft',
       endsAt: new Date(Date.now() + DAY),
       user: { status: 'active', canPostEvents: true },
-      area: { city: { state: 'Kerala' } },
     };
     db.payment.findFirst.mockResolvedValue(null);
   });
@@ -189,6 +200,7 @@ describe('EventPaymentsService (U-31, rule 11)', () => {
           razorpayPaymentId: 'pay_1',
           invoiceNumber: 'ADS/26-27/000001',
           placeOfSupply: 'Kerala',
+          buyerName: 'Anu',
         }) as object,
       });
       expect(db.localEvent.updateMany).toHaveBeenCalledWith({

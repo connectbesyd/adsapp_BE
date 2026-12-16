@@ -2,12 +2,12 @@ import { randomBytes } from 'node:crypto';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
-  DEFAULT_PLAN_LIMITS,
   deliveryAddonActive,
   ErrorCode,
   type OwnerShop,
   type shopBasicsSchema,
   type shopContactSchema,
+  type shopSocialSchema,
   type shopLocationSchema,
   ShopMediaKind,
   type shopPhotosSchema,
@@ -20,8 +20,8 @@ import { isUniqueViolation } from '../../common/errors/prisma-errors';
 import { type Env } from '../../config/env.schema';
 import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../infra/prisma/prisma.service';
-import { PlacesService } from '../places/places.service';
-import { categoryInvalid, outsideServiceArea, shopExists, shopSuspended } from './shop-errors';
+import { assertInIndia, PlacesService } from '../places/places.service';
+import { categoryInvalid, shopExists, shopSuspended } from './shop-errors';
 import { type LatLng, ownerShopInclude, toOwnerShop } from './shop.mapper';
 import { ShopMediaService } from './shop-media.service';
 import { statusCard } from './shop-status';
@@ -30,6 +30,7 @@ type Basics = z.output<typeof shopBasicsSchema>;
 type Location = z.output<typeof shopLocationSchema>;
 type Photos = z.output<typeof shopPhotosSchema>;
 type Contact = z.output<typeof shopContactSchema>;
+type Social = z.output<typeof shopSocialSchema>;
 
 /**
  * The shop details wizard (S-02) and, after publishing, the Shop profile page:
@@ -102,27 +103,22 @@ export class ShopProfileService {
       where: { id: shopId },
       include: ownerShopInclude,
     });
-    const [location, plan] = await Promise.all([
-      this.readLocation(shopId),
-      this.prisma.plan.findUnique({
-        where: { code: shop.planCode },
-        select: { deliveryAddonAllowed: true },
-      }),
-    ]);
-    const live = shopTakesOrders(plan ?? DEFAULT_PLAN_LIMITS[shop.planCode], shop);
+    const location = await this.readLocation(shopId);
+    const live = shopTakesOrders(shop);
     return toOwnerShop(
       shop,
       location,
       statusCard(shop, this.goLiveDelayMinutes),
       (key) => this.media.url(key),
       { addonActive: deliveryAddonActive(shop), live },
+      await this.places.placeRef(shop.pincode),
     );
   }
 
   async updateBasics(shopId: string, input: Basics): Promise<OwnerShop> {
     const current = await this.editable(shopId);
     await this.assertCategory(input.categoryId);
-    if (input.logo) this.media.assertKey(shopId, ShopMediaKind.LOGO, input.logo, 'logo');
+    if (input.logo) await this.media.assertKeys(shopId, ShopMediaKind.LOGO, [input.logo], 'logo');
     await this.save(shopId, current, ShopWizardStep.BASICS, {
       name: input.name,
       categoryId: input.categoryId,
@@ -132,20 +128,23 @@ export class ShopProfileService {
     return this.get(shopId);
   }
 
-  /** Step 2: the pin decides the area (rule 3); outside every active area → OUTSIDE_SERVICE_AREA. */
+  /**
+   * Step 2: the pin, anywhere in India (else OUTSIDE_SERVICE_AREA), and the
+   * address with a pincode from India Post's directory (rule 3). The pincode
+   * makes the shop part of that place.
+   */
   async updateLocation(shopId: string, input: Location): Promise<OwnerShop> {
     const current = await this.editable(shopId);
-    const area = await this.places.findAreaForPoint(input.lat, input.lng);
-    if (!area) throw outsideServiceArea();
+    assertInIndia(input);
+    await this.places.assertPincode(input.pincode);
 
     await this.prisma.$transaction(async (tx) => {
       await tx.shop.update({
         where: { id: shopId },
         data: {
-          areaId: area.id,
           addressLine: input.addressLine,
           landmark: input.landmark ?? null,
-          pincode: input.pincode ?? null,
+          pincode: input.pincode,
           wizardStep: Math.max(current.wizardStep, ShopWizardStep.LOCATION),
         },
       });
@@ -160,14 +159,19 @@ export class ShopProfileService {
   /** Step 3, optional: shop-front photo, banner and gallery. A missing one is cleared. */
   async updatePhotos(shopId: string, input: Photos): Promise<OwnerShop> {
     const current = await this.editable(shopId);
-    if (input.signboardPhoto) {
-      this.media.assertKey(shopId, ShopMediaKind.SIGNBOARD, input.signboardPhoto, 'signboardPhoto');
-    }
-    if (input.bannerImage) {
-      this.media.assertKey(shopId, ShopMediaKind.BANNER, input.bannerImage, 'bannerImage');
-    }
     const photos = [...new Set(input.photos)];
-    for (const key of photos) this.media.assertKey(shopId, ShopMediaKind.PHOTO, key, 'photos');
+    await Promise.all([
+      input.signboardPhoto &&
+        this.media.assertKeys(
+          shopId,
+          ShopMediaKind.SIGNBOARD,
+          [input.signboardPhoto],
+          'signboardPhoto',
+        ),
+      input.bannerImage &&
+        this.media.assertKeys(shopId, ShopMediaKind.BANNER, [input.bannerImage], 'bannerImage'),
+      this.media.assertKeys(shopId, ShopMediaKind.PHOTO, photos, 'photos'),
+    ]);
 
     await this.save(shopId, current, ShopWizardStep.PHOTOS, {
       signboardPhoto: input.signboardPhoto ?? null,
@@ -184,6 +188,24 @@ export class ShopProfileService {
       timings: input.timings,
       whatsapp: input.whatsapp,
       landline: input.landline ?? null,
+    });
+    return this.get(shopId);
+  }
+
+  /**
+   * Social links (shop page icons). Not a wizard step: any time after the
+   * shop exists, not while suspended. Every link is replaced; a missing one is cleared.
+   */
+  async updateSocial(shopId: string, input: Social): Promise<OwnerShop> {
+    await this.editable(shopId);
+    await this.prisma.shop.update({
+      where: { id: shopId },
+      data: {
+        instagramUrl: input.instagram,
+        facebookUrl: input.facebook,
+        youtubeUrl: input.youtube,
+        linkedinUrl: input.linkedin,
+      },
     });
     return this.get(shopId);
   }

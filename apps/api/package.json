@@ -9,6 +9,9 @@
     "start": "node dist/main.js",
     "start:worker": "node dist/worker.js",
     "admin:create": "tsx src/cli/create-admin.ts",
+    "demo:data": "tsx src/cli/demo-data.ts",
+    "media:lifecycle": "tsx src/cli/media-lifecycle.ts",
+    "pincodes:import": "tsx src/cli/import-pincodes.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint .",
     "test": "jest",
@@ -45,6 +48,7 @@
     "prisma": "7.10.1",
     "reflect-metadata": "0.2.2",
     "rxjs": "7.8.2",
+    "sharp": "0.35.6",
     "zod": "4.6.7"
   },
   "devDependencies": {

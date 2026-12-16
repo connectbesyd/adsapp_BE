@@ -94,7 +94,7 @@ export class FollowsService {
         id: f.shop.id,
         slug: f.shop.slug,
         name: f.shop.name,
-        logo: f.shop.logo ? { key: f.shop.logo, url: this.storage.publicUrl(f.shop.logo) } : null,
+        logo: f.shop.logo ? this.storage.media(f.shop.logo) : null,
         isLive: f.shop.status === 'live',
         muted: f.muted,
         followedAt: f.createdAt.toISOString(),

@@ -1,0 +1,42 @@
+# Production worker Droplet (PRD §13.1): queue jobs, rollups, notifications.
+# Same image as the API, started as the worker. No inbound ports at all: the
+# Cloud Firewall allows only SSH from the team's IPs. Deploy it after the app
+# Droplet, so the database is already migrated (infra/deploy/README.md).
+#
+# Files next to this one on the Droplet (not in git):
+#   .env       API_IMAGE (same tag as the app Droplet); optional WORKER_QUEUES,
+#              WORKER_REPLICAS, WORKER_DB_POOL_MAX, WORKER_DB_STATEMENT_TIMEOUT_MS
+#   api.env    the same environment as the API (see api.env.example)
+#   certs/     db-ca.crt (the managed database's CA certificate)
+#
+# Which queues: WORKER_QUEUES=all (default). Once photo processing runs on its
+# own Droplets (compose.media.yml), set WORKER_QUEUES=all,-media here. The same
+# file on another Droplet with WORKER_QUEUES=notifications adds push capacity
+# (audit LIM-8, LIM-17). Every queue must be run by at least one worker.
+name: adsapp-worker
+
+services:
+  worker:
+    image: ${API_IMAGE:?set API_IMAGE in .env}
+    restart: unless-stopped
+    env_file: api.env
+    environment:
+      WORKER_QUEUES: ${WORKER_QUEUES:-all}
+      # The worker's own pool size, per copy (API and worker pools together
+      # must fit the managed pool's size; see README "Database pool").
+      DB_POOL_MAX: ${WORKER_DB_POOL_MAX:-5}
+      # Worker jobs (rollup, clean-up, places, billing expiry) read a lot; the
+      # API keeps 30 s from api.env (audit LIM-11).
+      DB_STATEMENT_TIMEOUT_MS: ${WORKER_DB_STATEMENT_TIMEOUT_MS:-300000}
+    deploy:
+      # Copies on this Droplet. Safe: BullMQ hands each job to one copy and
+      # schedules are upserted by id. More CPU needs more Droplets, not copies.
+      replicas: ${WORKER_REPLICAS:-1}
+    volumes:
+      - ./certs/db-ca.crt:/certs/db-ca.crt:ro
+    command: ['node', 'dist/worker.js']
+    # Finish the running job before stopping (BullMQ closes on SIGTERM).
+    stop_grace_period: 60s
+    logging:
+      driver: json-file
+      options: { max-size: '20m', max-file: '5' }

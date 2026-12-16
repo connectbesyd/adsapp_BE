@@ -4,7 +4,9 @@ import type { RateLimitService } from '../../common/rate-limit/rate-limit.servic
 import type { PrismaService } from '../../infra/prisma/prisma.service';
 import type { StorageService } from '../../infra/storage/storage.module';
 import type { NotifierService } from '../notifications/notifier.service';
+import type { SettingsService } from '../../common/settings/settings.service';
 import { ReportsService } from './reports.service';
+import { MediaService } from '../media/media.service';
 
 const SHOP = '0196f2a0-0000-7000-8000-000000000001';
 const DAY = 86_400_000;
@@ -38,11 +40,20 @@ describe('ReportsService (U-20a)', () => {
   };
   const prisma = { ...db, $transaction: jest.fn((fn: (tx: typeof db) => unknown) => fn(db)) };
   const notifier = { notify: jest.fn() };
+  const storage = { exists: jest.fn().mockResolvedValue(true) } as unknown as StorageService;
   const service = new ReportsService(
     prisma as unknown as PrismaService,
     { consume: jest.fn() } as unknown as RateLimitService,
-    {} as StorageService,
+    storage,
     notifier as unknown as NotifierService,
+    { get: jest.fn().mockResolvedValue({}) } as unknown as SettingsService,
+    new MediaService(
+      storage,
+      { consume: jest.fn() } as never,
+      {} as never,
+      {} as never,
+      { add: () => Promise.resolve() } as never,
+    ),
   );
   const report = () =>
     service.create('u9', { targetType: 'shop', targetId: SHOP, reason: 'fake_shop' });

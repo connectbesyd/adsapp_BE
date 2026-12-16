@@ -12,6 +12,7 @@ import {
   ApiBadRequestResponse,
   ApiBearerAuth,
   ApiConflictResponse,
+  ApiForbiddenResponse,
   ApiOkResponse,
   ApiOperation,
   ApiServiceUnavailableResponse,
@@ -78,6 +79,10 @@ export class EventCheckoutController {
   })
   @ApiOkResponse({ type: EventCheckoutDto })
   @ApiConflictResponse({ description: 'EVENT_STATE_INVALID: already paid' })
+  @ApiForbiddenResponse({
+    description:
+      'PHONE_NOT_VERIFIED (verify a phone by WhatsApp code first) or EVENT_POSTING_BLOCKED',
+  })
   @ApiServiceUnavailableResponse({
     description: 'PAYMENTS_UNAVAILABLE: no price set yet, or online payment off',
   })

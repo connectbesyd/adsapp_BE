@@ -1,6 +1,5 @@
 import { z } from 'zod';
-import { phoneSchema } from './auth';
-import { mediaSchema } from './shops';
+import { mediaSchema } from './shops.js';
 
 /**
  * Orders (U-16, U-17, S-11, S-12). Home delivery only, from shops that take
@@ -58,6 +57,13 @@ export const ORDER_LIMITS = {
   NOTE_MAX: 300,
   /** Orders a user can place per day (PRD §15: fake cash-on-delivery orders). */
   DAILY_PER_USER: 10,
+  /**
+   * Largest order total in paise (₹5,00,000), delivery fee included. A cash
+   * order above it is not plausible, and the `orders` money columns are
+   * 32-bit (max ≈ ₹2.1 crore), which 50 lines × 20 × ₹10 lakh would overflow
+   * (audit LIM-18).
+   */
+  MAX_TOTAL: 50_000_000,
 } as const;
 
 /** POST /orders. The cart is kept on the device; the server re-prices it. */
@@ -69,18 +75,20 @@ export const placeOrderSchema = z.object({
     .array(
       z.object({
         itemId: z.uuid(),
+        /** The size picked; required for items with sizes, absent for the rest. */
+        variantId: z.uuid().nullish(),
         quantity: z.number().int().min(1).max(ORDER_LIMITS.MAX_QUANTITY),
       }),
     )
     .min(1)
     .max(ORDER_LIMITS.MAX_LINES)
-    .refine((lines) => new Set(lines.map((l) => l.itemId)).size === lines.length, {
-      message: 'Each item once; use the quantity',
-    }),
+    .refine(
+      (lines) =>
+        new Set(lines.map((l) => `${l.itemId}/${l.variantId ?? ''}`)).size === lines.length,
+      { message: 'Each item (and size) once; use the quantity' },
+    ),
   /** Note to the shop, e.g. "Ring the bell twice". */
   note: z.string().trim().max(ORDER_LIMITS.NOTE_MAX).nullish(),
-  /** Only when the account has no phone number: the shop calls this number. */
-  contactPhone: phoneSchema.nullish(),
   /** The total the cart showed; if the server's total differs the answer is PRICE_CHANGED. */
   expectedTotal: z.number().int().nonnegative().nullish(),
 });
@@ -88,7 +96,11 @@ export type PlaceOrderInput = z.input<typeof placeOrderSchema>;
 
 export const orderLineSchema = z.object({
   itemId: z.string().nullable(),
+  /** The size ordered (null for items without sizes, or a size deleted since). */
+  variantId: z.string().nullable(),
   name: z.string(),
+  /** The size's label when ordered, e.g. "2 kg"; show it after the name. */
+  variantLabel: z.string().nullable(),
   /** Price per unit when ordered (the offer price if there was one). */
   price: z.number().int(),
   quantity: z.number().int(),
@@ -207,8 +219,12 @@ export type ShopOrder = z.infer<typeof shopOrderSchema>;
 
 export const shopOrderQuerySchema = z
   .object({
-    /** active = placed, accepted, preparing or out for delivery. */
-    status: z.enum(['all', 'active', ...Object.values(OrderStatus)]).default('all'),
+    /**
+     * active = placed, accepted, preparing or out for delivery; in_progress =
+     * active without placed (accepted, preparing, out for delivery), the
+     * board's "In progress" tab, paged by the server.
+     */
+    status: z.enum(['all', 'active', 'in_progress', ...Object.values(OrderStatus)]).default('all'),
     /** Inclusive dates, YYYY-MM-DD (India time). */
     from: z.iso.date().optional(),
     to: z.iso.date().optional(),

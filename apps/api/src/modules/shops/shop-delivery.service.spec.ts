@@ -23,10 +23,8 @@ const settings = {
 
 describe('ShopDeliveryService: settings only after buying the Delivery add-on', () => {
   let shop: Record<string, unknown>;
-  let deliveryAddonAllowed: boolean;
   const prisma = {
     shop: { findUniqueOrThrow: jest.fn(() => Promise.resolve(shop)), update: jest.fn() },
-    plan: { findUnique: jest.fn(() => Promise.resolve({ deliveryAddonAllowed })) },
   };
   const service = new ShopDeliveryService(prisma as unknown as PrismaService);
   const error = (p: Promise<unknown>) =>
@@ -49,7 +47,6 @@ describe('ShopDeliveryService: settings only after buying the Delivery add-on', 
   beforeEach(() => {
     jest.clearAllMocks();
     shop = base();
-    deliveryAddonAllowed = true;
   });
 
   it('refuses the settings without an active add-on (the app shows "Buy the add-on")', async () => {
@@ -60,12 +57,6 @@ describe('ShopDeliveryService: settings only after buying the Delivery add-on', 
     shop = base({ deliveryAddonUntil: new Date(Date.now() - day) });
     await expect(error(service.update('s1', settings))).resolves.toMatchObject({
       code: ErrorCode.DELIVERY_ADDON_REQUIRED,
-    });
-    shop = base({ planCode: 'basic' });
-    deliveryAddonAllowed = false;
-    await expect(error(service.update('s1', settings))).resolves.toEqual({
-      code: ErrorCode.DELIVERY_ADDON_REQUIRED,
-      details: { availableOnPlan: false },
     });
     expect(prisma.shop.update).not.toHaveBeenCalled();
   });

@@ -20,6 +20,7 @@ export interface NotifyInput {
   shopId?: string | null;
   offerId?: string | null;
   orderId?: string | null;
+  appointmentId?: string | null;
 }
 
 /**
@@ -50,6 +51,7 @@ export class NotifierService {
           shopId: n.shopId ?? null,
           offerId: n.offerId ?? null,
           orderId: n.orderId ?? null,
+          appointmentId: n.appointmentId ?? null,
         })),
       });
       if (options.push !== false) await this.push(items);
@@ -59,7 +61,9 @@ export class NotifierService {
   }
 
   /** Push only (the bell rows already exist), grouped by identical message. */
-  async push(items: Omit<NotifyInput, 'shopId' | 'offerId' | 'orderId'>[]): Promise<void> {
+  async push(
+    items: Omit<NotifyInput, 'shopId' | 'offerId' | 'orderId' | 'appointmentId'>[],
+  ): Promise<void> {
     const groups = new Map<string, PushJobData>();
     for (const n of items) {
       const key = JSON.stringify([n.type, n.title, n.body, n.link ?? null]);

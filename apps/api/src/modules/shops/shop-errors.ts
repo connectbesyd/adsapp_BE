@@ -23,11 +23,3 @@ export const categoryInvalid = () =>
     HttpStatus.UNPROCESSABLE_ENTITY,
     { field: 'categoryId' },
   );
-
-export const outsideServiceArea = () =>
-  new AppError(
-    ErrorCode.OUTSIDE_SERVICE_AREA,
-    "Adsapp isn't available at this location yet. Check the pin on the map.",
-    HttpStatus.UNPROCESSABLE_ENTITY,
-    { field: 'location' },
-  );

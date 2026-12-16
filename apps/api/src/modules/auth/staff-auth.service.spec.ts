@@ -84,6 +84,7 @@ describe('StaffAuthService (S-18)', () => {
     expect(rateLimit.consumePerIp).toHaveBeenCalledWith('staff-login', client.ip, {
       limit: 30,
       windowSeconds: 600,
+      perNetwork: true,
     });
     expect(prisma.shopStaff.findUnique).toHaveBeenCalledWith(
       expect.objectContaining({ where: { loginId: LOGIN_ID } }),

@@ -1,0 +1,169 @@
+// Appointments: the token system of packages that include Appointments
+// (U-35 – U-37, S-21 – S-23). Rules in packages/shared/src/appointments.ts.
+
+enum AppointmentWindowMode {
+  days // the next N days, today included
+  month_end // until the last day of this month
+
+  @@map("appointment_window_mode")
+}
+
+enum AppointmentStatus {
+  pending // waiting for the shop (manual approval); holds its token
+  confirmed
+  rejected
+  cancelled
+  completed
+  no_show
+
+  @@map("appointment_status")
+}
+
+enum AppointmentSource {
+  online // the customer booked in the app
+  offline // a walk-in or phone booking the shop added
+
+  @@map("appointment_source")
+}
+
+enum AppointmentActor {
+  customer
+  shop
+  system
+
+  @@map("appointment_actor")
+}
+
+/// One row per shop, made the first time the settings are saved. The weekly
+/// sessions are per queue (AppointmentQueue.schedule).
+model AppointmentSettings {
+  shopId      String                @id @map("shop_id") @db.Uuid
+  enabled     Boolean               @default(false)
+  /// true = bookings are confirmed at once; false = the shop approves each.
+  autoApprove Boolean               @default(true) @map("auto_approve")
+  windowMode  AppointmentWindowMode @default(days) @map("window_mode")
+  daysAhead   Int                   @default(7) @map("days_ahead")
+  updatedAt   DateTime              @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
+
+  @@map("appointment_settings")
+}
+
+/// A queue inside a shop with its own sessions and token numbers: a doctor of
+/// a clinic ("Dr. Meera · ENT"), a salon chair, a car-wash bay. A shop with one
+/// queue works like a single counter. At most Package.maxAppointmentQueues
+/// (admin-set); the newest over the limit get `disabledAt` (no new bookings,
+/// tokens already given stay valid), like staff logins.
+model AppointmentQueue {
+  id         String    @id @default(uuid(7)) @db.Uuid
+  shopId     String    @map("shop_id") @db.Uuid
+  name       String
+  /// e.g. the doctor's specialty or qualification.
+  subtitle   String?
+  /// Sessions per weekday: { mon: [{ start: "09:00", end: "11:00", minutes: 6 }], … }
+  /// (appointmentScheduleSchema).
+  schedule   Json
+  sortOrder  Int       @default(0) @map("sort_order")
+  /// Switched off by the owner: hidden from customers, no new bookings.
+  active     Boolean   @default(true)
+  /// Over the package's queue limit (set by applyQueuePlanLimit only).
+  disabledAt DateTime? @map("disabled_at") @db.Timestamptz(3)
+  /// Deleted by the owner but it has past tokens: hidden everywhere, kept for history.
+  archivedAt DateTime? @map("archived_at") @db.Timestamptz(3)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt  DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  shop     Shop                    @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  sessions AppointmentSession[]
+  staff    AppointmentQueueStaff[]
+
+  @@index([shopId])
+  @@map("appointment_queues")
+}
+
+/// Staff who handle a queue (a doctor's own login). A staff login with no row
+/// here handles every queue of the shop (a receptionist).
+model AppointmentQueueStaff {
+  queueId String @map("queue_id") @db.Uuid
+  /// ShopStaff.id
+  staffId String @map("staff_id") @db.Uuid
+
+  queue AppointmentQueue @relation(fields: [queueId], references: [id], onDelete: Cascade)
+  staff ShopStaff        @relation(fields: [staffId], references: [id], onDelete: Cascade)
+
+  @@id([queueId, staffId])
+  @@index([staffId])
+  @@map("appointment_queue_staff")
+}
+
+/// One session of one queue on one day, saved from the queue's weekly schedule
+/// when the day's first token is given out (or a session is closed): from then
+/// on that day keeps these times and numbers, whatever the schedule says later.
+model AppointmentSession {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  shopId       String    @map("shop_id") @db.Uuid
+  queueId      String    @map("queue_id") @db.Uuid
+  /// India calendar day.
+  date         DateTime  @db.Date
+  startsAt     DateTime  @map("starts_at") @db.Timestamptz(3)
+  endsAt       DateTime  @map("ends_at") @db.Timestamptz(3)
+  minutes      Int
+  firstToken   Int       @map("first_token")
+  tokenCount   Int       @map("token_count")
+  closedAt     DateTime? @map("closed_at") @db.Timestamptz(3)
+  closedReason String?   @map("closed_reason")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  shop         Shop             @relation(fields: [shopId], references: [id], onDelete: Cascade)
+  queue        AppointmentQueue @relation(fields: [queueId], references: [id], onDelete: Cascade)
+  appointments Appointment[]
+
+  @@unique([queueId, startsAt])
+  @@index([shopId, date])
+  @@index([queueId, date])
+  @@map("appointment_sessions")
+}
+
+/// A token. Numbers are unique per session among bookings that hold one
+/// (partial index appointments_token_uniq: not cancelled or rejected), so a
+/// cancelled number is given out again.
+model Appointment {
+  id            String            @id @default(uuid(7)) @db.Uuid
+  shopId        String            @map("shop_id") @db.Uuid
+  sessionId     String            @map("session_id") @db.Uuid
+  /// The customer's account; null for walk-ins the shop added.
+  userId        String?           @map("user_id") @db.Uuid
+  tokenNumber   Int               @map("token_number")
+  /// A walk-in past the session's limit: shown as E1, E2 …
+  isExtra       Boolean           @default(false) @map("is_extra")
+  /// The planned time; customers only ever see the window around it.
+  expectedAt    DateTime          @map("expected_at") @db.Timestamptz(3)
+  /// Who is coming (may differ from the account holder).
+  customerName  String            @map("customer_name")
+  customerPhone String?           @map("customer_phone")
+  source        AppointmentSource
+  status        AppointmentStatus
+  cancelledBy   AppointmentActor? @map("cancelled_by")
+  /// Why it was rejected or cancelled (shown to the customer).
+  statusReason  String?           @map("status_reason")
+  createdById   String?           @map("created_by_id") @db.Uuid
+  /// Who approved, rejected or marked it last.
+  decidedById   String?           @map("decided_by_id") @db.Uuid
+  decidedAt     DateTime?         @map("decided_at") @db.Timestamptz(3)
+  /// The 7 AM alert on the day was sent.
+  dayAlertAt    DateTime?         @map("day_alert_at") @db.Timestamptz(3)
+  createdAt     DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  shop          Shop               @relation(fields: [shopId], references: [id])
+  session       AppointmentSession @relation(fields: [sessionId], references: [id])
+  user          User?              @relation(fields: [userId], references: [id])
+  notifications Notification[]
+
+  @@index([shopId, expectedAt])
+  @@index([userId, expectedAt])
+  @@index([status, expectedAt])
+  @@index([sessionId])
+  @@map("appointments")
+}

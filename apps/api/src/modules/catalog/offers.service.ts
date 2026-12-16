@@ -2,13 +2,16 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import {
   type couponInputSchema,
   ErrorCode,
+  ITEM_LIMITS,
   OFFER_PHOTOS,
   type offerInputSchema,
   type OwnerOffer,
+  type OwnerOfferList,
   ShopMediaKind,
 } from '@adsapp/shared';
 import type { z } from 'zod';
 import { AppError } from '../../common/errors/app-error';
+import { SettingsService } from '../../common/settings/settings.service';
 import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { NotifierService } from '../notifications/notifier.service';
@@ -19,6 +22,8 @@ import { PlanLimitService } from './plan-limit.service';
 type OfferInput = z.output<typeof offerInputSchema>;
 type CouponInput = z.output<typeof couponInputSchema>;
 type Tx = Prisma.TransactionClient;
+
+const DAY_MS = 86_400_000;
 
 const notFound = () => new AppError(ErrorCode.NOT_FOUND, 'Offer not found.', HttpStatus.NOT_FOUND);
 const stateInvalid = (status: string, message: string) =>
@@ -31,6 +36,20 @@ const photoRequired = () =>
     `Add at least ${OFFER_PHOTOS.MIN} photo to the offer (up to ${OFFER_PHOTOS.MAX}).`,
     HttpStatus.UNPROCESSABLE_ENTITY,
     { field: 'images' },
+  );
+const couponRequired = () =>
+  new AppError(
+    ErrorCode.COUPON_REQUIRED,
+    'Set how many coupons to give before publishing this coupon.',
+    HttpStatus.UNPROCESSABLE_ENTITY,
+    { field: 'coupon' },
+  );
+const kindChanged = () =>
+  new AppError(
+    ErrorCode.VALIDATION_FAILED,
+    "An offer can't become a coupon-only post, or the other way round.",
+    HttpStatus.BAD_REQUEST,
+    { issues: [{ path: 'kind', message: "The kind can't change" }] },
   );
 const couponRemoved = () =>
   new AppError(
@@ -50,6 +69,10 @@ const couponRemoved = () =>
  * Every offer has 1 to 3 photos (S-08): create, every edit and publishing
  * refuse an offer without one (OFFER_IMAGE_REQUIRED). Photos can always
  * change, even once the coupon is locked.
+ * A coupon-only post (`kind = coupon`, decided 10 Dec 2026) has no photos,
+ * needs a package with coupons, takes a coupon slot and never an offer slot,
+ * and is published only with its coupon on (COUPON_REQUIRED). Its kind never
+ * changes.
  */
 @Injectable()
 export class OffersService {
@@ -58,15 +81,44 @@ export class OffersService {
     private readonly limits: PlanLimitService,
     private readonly media: ShopMediaService,
     private readonly notifier: NotifierService,
+    private readonly settings: SettingsService,
   ) {}
 
-  async list(shopId: string): Promise<OwnerOffer[]> {
+  /**
+   * One page (ITEM_LIMITS.PAGE_SIZE): drafts, live, scheduled and paused
+   * offers first, then ended and removed ones (also those past their end
+   * date); newest first inside each (audit LIM-15: never every offer ever made).
+   */
+  async list(shopId: string, page = 1): Promise<OwnerOfferList> {
+    const size = ITEM_LIMITS.PAGE_SIZE;
+    const ids = await this.prisma.$queryRaw<{ id: string }[]>`
+      SELECT id FROM offers WHERE shop_id = ${shopId}::uuid AND purged_at IS NULL
+      ORDER BY (status IN ('ended', 'removed') OR valid_to <= now()), created_at DESC, id
+      LIMIT ${size + 1} OFFSET ${(page - 1) * size}`;
+    const pageIds = ids.slice(0, size).map((r) => r.id);
     const rows = await this.prisma.offer.findMany({
-      where: { shopId },
-      orderBy: { createdAt: 'desc' },
+      where: { id: { in: pageIds } },
       include: ownerOfferInclude,
     });
-    return rows.map((r) => this.view(r));
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    const { offerPurgeDays } = await this.settings.get();
+    return {
+      offers: pageIds.flatMap((id) => {
+        const row = byId.get(id);
+        return row ? [toOwnerOffer(row, (k) => this.media.url(k), offerPurgeDays)] : [];
+      }),
+      page,
+      hasMore: ids.length > size,
+    };
+  }
+
+  /**
+   * One offer of this shop, for the edit screen (so it never pages through
+   * the whole list to find it). A purged post is NOT_FOUND, like every owner
+   * action on it.
+   */
+  async get(shopId: string, id: string): Promise<OwnerOffer> {
+    return this.view(await this.load(this.prisma, shopId, id));
   }
 
   /**
@@ -74,15 +126,18 @@ export class OffersService {
    * none of the plan's live-offer slots: the limit is checked on publish.
    */
   async create(shopId: string, input: OfferInput): Promise<OwnerOffer> {
-    this.assertPhotos(shopId, input.images);
+    await this.assertPhotos(shopId, input);
+    await this.assertLength(input);
     const row = await this.prisma.$transaction(async (tx) => {
-      await this.limits.assertOffersAllowed(tx, shopId);
+      if (input.kind === 'coupon') await this.limits.assertCouponsAllowed(tx, shopId);
+      else await this.limits.assertOffersAllowed(tx, shopId);
       // Linking items is optional, and only for shops that take orders.
       if (input.itemIds.length > 0) await this.limits.assertItemsAllowed(tx, shopId);
       await assertShopItems(tx, shopId, input.itemIds);
       return tx.offer.create({
         data: {
           shopId,
+          kind: input.kind,
           ...offerFields(input),
           items: { create: input.itemIds.map((itemId) => ({ itemId })) },
         },
@@ -93,12 +148,19 @@ export class OffersService {
   }
 
   async replace(shopId: string, id: string, input: OfferInput): Promise<OwnerOffer> {
-    this.assertPhotos(shopId, input.images);
+    await this.assertPhotos(shopId, input);
     const row = await this.prisma.$transaction(async (tx) => {
       await lockCoupon(tx, shopId, id);
       const current = await this.load(tx, shopId, id);
+      if (current.kind !== input.kind) throw kindChanged();
       if (current.status === 'ended' || current.status === 'removed') {
         throw stateInvalid(current.status, 'This offer has ended and can no longer be edited.');
+      }
+      if (
+        current.validFrom.getTime() !== input.validFrom.getTime() ||
+        current.validTo.getTime() !== input.validTo.getTime()
+      ) {
+        await this.assertLength(input);
       }
       if (current.coupon?.lockedAt && termsChanged(current, input)) {
         throw locked(
@@ -128,9 +190,10 @@ export class OffersService {
   }
 
   /**
-   * draft or paused → active, if the plan has a live-offer slot free
-   * (Plan.maxOffers: Basic 20, Premium 80). The first publish sets
-   * publishedAt, and followers are notified once (S-10) when the offer starts.
+   * draft or paused → active, if the package has a live-offer slot free
+   * (Package.maxOffers, admin-set per package). A coupon-only post needs its
+   * coupon on and a coupon slot instead. The first publish sets publishedAt,
+   * and followers are notified once (S-10) when the offer starts.
    */
   async publish(shopId: string, id: string): Promise<OwnerOffer> {
     const row = await this.prisma.$transaction(async (tx) => {
@@ -141,10 +204,16 @@ export class OffersService {
       if (offer.validTo <= new Date()) {
         throw stateInvalid(offer.status, 'This offer has already ended. Change its dates first.');
       }
-      // Drafts saved before photos were required may have none.
-      if ((offer.images ?? []).length === 0) throw photoRequired();
-      await this.limits.assertCanAdd(tx, shopId, 'offer');
       const coupon = offer.coupon;
+      if (offer.kind === 'coupon') {
+        if (!coupon?.isActive || coupon.removedAt || coupon.expiresAt <= new Date()) {
+          throw couponRequired();
+        }
+      } else {
+        // Drafts saved before photos were required may have none.
+        if ((offer.images ?? []).length === 0) throw photoRequired();
+        await this.limits.assertCanAdd(tx, shopId, 'offer');
+      }
       if (coupon?.isActive && coupon.expiresAt > new Date()) {
         await this.limits.assertCanAdd(tx, shopId, 'coupon', { excludeId: coupon.id });
       }
@@ -261,20 +330,48 @@ export class OffersService {
     );
   }
 
-  /** 1 to 3 photos, each uploaded for this shop's offers (kind `poster`). */
-  private assertPhotos(shopId: string, images: string[]): void {
-    if (images.length < OFFER_PHOTOS.MIN) throw photoRequired();
-    for (const key of images) this.media.assertKey(shopId, ShopMediaKind.POSTER, key, 'images');
+  /**
+   * An offer: 1 to 3 photos, each uploaded for this shop's offers (kind
+   * `poster`). A coupon-only post: none (the input schema refuses photos).
+   */
+  private async assertPhotos(shopId: string, input: OfferInput): Promise<void> {
+    if (input.kind === 'coupon') return;
+    if (input.images.length < OFFER_PHOTOS.MIN) throw photoRequired();
+    await this.media.assertKeys(shopId, ShopMediaKind.POSTER, input.images, 'images');
   }
 
+  /**
+   * A post runs at most the `offerMaxDays` setting (default 90) from its start
+   * (decided 14 Dec 2026). Checked when the dates are set or changed, so older
+   * posts keep their dates until edited.
+   */
+  private async assertLength(input: OfferInput): Promise<void> {
+    const { offerMaxDays } = await this.settings.get();
+    if (input.validTo.getTime() - input.validFrom.getTime() <= offerMaxDays * DAY_MS) return;
+    throw new AppError(
+      ErrorCode.VALIDATION_FAILED,
+      `A post can run for at most ${offerMaxDays} days. Choose an earlier end date.`,
+      HttpStatus.BAD_REQUEST,
+      {
+        issues: [{ path: 'validTo', message: `At most ${offerMaxDays} days after the start` }],
+        maxDays: offerMaxDays,
+      },
+    );
+  }
+
+  /** A post the cleanup job already deleted (`purgedAt`) is not found: only Insights keeps it. */
   private async load(db: Tx | PrismaService, shopId: string, id: string): Promise<OwnerOfferRow> {
-    const offer = await db.offer.findFirst({ where: { id, shopId }, include: ownerOfferInclude });
+    const offer = await db.offer.findFirst({
+      where: { id, shopId, purgedAt: null },
+      include: ownerOfferInclude,
+    });
     if (!offer) throw notFound();
     return offer;
   }
 
-  private view(row: OwnerOfferRow): OwnerOffer {
-    return toOwnerOffer(row, (k) => this.media.url(k));
+  private async view(row: OwnerOfferRow): Promise<OwnerOffer> {
+    const { offerPurgeDays } = await this.settings.get();
+    return toOwnerOffer(row, (k) => this.media.url(k), offerPurgeDays);
   }
 }
 
@@ -282,6 +379,7 @@ function offerFields(i: OfferInput) {
   const usesValue = i.discountType === 'percent' || i.discountType === 'flat';
   const usesQty = i.discountType === 'buy_x_get_y';
   return {
+    couponDesign: i.couponDesign,
     title: i.title,
     images: i.images,
     discountType: i.discountType,

@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { ShopStatus } from './enums';
-import { IMAGE_CONTENT_TYPES, mediaKeySchema, mediaSchema, SHOP_LIMITS } from './shops';
+import { ShopStatus } from './enums.js';
+import { IMAGE_CONTENT_TYPES, mediaKeySchema, mediaSchema, SHOP_LIMITS } from './shops.js';
 
 /**
  * Reports (U-20a, U-33), the moderation queues (A-11 shops, A-11b events) and
@@ -24,6 +24,12 @@ export const ReportReason = {
   MISLEADING: 'misleading',
   /** Events: wrong place or date. */
   WRONG_PLACE_OR_DATE: 'wrong_place_or_date',
+  /** Videos (U-27): someone else's video reposted without permission. */
+  NOT_MY_VIDEO: 'not_my_video',
+  /** Videos: copyright. */
+  COPYRIGHT: 'copyright',
+  /** Reel requests (CR-14): unsafe or illegal work. */
+  UNSAFE_WORK: 'unsafe_work',
   /** Needs a note. */
   OTHER: 'other',
 } as const;
@@ -36,11 +42,17 @@ export const ReportTargetType = {
   ITEM: 'item',
   /** A local event (U-33); it has no shop. */
   EVENT: 'event',
+  /** A video or reel (U-27); no shop, grouped by video (A-11a). */
+  VIDEO: 'video',
+  /** A shop's reel request (CR-14); creators only, carries the shop (A-11). */
+  REEL_REQUEST: 'reel_request',
 } as const;
 export type ReportTargetType = (typeof ReportTargetType)[keyof typeof ReportTargetType];
 
 /** The reasons each kind of report offers (U-20a for shop content, U-33 for events). */
-export const REPORT_REASONS: Readonly<Record<'shop' | 'event', readonly ReportReason[]>> = {
+export const REPORT_REASONS: Readonly<
+  Record<'shop' | 'event' | 'video' | 'reel_request', readonly ReportReason[]>
+> = {
   shop: [
     'fake_shop',
     'wrong_location',
@@ -51,10 +63,14 @@ export const REPORT_REASONS: Readonly<Record<'shop' | 'event', readonly ReportRe
     'other',
   ],
   event: ['offensive', 'misleading', 'spam', 'wrong_place_or_date', 'other'],
+  video: ['offensive', 'spam', 'wrong_location', 'not_my_video', 'copyright', 'other'],
+  reel_request: ['misleading', 'spam', 'unsafe_work', 'other'],
 };
 
 export function reasonFits(target: ReportTargetType, reason: ReportReason): boolean {
-  return REPORT_REASONS[target === 'event' ? 'event' : 'shop'].includes(reason);
+  const group =
+    target === 'event' || target === 'video' || target === 'reel_request' ? target : 'shop';
+  return REPORT_REASONS[group].includes(reason);
 }
 
 export const REPORT_RULES = {

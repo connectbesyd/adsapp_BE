@@ -4,6 +4,7 @@ import type { RateLimitService } from '../../common/rate-limit/rate-limit.servic
 import type { PrismaService } from '../../infra/prisma/prisma.service';
 import { argOf } from '../../testing/mock-args';
 import type { GoogleIdentityService } from './google/google-identity.service';
+import type { OtpSendGate } from './otp/otp-send-gate.service';
 import type { OtpService } from './otp/otp.service';
 import type { TokenService } from './tokens/token.service';
 import { UserAuthService } from './user-auth.service';
@@ -25,7 +26,12 @@ describe('UserAuthService (U-11)', () => {
     update: jest.fn(),
     create: jest.fn(),
   };
-  const otp = { send: jest.fn(), verify: jest.fn() };
+  const otp = {
+    send: jest.fn(),
+    sendDecoy: jest.fn(),
+    verify: jest.fn(),
+    assertCanSend: jest.fn(),
+  };
   const tokens = {
     issue: jest.fn().mockResolvedValue({
       accessToken: 'at',
@@ -35,7 +41,15 @@ describe('UserAuthService (U-11)', () => {
       userId: 'u1',
     }),
   };
-  const rateLimit = { consumePerIp: jest.fn() };
+  /** Runs the attempt like limitFailuresPerIp; counts calls only. */
+  const rateLimit = {
+    consumePerIp: jest.fn(),
+    limitFailuresPerIp: jest.fn(
+      (_action: string, _ip: string | null, _rule: unknown, attempt: () => Promise<unknown>) =>
+        attempt(),
+    ),
+  };
+  const sendGate = { pass: jest.fn() };
   const google = { verify: jest.fn() };
   let service: UserAuthService;
   const errorCode = (promise: Promise<unknown>) => promise.catch((e: AppError) => e.code);
@@ -68,18 +82,19 @@ describe('UserAuthService (U-11)', () => {
       tokens as unknown as TokenService,
       rateLimit as unknown as RateLimitService,
       google as unknown as GoogleIdentityService,
+      sendGate as unknown as OtpSendGate,
     );
   });
 
   describe('OTP login', () => {
     it('creates the account at the first login with the contact verified and consent recorded', async () => {
       const outcome = await service.verifyOtp(
-        { channel: 'sms', phone: '+919000000001' },
+        { channel: 'whatsapp', phone: '+919000000001' },
         '123456',
         client,
       );
       expect(otp.verify).toHaveBeenCalledWith(
-        { purpose: 'login', channel: 'sms', to: '+919000000001' },
+        { purpose: 'login', channel: 'whatsapp', to: '+919000000001' },
         '123456',
       );
       const { data } = argOf<{ data: Row }>(user.create);
@@ -91,18 +106,72 @@ describe('UserAuthService (U-11)', () => {
     it('refuses admins and blocked accounts', async () => {
       byPhone = account({ role: 'support' });
       await expect(
-        errorCode(service.verifyOtp({ channel: 'sms', phone: '+919000000001' }, '1', client)),
+        errorCode(service.verifyOtp({ channel: 'whatsapp', phone: '+919000000001' }, '1', client)),
       ).resolves.toBe(ErrorCode.ADMIN_LOGIN_REQUIRED);
       byPhone = account({ status: 'blocked' });
       await expect(
-        errorCode(service.verifyOtp({ channel: 'sms', phone: '+919000000001' }, '1', client)),
+        errorCode(service.verifyOtp({ channel: 'whatsapp', phone: '+919000000001' }, '1', client)),
       ).resolves.toBe(ErrorCode.ACCOUNT_BLOCKED);
       expect(tokens.issue).not.toHaveBeenCalled();
     });
 
+    it('answers an admin\'s phone or email with "code sent" but sends no code (S1)', async () => {
+      byEmail = account({ role: 'manager', email: 'boss@adsapp.in' });
+      await service.sendOtp({ channel: 'email', email: 'boss@adsapp.in' }, client);
+      expect(otp.sendDecoy).toHaveBeenCalledWith({
+        purpose: 'login',
+        channel: 'email',
+        to: 'boss@adsapp.in',
+      });
+      byPhone = account({ role: 'super_admin', phone: '+919000000003' });
+      await service.sendOtp({ channel: 'whatsapp', phone: '+919000000003' }, client);
+      expect(otp.sendDecoy).toHaveBeenCalledTimes(2);
+      expect(otp.send).not.toHaveBeenCalled();
+    });
+
+    it('sends a real code to everyone else, known or new', async () => {
+      byPhone = account({ role: 'owner', phone: '+919000000004' });
+      await service.sendOtp({ channel: 'whatsapp', phone: '+919000000004' }, client);
+      byEmail = null;
+      await service.sendOtp({ channel: 'email', email: 'new@gmail.com' }, client);
+      expect(otp.send).toHaveBeenCalledTimes(2);
+      expect(otp.sendDecoy).not.toHaveBeenCalled();
+    });
+
+    it("checks the contact's own limits before the IP's, so a tap during the wait isn't counted", async () => {
+      const order: string[] = [];
+      otp.assertCanSend.mockImplementationOnce(() => order.push('contact'));
+      sendGate.pass.mockImplementationOnce(() => order.push('ip'));
+      await service.sendOtp({ channel: 'whatsapp', phone: '+919000000005' }, client, 'tok');
+      expect(order).toEqual(['contact', 'ip']);
+      expect(otp.assertCanSend).toHaveBeenCalledWith({
+        purpose: 'login',
+        channel: 'whatsapp',
+        to: '+919000000005',
+      });
+      expect(sendGate.pass).toHaveBeenCalledWith(client, 'tok');
+
+      otp.assertCanSend.mockRejectedValueOnce(new Error('wait 30 seconds'));
+      await expect(
+        service.sendOtp({ channel: 'whatsapp', phone: '+919000000005' }, client),
+      ).rejects.toThrow('wait 30 seconds');
+      expect(sendGate.pass).toHaveBeenCalledTimes(1); // the refused tap never reached the IP limit
+    });
+
+    it('counts only wrong codes against the IP', async () => {
+      await service.verifyOtp({ channel: 'whatsapp', phone: '+919000000001' }, '123456', client);
+      expect(rateLimit.limitFailuresPerIp).toHaveBeenCalledWith(
+        'otp-verify',
+        client.ip,
+        expect.objectContaining({ limit: 60, perNetwork: true }),
+        expect.any(Function),
+      );
+      expect(rateLimit.consumePerIp).not.toHaveBeenCalled();
+    });
+
     it('records consent at the first login of an account created by a shop owner (staff)', async () => {
       byPhone = account({ role: 'staff', phone: '+919000000002', consentAt: null });
-      await service.verifyOtp({ channel: 'sms', phone: '+919000000002' }, '123456', client);
+      await service.verifyOtp({ channel: 'whatsapp', phone: '+919000000002' }, '123456', client);
       const { data } = argOf<{ data: Row }>(user.update);
       expect(data.consentAt).toBeInstanceOf(Date);
       expect(data.phoneVerifiedAt).toBeInstanceOf(Date);

@@ -1,0 +1,65 @@
+# Reverse proxy on the app Droplet (PRD §13.2 steps 7–8): Cloudflare → Caddy → containers.
+# Used by production (compose.app.yml) and staging (compose.yml); the domains
+# come from WEB_DOMAIN, API_DOMAIN and ADMIN_DOMAIN in the compose .env file.
+#
+# Client IP (audit NV1). Only Cloudflare's addresses are trusted as proxies;
+# for them Caddy takes the visitor's IP from CF-Connecting-IP. Every upstream
+# gets exactly that one IP in X-Forwarded-For, so the API runs with
+# TRUST_PROXY=1 (it trusts Caddy only). Anyone reaching the server directly
+# (the firewall should stop that) is seen as their own address and can't
+# pretend to be someone else.
+#
+# Cloudflare's ranges change rarely: compare with https://www.cloudflare.com/ips/
+# before each launch and every few months (last copied 6 Dec 2026).
+{
+	servers {
+		trusted_proxies static 173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32
+		client_ip_headers CF-Connecting-IP
+	}
+}
+
+# Cloudflare SSL mode "Full (strict)" with a Cloudflare origin certificate
+# (SSL/TLS → Origin Server → Create certificate), saved on the Droplet as
+# certs/origin.pem and certs/origin.key next to the compose file.
+(origin) {
+	tls /certs/origin.pem /certs/origin.key
+	encode zstd gzip
+	header -Server
+	log
+}
+
+{$API_DOMAIN} {
+	import origin
+	# Files never pass through the API (pre-signed uploads), so bodies stay small.
+	request_body {
+		max_size 1MB
+	}
+	# Every API container (compose `replicas`), found through Docker's DNS and
+	# refreshed often, so a scaled or restarted container joins at once. A
+	# request to a container that fails is tried on another one.
+	reverse_proxy {
+		dynamic a api 4000 {
+			refresh 5s
+		}
+		lb_policy least_conn
+		lb_try_duration 5s
+		fail_duration 30s
+		header_up X-Forwarded-For {client_ip}
+	}
+}
+
+# The two Next.js apps (frontend repo). Until their containers run, these
+# domains answer 502.
+{$WEB_DOMAIN} {
+	import origin
+	reverse_proxy web:3000 {
+		header_up X-Forwarded-For {client_ip}
+	}
+}
+
+{$ADMIN_DOMAIN} {
+	import origin
+	reverse_proxy admin:3000 {
+		header_up X-Forwarded-For {client_ip}
+	}
+}

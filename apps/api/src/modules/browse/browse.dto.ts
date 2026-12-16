@@ -8,6 +8,8 @@ import {
   feedPageSchema,
   feedQuerySchema,
   offerPageSchema,
+  publicItemPageQuerySchema,
+  publicItemPageSchema,
   publicShopSchema,
   shopPageSchema,
 } from '@adsapp/shared';
@@ -27,3 +29,5 @@ export class PublicShopDto extends createZodDto(publicShopSchema) {}
 export class OfferPageDto extends createZodDto(offerPageSchema) {}
 export class EventFeedPageDto extends createZodDto(eventFeedPageSchema) {}
 export class EventPageDto extends createZodDto(eventPageSchema) {}
+export class PublicItemPageQueryDto extends createZodDto(publicItemPageQuerySchema) {}
+export class PublicItemPageDto extends createZodDto(publicItemPageSchema) {}

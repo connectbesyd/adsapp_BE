@@ -1,7 +1,8 @@
 import { ErrorCode } from '@adsapp/shared';
 import type { AppError } from '../../common/errors/app-error';
+import type { SettingsService } from '../../common/settings/settings.service';
 import type { PrismaService } from '../../infra/prisma/prisma.service';
-import { offerState } from './catalog.mapper';
+import { offerDeletesAt, offerState } from './catalog.mapper';
 import { OffersService } from './offers.service';
 import type { PlanLimitService } from './plan-limit.service';
 import type { ShopMediaService } from '../shops/shop-media.service';
@@ -11,6 +12,8 @@ const day = 86_400_000;
 const now = Date.now();
 const photo = 'shops/s1/poster/0195a1b2-0000-7000-8000-0000000000aa.jpg';
 const input = {
+  kind: 'offer' as 'offer' | 'coupon',
+  couponDesign: 'classic' as 'classic' | 'festive' | 'paper' | 'gold' | 'neon',
   title: 'Diwali sale',
   images: [photo],
   discountType: 'percent' as const,
@@ -37,13 +40,25 @@ describe('OffersService (S-08, S-09)', () => {
     $queryRaw: jest.fn(),
   };
   const prisma = { ...db, $transaction: jest.fn((fn: (tx: typeof db) => unknown) => fn(db)) };
-  const limits = { assertCanAdd: jest.fn(), assertOffersAllowed: jest.fn() };
+  const limits = {
+    assertCanAdd: jest.fn(),
+    assertOffersAllowed: jest.fn(),
+    assertCouponsAllowed: jest.fn(),
+  };
   const notifier = { announceOffer: jest.fn() };
+  let offerMaxDays = 90;
+  const settings = {
+    get: jest.fn(() => Promise.resolve({ offerMaxDays, offerPurgeDays: 7 })),
+  } as unknown as SettingsService;
   const service = new OffersService(
     prisma as unknown as PrismaService,
     limits as unknown as PlanLimitService,
-    { url: (k: string) => k, assertKey: jest.fn() } as unknown as ShopMediaService,
+    {
+      url: (k: string) => ({ key: k, url: k, sizes: { sm: k, md: k, lg: k } }),
+      assertKeys: jest.fn(),
+    } as unknown as ShopMediaService,
     notifier as unknown as NotifierService,
+    settings,
   );
   const errorCode = (p: Promise<unknown>) => p.catch((e: AppError) => e.code);
   const row = (extra: Record<string, unknown> = {}) => ({
@@ -77,6 +92,17 @@ describe('OffersService (S-08, S-09)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     offer = row();
+    offerMaxDays = 90;
+  });
+
+  it("reads one offer of the caller's shop, never a purged post or another shop's", async () => {
+    offer = row({ title: 'Onam sale' });
+    await expect(service.get('s1', 'o1')).resolves.toMatchObject({ id: 'o1', title: 'Onam sale' });
+    expect(db.offer.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'o1', shopId: 's1', purgedAt: null } }),
+    );
+    offer = null as unknown as Record<string, unknown>;
+    await expect(errorCode(service.get('s2', 'o1'))).resolves.toBe(ErrorCode.NOT_FOUND);
   });
 
   it('needs 1 to 3 photos on create and edit (S-08)', async () => {
@@ -96,19 +122,27 @@ describe('OffersService (S-08, S-09)', () => {
   });
 
   it('checks every photo was uploaded for this shop', async () => {
-    const assertKey = jest.fn((_s: string, _k: string, key: string) => {
-      if (key.includes('other-shop')) throw new Error('MEDIA_INVALID');
-    });
+    const assertKeys = jest.fn((_s: string, _k: string, keys: string[]) =>
+      keys.some((key) => key.includes('other-shop'))
+        ? Promise.reject(new Error('MEDIA_INVALID'))
+        : Promise.resolve(),
+    );
     const strict = new OffersService(
       prisma as unknown as PrismaService,
       limits as unknown as PlanLimitService,
-      { url: (k: string) => k, assertKey } as unknown as ShopMediaService,
+      { url: (k: string) => k, assertKeys } as unknown as ShopMediaService,
       notifier as unknown as NotifierService,
+      settings,
     );
     await expect(
       strict.create('s1', { ...input, images: [photo, 'shops/other-shop/poster/x.jpg'] }),
     ).rejects.toThrow('MEDIA_INVALID');
-    expect(assertKey).toHaveBeenCalledWith('s1', 'poster', photo, 'images');
+    expect(assertKeys).toHaveBeenCalledWith(
+      's1',
+      'poster',
+      [photo, 'shops/other-shop/poster/x.jpg'],
+      'images',
+    );
   });
 
   it("won't publish an old draft that has no photo", async () => {
@@ -122,7 +156,7 @@ describe('OffersService (S-08, S-09)', () => {
   it('shows the first photo as the cover, and the like count', async () => {
     db.offer.create.mockResolvedValue(row({ images: [photo, 'b.jpg'], likeCount: 4 }));
     const view = await service.create('s1', { ...input, images: [photo, 'b.jpg'] });
-    expect(view.poster).toEqual({ key: photo, url: photo });
+    expect(view.poster).toMatchObject({ key: photo, url: photo });
     expect(view.images.map((i) => i.key)).toEqual([photo, 'b.jpg']);
     expect(view.likeCount).toBe(4);
   });
@@ -251,6 +285,102 @@ describe('OffersService (S-08, S-09)', () => {
     await expect(errorCode(service.replace('s1', 'o1', input))).resolves.toBe(
       ErrorCode.OFFER_STATE_INVALID,
     );
+  });
+
+  describe('coupon-only posts (decided 10 Dec 2026)', () => {
+    const couponInput = { ...input, kind: 'coupon' as const, images: [] };
+
+    it('saves without photos and needs a package with coupons, not offers', async () => {
+      db.offer.create.mockResolvedValue(row({ kind: 'coupon', images: [] }));
+      const view = await service.create('s1', couponInput);
+      expect(view.kind).toBe('coupon');
+      expect(view.poster).toBeNull();
+      expect(limits.assertCouponsAllowed).toHaveBeenCalledWith(db, 's1');
+      expect(limits.assertOffersAllowed).not.toHaveBeenCalled();
+      const [created] = db.offer.create.mock.calls[0] as unknown as [
+        { data: { kind: string; images: string[] } },
+      ];
+      expect(created.data).toMatchObject({ kind: 'coupon', images: [] });
+    });
+
+    it('keeps the picked design, and it can change even after a claim (cosmetic)', async () => {
+      db.offer.create.mockResolvedValue(row({ kind: 'coupon', images: [], couponDesign: 'gold' }));
+      const view = await service.create('s1', { ...couponInput, couponDesign: 'gold' });
+      expect(view.couponDesign).toBe('gold');
+      const [created] = db.offer.create.mock.calls[0] as unknown as [
+        { data: { couponDesign: string } },
+      ];
+      expect(created.data.couponDesign).toBe('gold');
+
+      offer = row({ kind: 'coupon', images: [], status: 'active', coupon: coupon() });
+      await service.replace('s1', 'o1', { ...couponInput, couponDesign: 'neon' });
+      expect(db.offer.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ couponDesign: 'neon' }) as unknown,
+        }),
+      );
+    });
+
+    it("can't change kind on edit", async () => {
+      offer = row({ kind: 'coupon', images: [] });
+      await expect(errorCode(service.replace('s1', 'o1', input))).resolves.toBe(
+        ErrorCode.VALIDATION_FAILED,
+      );
+      expect(db.offer.update).not.toHaveBeenCalled();
+    });
+
+    it("isn't published without its coupon switched on (COUPON_REQUIRED)", async () => {
+      offer = row({ kind: 'coupon', images: [] });
+      await expect(errorCode(service.publish('s1', 'o1'))).resolves.toBe(ErrorCode.COUPON_REQUIRED);
+      offer = row({ kind: 'coupon', images: [], coupon: coupon({ isActive: false }) });
+      await expect(errorCode(service.publish('s1', 'o1'))).resolves.toBe(ErrorCode.COUPON_REQUIRED);
+      expect(db.offer.update).not.toHaveBeenCalled();
+    });
+
+    it('takes a coupon slot only, never an offer slot, and followers hear about it', async () => {
+      offer = row({ kind: 'coupon', images: [], coupon: coupon({ lockedAt: null }) });
+      await service.publish('s1', 'o1');
+      expect(limits.assertCanAdd).toHaveBeenCalledTimes(1);
+      expect(limits.assertCanAdd).toHaveBeenCalledWith(db, 's1', 'coupon', { excludeId: 'c1' });
+      expect(notifier.announceOffer).toHaveBeenCalledWith('o1', 'offer', input.validFrom);
+    });
+  });
+
+  it('a post runs at most offerMaxDays from its start; older dates stay until changed (14 Dec 2026)', async () => {
+    const long = { ...input, validTo: new Date(input.validFrom.getTime() + 91 * day) };
+    const err = await service.create('s1', long).catch((e: AppError) => e);
+    expect(err).toMatchObject({ code: ErrorCode.VALIDATION_FAILED, details: { maxDays: 90 } });
+    expect(db.offer.create).not.toHaveBeenCalled();
+    await expect(errorCode(service.replace('s1', 'o1', long))).resolves.toBe(
+      ErrorCode.VALIDATION_FAILED,
+    );
+    // An older post already that long can still be edited if its dates don't change.
+    offer = row({ validTo: long.validTo });
+    db.offer.update.mockResolvedValueOnce(offer);
+    await expect(
+      service.replace('s1', 'o1', { ...long, title: 'New title' }),
+    ).resolves.toBeTruthy();
+    // The admin setting decides.
+    offerMaxDays = 120;
+    db.offer.create.mockResolvedValue(row());
+    await expect(service.create('s1', long)).resolves.toBeTruthy();
+  });
+
+  it('a cleaned-up post is gone for the owner: only Insights keeps it', async () => {
+    await service.publish('s1', 'o1').catch(() => undefined);
+    expect(db.offer.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'o1', shopId: 's1', purgedAt: null } }),
+    );
+  });
+
+  it('tells the owner when an ended post is deleted: offerPurgeDays after it ended and was last changed', () => {
+    const updatedAt = new Date(now - 3 * day);
+    const live = { status: 'active', validTo: new Date(now + day), updatedAt };
+    expect(offerDeletesAt(live, 7, new Date(now))).toBeNull();
+    const expired = { ...live, validTo: new Date(now - day) };
+    expect(offerDeletesAt(expired, 7, new Date(now))).toEqual(new Date(now + 6 * day));
+    const ended = { ...live, status: 'ended' };
+    expect(offerDeletesAt(ended, 7, new Date(now))).toEqual(new Date(now + 4 * day));
   });
 
   it("can't touch another shop's offer", async () => {

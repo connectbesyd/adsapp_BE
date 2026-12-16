@@ -9,17 +9,18 @@ import {
 } from '@adsapp/shared';
 import type { z } from 'zod';
 import { AppError } from '../../common/errors/app-error';
-import { isUniqueViolation } from '../../common/errors/prisma-errors';
+import { isUniqueViolation, uniqueViolationIndex } from '../../common/errors/prisma-errors';
 import { RateLimitService } from '../../common/rate-limit/rate-limit.service';
 import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { OtpService, type OtpTarget } from '../auth/otp/otp.service';
 import { TokenService } from '../auth/tokens/token.service';
+import { CodeSignupsService } from '../coins/code-signups.service';
 import { anonymizeUser } from './account-deletion';
 
 type Contact = z.output<typeof contactSendSchema>;
 type Update = z.output<typeof updateProfileSchema>;
-type Channel = 'sms' | 'email';
+type Channel = 'whatsapp' | 'email';
 
 const profileSelect = {
   id: true,
@@ -35,10 +36,12 @@ const profileSelect = {
 } satisfies Prisma.UserSelect;
 
 /** Per-IP limit on contact-change and delete codes, on top of the OTP rules. */
-const SEND_LIMIT = { limit: 20, windowSeconds: 600 };
+const SEND_LIMIT = { limit: 20, windowSeconds: 600, perNetwork: true };
+/** One creator-code bonus per phone ever (CR-07); see CodeSignupsService.creditIfReady. */
+const PHONE_HASH_INDEX = 'code_signups_phone_hash_key';
 
 const inUse = (channel: Channel) =>
-  channel === 'sms'
+  channel === 'whatsapp'
     ? new AppError(
         ErrorCode.PHONE_IN_USE,
         'This number belongs to another Adsapp account.',
@@ -65,6 +68,7 @@ export class ProfileService {
     private readonly otp: OtpService,
     private readonly tokens: TokenService,
     private readonly rateLimit: RateLimitService,
+    private readonly codeSignups: CodeSignupsService,
   ) {}
 
   async get(userId: string): Promise<Profile> {
@@ -89,11 +93,15 @@ export class ProfileService {
 
   /** Step 1 of adding or changing a phone/email: checks it is free, then sends a code to it. */
   async sendContactCode(userId: string, contact: Contact, ip: string | null): Promise<OtpSent> {
-    await this.rateLimit.consumePerIp('contact-otp', ip, SEND_LIMIT);
     const otpTarget = target('contact_change', contact);
+    // The contact's own limits first (read-only), so a tap during the resend wait doesn't count.
+    await this.otp.assertCanSend(otpTarget);
+    await this.rateLimit.consumePerIp('contact-otp', ip, SEND_LIMIT);
     if ((await this.checkContact(this.prisma, userId, contact)) === 'admin') {
       // "Code sent" with no code, so this form can't be used to find admin accounts.
-      this.logger.warn(`Contact change tried with an admin ${contact.channel} (user ${userId})`);
+      this.logger.warn(
+        `Contact change tried with an admin ${contact.channel === 'email' ? 'email' : 'phone'} (user ${userId})`,
+      );
       return this.otp.sendDecoy(otpTarget);
     }
     return this.otp.send(otpTarget);
@@ -104,31 +112,55 @@ export class ProfileService {
     await this.otp.verify(target('contact_change', contact), code);
     const now = new Date();
     try {
-      const user = await this.prisma.$transaction(async (tx) => {
+      return await this.saveContact(userId, contact, now);
+    } catch (error) {
+      // Another account claimed the same phone's creator-code bonus at the
+      // same moment (audit N6). The phone itself is free: run again once, and
+      // creditIfReady now finds the hash taken and marks this sign-up refused.
+      if (uniqueViolationIndex(error) !== PHONE_HASH_INDEX) throw error;
+      return this.saveContact(userId, contact, now);
+    }
+  }
+
+  private async saveContact(userId: string, contact: Contact, now: Date): Promise<Profile> {
+    try {
+      const { user, bonus } = await this.prisma.$transaction(async (tx) => {
         // An admin contact can't get here (its code was never sent); refuse anyway.
         if ((await this.checkContact(tx, userId, contact)) === 'admin')
           throw inUse(contact.channel);
-        return tx.user.update({
+        const user = await tx.user.update({
           where: { id: userId },
           data:
-            contact.channel === 'sms'
+            contact.channel === 'whatsapp'
               ? { phone: contact.phone, phoneVerifiedAt: now }
               : { email: contact.email, emailVerifiedAt: now },
           select: profileSelect,
         });
+        // A creator code waiting for a phone pays out now (CR-07).
+        const bonus =
+          contact.channel === 'whatsapp'
+            ? await this.codeSignups.creditIfReady(tx, userId, now)
+            : null;
+        return { user, bonus };
       });
+      await this.codeSignups.afterPhoneVerified(userId, bonus);
       return toProfile(user);
     } catch (error) {
-      if (isUniqueViolation(error)) throw inUse(contact.channel);
+      // Only the users table's phone/email index means "in use"; anything
+      // else (e.g. the phone-hash race) goes to the caller unchanged.
+      const index = uniqueViolationIndex(error);
+      if (isUniqueViolation(error) && index !== PHONE_HASH_INDEX) throw inUse(contact.channel);
       throw error;
     }
   }
 
   /** Step 1 of deleting the account: a code to one of the user's own contacts. */
   async sendDeleteCode(userId: string, channel: Channel, ip: string | null): Promise<OtpSent> {
-    await this.rateLimit.consumePerIp('delete-otp', ip, SEND_LIMIT);
     const to = await this.deletableContact(userId, channel);
-    return this.otp.send({ purpose: 'account_delete', channel, to });
+    const otpTarget = { purpose: 'account_delete' as const, channel, to };
+    await this.otp.assertCanSend(otpTarget);
+    await this.rateLimit.consumePerIp('delete-otp', ip, SEND_LIMIT);
+    return this.otp.send(otpTarget);
   }
 
   /**
@@ -155,11 +187,11 @@ export class ProfileService {
       select: { phone: true, email: true, shop: { select: { id: true } } },
     });
     if (user.shop) throw ownerBlocked();
-    const to = channel === 'sms' ? user.phone : user.email;
+    const to = channel === 'whatsapp' ? user.phone : user.email;
     if (!to) {
       throw new AppError(
         ErrorCode.CONTACT_MISSING,
-        channel === 'sms' ? 'Your account has no phone number.' : 'Your account has no email.',
+        channel === 'whatsapp' ? 'Your account has no phone number.' : 'Your account has no email.',
         HttpStatus.BAD_REQUEST,
       );
     }
@@ -175,7 +207,8 @@ export class ProfileService {
     userId: string,
     contact: Contact,
   ): Promise<'free' | 'admin'> {
-    const where = contact.channel === 'sms' ? { phone: contact.phone } : { email: contact.email };
+    const where =
+      contact.channel === 'whatsapp' ? { phone: contact.phone } : { email: contact.email };
     const owner = await db.user.findUnique({ where, select: { id: true, role: true } });
     if (!owner || owner.id === userId) return 'free';
     if (isAdminRole(owner.role)) return 'admin';
@@ -184,8 +217,8 @@ export class ProfileService {
 }
 
 function target(purpose: 'contact_change', contact: Contact): OtpTarget {
-  return contact.channel === 'sms'
-    ? { purpose, channel: 'sms', to: contact.phone }
+  return contact.channel === 'whatsapp'
+    ? { purpose, channel: 'whatsapp', to: contact.phone }
     : { purpose, channel: 'email', to: contact.email };
 }
 

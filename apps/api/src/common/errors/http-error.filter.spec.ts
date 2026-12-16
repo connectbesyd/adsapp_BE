@@ -1,9 +1,15 @@
-import { BadRequestException, HttpStatus, NotFoundException } from '@nestjs/common';
+import {
+  type ArgumentsHost,
+  BadRequestException,
+  HttpStatus,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { ErrorCode } from '@adsapp/shared';
 import { ZodValidationException } from 'nestjs-zod';
 import { z } from 'zod';
 import { AppError, rateLimited } from './app-error';
-import { toErrorResponse } from './http-error.filter';
+import { HttpErrorFilter, toErrorResponse } from './http-error.filter';
 
 describe('toErrorResponse', () => {
   it('passes AppError code, message and details through', () => {
@@ -46,5 +52,43 @@ describe('toErrorResponse', () => {
       status: 500,
       body: { code: 'INTERNAL', message: 'Something went wrong. Please try again.' },
     });
+  });
+});
+
+describe('HttpErrorFilter logging (TEST-14)', () => {
+  const host = {
+    switchToHttp: () => ({
+      getRequest: () => ({ method: 'POST', originalUrl: '/shop/billing/subscribe' }),
+      getResponse: () => ({
+        headersSent: false,
+        setHeader: jest.fn(),
+        status: () => ({ json: jest.fn() }),
+      }),
+    }),
+  } as unknown as ArgumentsHost;
+  const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+  const error = jest.spyOn(Logger.prototype, 'error').mockImplementation();
+
+  beforeEach(() => jest.clearAllMocks());
+  afterAll(() => jest.restoreAllMocks());
+
+  it('an expected 503 (payments off, WhatsApp capped) is one warn line, no stack', () => {
+    new HttpErrorFilter().catch(
+      new AppError(ErrorCode.PAYMENTS_UNAVAILABLE, 'Payments off', HttpStatus.SERVICE_UNAVAILABLE),
+      host,
+    );
+    expect(warn).toHaveBeenCalledWith(
+      'POST /shop/billing/subscribe → 503 PAYMENTS_UNAVAILABLE: Payments off',
+    );
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('an unknown error is logged as an error with its stack', () => {
+    new HttpErrorFilter().catch(new Error('boom'), host);
+    expect(error).toHaveBeenCalledWith(
+      'POST /shop/billing/subscribe failed',
+      expect.stringContaining('boom'),
+    );
+    expect(warn).not.toHaveBeenCalled();
   });
 });

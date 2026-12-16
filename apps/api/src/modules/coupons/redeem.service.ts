@@ -3,6 +3,8 @@ import {
   COUPON_CODE_LENGTH,
   discountLabel,
   ErrorCode,
+  indiaDate,
+  indiaDayStart,
   normalizeCouponCode,
   type RecentRedemptions,
   type RedeemPreview,
@@ -120,15 +122,24 @@ export class RedeemService {
     return toRedemption(row);
   }
 
-  /** The last 20 redemptions at this shop. */
+  /**
+   * The last 20 redemptions at this shop, and how many there were today
+   * (India day; the dashboard's "Coupons redeemed today", which counting the
+   * 20 listed rows capped at 20).
+   */
   async recent(shopId: string): Promise<RecentRedemptions> {
-    const rows = await this.prisma.couponClaim.findMany({
-      where: { shopId, status: 'redeemed' },
-      orderBy: { redeemedAt: 'desc' },
-      take: 20,
-      include: claimInclude,
-    });
-    return { redemptions: rows.map(toRedemption) };
+    const [rows, todayCount] = await Promise.all([
+      this.prisma.couponClaim.findMany({
+        where: { shopId, status: 'redeemed' },
+        orderBy: { redeemedAt: 'desc' },
+        take: 20,
+        include: claimInclude,
+      }),
+      this.prisma.couponClaim.count({
+        where: { shopId, status: 'redeemed', redeemedAt: { gte: indiaDayStart(indiaDate()) } },
+      }),
+    ]);
+    return { redemptions: rows.map(toRedemption), todayCount };
   }
 
   /** An 8-character short code, or the longer QR token. */

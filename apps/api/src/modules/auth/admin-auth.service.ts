@@ -5,6 +5,7 @@ import * as argon2 from 'argon2';
 import type Redis from 'ioredis';
 import { AppError } from '../../common/errors/app-error';
 import type { ClientInfo } from '../../common/http/client-info';
+import { ipKey } from '../../common/rate-limit/ip-key';
 import { RateLimitService } from '../../common/rate-limit/rate-limit.service';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { REDIS } from '../../infra/redis/redis.module';
@@ -12,6 +13,7 @@ import { authUserSelect, type LoginOutcome, toLoginOutcome } from './auth-result
 import { ADMIN_CHALLENGE_TTL_SECONDS, ADMIN_LOCKOUT, IP_LIMITS } from './auth.constants';
 import { OtpService } from './otp/otp.service';
 import { TokenService } from './tokens/token.service';
+import { captchaRequired, TurnstileService } from './turnstile.service';
 
 interface Challenge {
   userId: string;
@@ -28,9 +30,33 @@ const challengeExpired = () =>
     HttpStatus.BAD_REQUEST,
   );
 
+const accountLocked = (retryAfter: number) =>
+  new AppError(
+    ErrorCode.ACCOUNT_LOCKED,
+    'Too many wrong passwords. Try again later.',
+    HttpStatus.TOO_MANY_REQUESTS,
+    { retryAfter },
+  );
+
+/** Wrong-password counters for a typed email (ADMIN_LOCKOUT). */
+interface FailKeys {
+  perIp: string;
+  account: string;
+}
+
+function failKeys(email: string, ip: string | null): FailKeys {
+  return {
+    perIp: `admin-fail:ip:${email}:${ip ? ipKey(ip) : 'unknown'}`,
+    account: `admin-fail:${email}`,
+  };
+}
+
 /**
- * Admin login (A-01): email + password (argon2), then an email OTP. Accounts
- * lock for 15 minutes after 5 wrong passwords. Successful logins record the IP
+ * Admin login (A-01): email + password (argon2), then an email OTP. Wrong
+ * passwords lock that IP out of the email after 5 (15 minutes); after 10
+ * from all IPs in an hour the email needs the Turnstile check, never a lock
+ * (ADMIN_LOCKOUT). Unknown emails are counted and answered the same way, so
+ * neither the answer nor the timing shows which emails are admins'. Successful logins record the IP
  * and device and write an activity-log entry. Idle logout is enforced by the
  * short admin refresh lifetime (ADMIN_IDLE_TIMEOUT).
  */
@@ -45,6 +71,7 @@ export class AdminAuthService implements OnModuleInit {
     private readonly otp: OtpService,
     private readonly tokens: TokenService,
     private readonly rateLimit: RateLimitService,
+    private readonly turnstile: TurnstileService,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -52,8 +79,16 @@ export class AdminAuthService implements OnModuleInit {
   }
 
   /** Step 1: checks the password and emails an OTP. Returns the challenge id. */
-  async login(email: string, password: string, client: ClientInfo): Promise<AdminChallenge> {
+  async login(
+    email: string,
+    password: string,
+    client: ClientInfo,
+    captchaToken?: string,
+  ): Promise<AdminChallenge> {
     await this.rateLimit.consumePerIp('admin-login', client.ip, IP_LIMITS.ADMIN_LOGIN);
+
+    const keys = failKeys(email, client.ip);
+    await this.checkLimits(keys, client.ip, captchaToken);
 
     const user = await this.prisma.user.findUnique({
       where: { email },
@@ -61,37 +96,14 @@ export class AdminAuthService implements OnModuleInit {
     });
     const credential = user && ADMIN_ROLES.includes(user.role) ? user.adminCredential : null;
     // No password yet = invite pending (A-02): same answer as an unknown email.
-    if (!user || !credential?.passwordHash) {
-      await argon2.verify(this.dummyHash, password);
-      throw invalidCredentials();
+    let passwordOk = false;
+    if (credential?.passwordHash) {
+      passwordOk = await argon2.verify(credential.passwordHash, password);
+    } else {
+      await argon2.verify(this.dummyHash, password); // same time as a real check
     }
-
-    const now = new Date();
-    if (credential.lockedUntil && credential.lockedUntil > now) {
-      const retryAfter = Math.ceil((credential.lockedUntil.getTime() - now.getTime()) / 1000);
-      throw new AppError(
-        ErrorCode.ACCOUNT_LOCKED,
-        'Too many wrong passwords. Try again later.',
-        HttpStatus.TOO_MANY_REQUESTS,
-        { retryAfter },
-      );
-    }
-
-    if (!(await argon2.verify(credential.passwordHash, password))) {
-      const { failedAttempts } = await this.prisma.adminCredential.update({
-        where: { userId: user.id },
-        data: { failedAttempts: { increment: 1 } },
-        select: { failedAttempts: true },
-      });
-      if (failedAttempts >= ADMIN_LOCKOUT.MAX_FAILED_PASSWORDS) {
-        await this.prisma.adminCredential.update({
-          where: { userId: user.id },
-          data: {
-            failedAttempts: 0,
-            lockedUntil: new Date(now.getTime() + ADMIN_LOCKOUT.LOCK_SECONDS * 1000),
-          },
-        });
-      }
+    if (!user || !passwordOk) {
+      await this.countFailure(keys);
       throw invalidCredentials();
     }
 
@@ -102,12 +114,9 @@ export class AdminAuthService implements OnModuleInit {
         HttpStatus.FORBIDDEN,
       );
     }
-    if (credential.failedAttempts > 0 || credential.lockedUntil) {
-      await this.prisma.adminCredential.update({
-        where: { userId: user.id },
-        data: { failedAttempts: 0, lockedUntil: null },
-      });
-    }
+    // The email-wide count runs out on its own, so a spread-out attack
+    // can't restart it by waiting for the real admin to log in.
+    await this.rateLimit.reset(keys.perIp);
 
     // A-01 requires the OTP for every admin login.
     const sent = await this.otp.send({ purpose: 'admin_login', channel: 'email', to: email });
@@ -120,6 +129,35 @@ export class AdminAuthService implements OnModuleInit {
       ADMIN_CHALLENGE_TTL_SECONDS,
     );
     return { challengeId, ...sent };
+  }
+
+  /** This IP's lock for the email, then the Turnstile check once the email has many wrong tries. */
+  private async checkLimits(
+    keys: FailKeys,
+    ip: string | null,
+    captchaToken: string | undefined,
+  ): Promise<void> {
+    const [perIp, account] = await Promise.all([
+      this.rateLimit.peek(keys.perIp),
+      this.rateLimit.peek(keys.account),
+    ]);
+    if (perIp.count >= ADMIN_LOCKOUT.MAX_FAILED_PER_IP) throw accountLocked(perIp.retryAfter);
+    if (account.count < ADMIN_LOCKOUT.CAPTCHA_AFTER_FAILED || !this.turnstile.enabled) return;
+    if (!captchaToken) throw captchaRequired(this.turnstile.siteKey, false);
+    if (!(await this.turnstile.verify(captchaToken, ip))) {
+      throw captchaRequired(this.turnstile.siteKey, true);
+    }
+  }
+
+  private async countFailure(keys: FailKeys): Promise<void> {
+    await Promise.all([
+      this.rateLimit.hit(keys.perIp, ADMIN_LOCKOUT.MAX_FAILED_PER_IP, ADMIN_LOCKOUT.LOCK_SECONDS),
+      this.rateLimit.hit(
+        keys.account,
+        ADMIN_LOCKOUT.CAPTCHA_AFTER_FAILED,
+        ADMIN_LOCKOUT.CAPTCHA_WINDOW_SECONDS,
+      ),
+    ]);
   }
 
   /** Step 2: checks the emailed OTP and starts an admin session. */

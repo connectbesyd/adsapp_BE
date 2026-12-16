@@ -6,8 +6,6 @@ enum ShopEventType {
   offer_view
   coupon_click
   item_click
-  /// An offer was shared (U-19), sent by the browser.
-  share
   follow
   claim
   redeem
@@ -50,7 +48,6 @@ model ShopDailyStats {
   visitors       Int      @default(0)
   /// New likes on the shop's offers that day (from offer_likes, still standing).
   likes          Int      @default(0)
-  shares         Int      @default(0)
   couponClicks   Int      @default(0) @map("coupon_clicks")
   itemClicks     Int      @default(0) @map("item_clicks")
   claims         Int      @default(0)
@@ -61,6 +58,8 @@ model ShopDailyStats {
   shop Shop @relation(fields: [shopId], references: [id], onDelete: Cascade)
 
   @@id([shopId, date])
+  // The rollup recounts the rows already written for a day (LIM-13).
+  @@index([date])
   @@map("shop_daily_stats")
 }
 
@@ -70,7 +69,6 @@ model OfferDailyStats {
   date         DateTime @db.Date
   views        Int      @default(0)
   likes        Int      @default(0)
-  shares       Int      @default(0)
   couponClicks Int      @default(0) @map("coupon_clicks")
   claims       Int      @default(0)
   redemptions  Int      @default(0)
@@ -79,5 +77,6 @@ model OfferDailyStats {
   offer Offer @relation(fields: [offerId], references: [id], onDelete: Cascade)
 
   @@id([offerId, date])
+  @@index([date])
   @@map("offer_daily_stats")
 }

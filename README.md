@@ -17,7 +17,7 @@ Browsers (PWA) ──► Cloudflare ──► App server(s): Next.js web + admin
              PostgreSQL + PostGIS · Valkey (cache, queues) · Spaces + CDN
              ── all in DigitalOcean BLR1, private VPC
 
-Outside services: Razorpay · MSG91 SMS OTP · transactional email · Firebase FCM · Google Maps
+Outside services: Razorpay · WhatsApp Cloud API (phone OTP, order alerts) · transactional email · Firebase FCM · Google Maps
 ```
 
 App servers are stateless, so the platform scales by adding servers behind a load balancer and resizing the managed database. Details: PRD §12–13.
@@ -39,7 +39,7 @@ This repository is the **backend**. The Next.js web app (end users + shop dashbo
 
 - Node.js LTS (22 or newer) and pnpm (`corepack enable`)
 - Docker with Compose
-- Accounts for production only: DigitalOcean, Cloudflare, Razorpay, MSG91 (DLT-registered), email provider, Google Maps Platform, Firebase
+- Accounts for production only: DigitalOcean, Cloudflare, Razorpay, Meta WhatsApp Business (verified business, approved templates), email provider, Google Maps Platform, Firebase
 
 ## Getting started
 
@@ -66,7 +66,7 @@ Postgres and Valkey use non-default host ports so they don't clash with local in
 
 To run the production image locally against these services: `COMPOSE_PROFILES=app docker compose -f infra/docker/docker-compose.yml up -d --build`.
 
-In development, SMS OTPs are written to the API log (`SMS_ENABLED=false`) and email OTPs land in Mailpit. Seed data creates a super admin, a pilot area, categories, the three plans and demo shops; credentials are printed by `pnpm db:seed`.
+In development, phone OTPs (sent by WhatsApp in production) are written to the API log (`WHATSAPP_ENABLED=false`) and email OTPs land in Mailpit. Seed data creates a super admin, a pilot area, categories, the three plans and demo shops; credentials are printed by `pnpm db:seed`.
 
 To create (or reset) an admin account yourself:
 
@@ -82,12 +82,12 @@ Full request/response schemas are in Swagger at `/docs`. Every error is `{ code,
 
 | Who                       | Flow                                                                                                                                                                                                                                                                                                      |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| End user (U-11)           | `POST /auth/otp/send` `{channel:'sms',phone}` or `{channel:'email',email}` → `POST /auth/otp/verify` (+ `code`, `consent:true`). Or **Continue with Google**: `POST /auth/google` `{idToken, consent:true}`. Creates the account on first login.                                                          |
+| End user (U-11)           | `POST /auth/otp/send` `{channel:'whatsapp',phone}` or `{channel:'email',email}` → `POST /auth/otp/verify` (+ `code`, `consent:true`). Or **Continue with Google**: `POST /auth/google` `{idToken, consent:true}`. Creates the account on first login.                                                          |
 | Shop owner sign-up (S-01) | `POST /auth/owner/signup/phone` → `/phone/verify` (returns `signupToken`), then **either** `/google` `{signupToken, idToken, consent:true}` **or** `/email` → `/email/verify`. `ALREADY_REGISTERED` (409) before any OTP means "Log in instead". Owners log in later with phone OTP, email OTP or Google. |
 | Admin (A-01)              | `POST /auth/admin/login` `{email,password}` (emails an OTP, returns `challengeId`) → `POST /auth/admin/login/verify`.                                                                                                                                                                                     |
 
 - **Google:** render Google Identity Services' "Sign in with Google" button with the web client ID, and send its `credential` (an ID token) as `idToken`. The API accepts tokens for the client IDs in `GOOGLE_CLIENT_IDS`; when that's empty, Google endpoints return `GOOGLE_UNAVAILABLE`.
-- **Testing without SMS:** SMS isn't sent yet (DLT pending). Numbers listed in `OTP_TEST_PHONES` (default `9000000001`–`9000000003`) accept `OTP_TEST_CODE` (default `123456`) with no send limit. Other numbers get a random code, written to the API log. Neither works in production.
+- **Testing phone login:** phone codes go by WhatsApp, which is off until Meta approves the templates (`WHATSAPP_ENABLED=false`). Numbers listed in `OTP_TEST_PHONES` (default `9000000001`–`9000000003`) accept `OTP_TEST_CODE` (default `123456`) with no send limit. Other numbers get a random code, written to the API log. Neither works in production.
 - Login responses return `{ accessToken, expiresIn, user, isNewUser }`. Send `Authorization: Bearer <accessToken>`; it lasts 15 minutes.
 - The refresh token is an httpOnly cookie (`adsapp_rt`; admin: `adsapp_admin_rt`), so call the API with `credentials: 'include'`.
 - On app start and after a `TOKEN_EXPIRED` (401), call `POST /auth/refresh` (admin: `/auth/admin/refresh`) once and retry. `SESSION_EXPIRED` means show the login screen. Run only one refresh at a time per tab; a second refresh within 15 s is tolerated.

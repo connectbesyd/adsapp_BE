@@ -1,7 +1,9 @@
 import { z } from 'zod';
-import { DiscountType } from './catalog';
-import { publicDeliverySchema } from './delivery';
-import { mediaSchema, shopTimingsSchema } from './shops';
+import { COUPON_DESIGNS, DiscountType, itemVariantSchema, OfferKind } from './catalog.js';
+import { publicDeliverySchema } from './delivery.js';
+import { placeRefSchema } from './places.js';
+import { shopSocialLinksSchema } from './shop-social.js';
+import { mediaSchema, shopTimingsSchema } from './shops.js';
 
 /**
  * Public browsing (U-04 – U-10, U-19): no login needed. The browser sends a
@@ -27,6 +29,10 @@ export const browseQuerySchema = z.object({
   /** Category slug. */
   category: z.string().trim().max(60).optional(),
   openNow: queryBool.optional(),
+  /** Only shops that take token bookings now (U-35): Appointments paid, bookings on, a session set. */
+  appointments: queryBool.optional(),
+  /** Only shops that take home-delivery orders now (Delivery paid and switched on). */
+  delivery: queryBool.optional(),
   /** Search shop names, item names and offer titles. */
   q: z.string().trim().min(2).max(60).optional(),
   sort: z.enum(['distance', 'newest']).default('distance'),
@@ -43,8 +49,10 @@ export const FEED_SORTS = ['popular', 'distance', 'newest'] as const;
 export type FeedSort = (typeof FEED_SORTS)[number];
 
 export const feedQuerySchema = browseQuerySchema.extend({
-  /** offers = offers without a claimable coupon; coupons = offers with one (U-07). */
+  /** offers = offer posts without a claimable coupon; coupons = posts with one, coupon-only posts included (U-07). */
   type: z.enum(['all', 'offers', 'coupons']).default('all'),
+  /** Only posts with this kind of discount: % off, ₹ off, buy X get Y, free item (14 Dec 2026). */
+  discountType: z.enum(DiscountType).optional(),
   sort: z.enum(FEED_SORTS).default('popular'),
 });
 export type FeedQuery = z.output<typeof feedQuerySchema>;
@@ -71,8 +79,12 @@ export type ShopSummary = z.infer<typeof shopSummarySchema>;
 
 const offerCard = z.object({
   id: z.string(),
+  /** `coupon` = a coupon-only post: no photos; the app draws the coupon card. */
+  kind: z.enum(OfferKind),
+  /** The coupon card template the owner picked; older cached items may lack it (draw `classic`). */
+  couponDesign: z.enum(COUPON_DESIGNS).optional(),
   title: z.string(),
-  /** The cover: the first of `images`. */
+  /** The cover: the first of `images`; null for a coupon-only post. */
   poster: mediaSchema.nullable(),
   /** 1 to 3 photos, swiped on the card (U-05). */
   images: z.array(mediaSchema),
@@ -81,6 +93,11 @@ const offerCard = z.object({
   discountLabel: z.string(),
   validTo: z.iso.datetime(),
   publishedAt: z.iso.datetime().nullable(),
+  /**
+   * The shop's package shows a "Premium" label on its posts (Premium packages
+   * by default). Optional: cached feed pages from before it may lack it.
+   */
+  premium: z.boolean().optional(),
 });
 
 const couponCard = z.object({
@@ -96,6 +113,8 @@ export const feedItemSchema = z.object({
   shop: shopSummarySchema,
   /** Whether the caller liked this offer (U-29); null for guests. */
   liked: z.boolean().nullable(),
+  /** Whether the caller saved this offer (U-39); null for guests. */
+  saved: z.boolean().nullable(),
 });
 export type FeedItem = z.infer<typeof feedItemSchema>;
 
@@ -112,6 +131,10 @@ export const shopCardSchema = shopSummarySchema.extend({
   liveOffers: z.number().int(),
   liveCoupons: z.number().int(),
   followerCount: z.number().int(),
+  /** Customers can book a token (optional: older cached lists don't carry it). */
+  takesAppointments: z.boolean().optional(),
+  /** Customers can order for home delivery. */
+  delivers: z.boolean().optional(),
 });
 export type ShopCard = z.infer<typeof shopCardSchema>;
 
@@ -132,13 +155,33 @@ export const publicItemSchema = z.object({
   offerPrice: z.number().int().nullable(),
   discountPercent: z.number().int().nullable(),
   isOfferItem: z.boolean(),
+  /** False when the item, or every one of its sizes, is out of stock. */
   inStock: z.boolean(),
+  /**
+   * Sizes in display order, each with its own price (decided 14 Dec 2026); the
+   * customer picks one and the cart sends its `variantId`. Empty = one price.
+   * With sizes, `price` / `offerPrice` are the cheapest size's ("from ₹X").
+   */
+  variants: z.array(itemVariantSchema),
 });
 export type PublicItem = z.infer<typeof publicItemSchema>;
+
+/** `GET /browse/shops/:slug/items` (LIM-15): visible items, offer items first, 50 a page. */
+export const publicItemPageQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).max(100).default(1),
+});
+export const publicItemPageSchema = z.object({
+  items: z.array(publicItemSchema),
+  page: z.number().int(),
+  hasMore: z.boolean(),
+});
+export type PublicItemPage = z.infer<typeof publicItemPageSchema>;
 
 export const publicOfferSchema = offerCard.extend({
   /** Whether the caller liked this offer (U-29); null for guests. */
   liked: z.boolean().nullable(),
+  /** Whether the caller saved this offer (U-39); null for guests. */
+  saved: z.boolean().nullable(),
   terms: z.string().nullable(),
   validFrom: z.iso.datetime(),
   items: z.array(z.object({ id: z.string(), name: z.string() })),
@@ -170,7 +213,8 @@ export const publicShopSchema = z.object({
   name: z.string(),
   description: z.string().nullable(),
   category: categoryRef.nullable(),
-  areaName: z.string().nullable(),
+  /** The shop's pincode with its locality, district and state. */
+  place: placeRefSchema.nullable(),
   logo: mediaSchema.nullable(),
   signboardPhoto: mediaSchema.nullable(),
   bannerImage: mediaSchema.nullable(),
@@ -183,15 +227,27 @@ export const publicShopSchema = z.object({
   isOpenNow: z.boolean(),
   whatsapp: z.string().nullable(),
   landline: z.string().nullable(),
+  /** Social links the owner added; null ones aren't shown. */
+  social: shopSocialLinksSchema,
   followerCount: z.number().int(),
   /** Null for guests. */
   isFollowing: z.boolean().nullable(),
+  /** The caller owns this shop (show "Post your offers" / "Create scratch cards"); false for guests. */
+  isOwner: z.boolean(),
+  /** Whether the caller saved this shop (U-39); null for guests. */
+  isSaved: z.boolean().nullable(),
   /** Home delivery details; null when the shop doesn't deliver (no add-on, or switched off). */
   delivery: publicDeliverySchema.nullable(),
+  /** Customers can book a token (show "Book appointment"; sessions: GET /browse/shops/:slug/appointments). */
+  takesAppointments: z.boolean(),
   /** Live offers, newest first. */
   offers: z.array(publicOfferSchema),
-  /** Visible items, offer items first (U-09). */
+  /**
+   * The first page (50) of visible items, offer items first (U-09); empty
+   * when the shop doesn't take orders. More: GET /browse/shops/:slug/items?page=2.
+   */
   items: z.array(publicItemSchema),
+  itemsHasMore: z.boolean(),
   /** Live events the owner tagged to this shop, soonest first (U-30). */
   events: z.array(taggedEventSchema),
 });

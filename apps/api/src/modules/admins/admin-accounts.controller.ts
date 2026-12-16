@@ -152,7 +152,11 @@ export class AdminSetupController {
   @ApiNoContentResponse()
   async setPassword(@Body() body: AdminSetPasswordDto, @Req() req: Request): Promise<void> {
     const { ip } = clientInfo(req);
-    await this.rateLimit.consumePerIp('admin-setup', ip, { limit: 20, windowSeconds: 600 });
+    await this.rateLimit.consumePerIp('admin-setup', ip, {
+      limit: 20,
+      windowSeconds: 600,
+      perNetwork: true,
+    });
     await this.accounts.setPassword(body.token, body.password, ip);
   }
 }

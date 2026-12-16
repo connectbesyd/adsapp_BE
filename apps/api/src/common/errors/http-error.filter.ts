@@ -72,7 +72,12 @@ export class HttpErrorFilter implements ExceptionFilter {
     const req = http.getRequest<Request>();
     const { status, body } = toErrorResponse(exception);
 
-    if (status >= 500) {
+    if (status === Number(HttpStatus.SERVICE_UNAVAILABLE) && exception instanceof AppError) {
+      // Expected "not available right now" answers (payments off, WhatsApp
+      // capped, photo still processing): one line, no stack, so they don't
+      // flood error tracking (TEST-14). Unknown errors keep the full stack.
+      this.logger.warn(`${req.method} ${req.originalUrl} → 503 ${body.code}: ${body.message}`);
+    } else if (status >= 500) {
       const stack = exception instanceof Error ? exception.stack : String(exception);
       this.logger.error(`${req.method} ${req.originalUrl} failed`, stack);
     }

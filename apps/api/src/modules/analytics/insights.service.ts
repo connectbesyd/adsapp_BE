@@ -10,6 +10,7 @@ import {
 } from '@adsapp/shared';
 import { AppError } from '../../common/errors/app-error';
 import { PrismaService } from '../../infra/prisma/prisma.service';
+import { shopPackage } from '../billing/shop-package';
 
 interface Window {
   range: number;
@@ -42,11 +43,7 @@ export class InsightsService {
         where: { shopId, date: { gte: day(w.prevFrom), lte: day(w.to) } },
       }),
     ]);
-    const plan = await this.prisma.plan.findUnique({
-      where: { code: shop.planCode },
-      select: { allInsights: true },
-    });
-    const all = plan?.allInsights ?? shop.planCode !== 'free';
+    const all = (await shopPackage(this.prisma, shopId)).allInsights;
     const m = (field: string) => metric(rows, field, w);
     return {
       range,
@@ -58,7 +55,6 @@ export class InsightsService {
         followers: m('newFollowers'),
         visitors: m('visitors'),
         likes: all ? m('likes') : null,
-        shares: all ? m('shares') : null,
         couponClicks: all ? m('couponClicks') : null,
         itemClicks: all ? m('itemClicks') : null,
         buyers: all ? m('buyers') : null,
@@ -76,18 +72,25 @@ export class InsightsService {
       where: { shopId, publishedAt: { not: null } },
       orderBy: { publishedAt: 'desc' },
       take: 100,
-      select: { id: true, title: true },
+      select: { id: true, title: true, validTo: true, purgedAt: true },
     });
+    const ids = offers.map((o) => o.id);
+    // Views since publishing, whatever the range: all a deleted post has left (14 Dec 2026).
+    const lifetime = await this.prisma.offerDailyStats.groupBy({
+      by: ['offerId'],
+      where: { offerId: { in: ids } },
+      _sum: { views: true },
+    });
+    const totalViews = new Map(lifetime.map((s) => [s.offerId, s._sum.views ?? 0]));
     const sums = await this.prisma.offerDailyStats.groupBy({
       by: ['offerId'],
       where: {
-        offerId: { in: offers.map((o) => o.id) },
+        offerId: { in: ids },
         date: { gte: day(w.from), lte: day(w.to) },
       },
       _sum: {
         views: true,
         likes: true,
-        shares: true,
         couponClicks: true,
         claims: true,
         redemptions: true,
@@ -104,9 +107,11 @@ export class InsightsService {
         return {
           offerId: o.id,
           title: o.title,
+          validTo: o.validTo.toISOString(),
+          totalViews: totalViews.get(o.id) ?? 0,
+          deleted: o.purgedAt !== null,
           views: s?.views ?? 0,
           likes: s?.likes ?? 0,
-          shares: s?.shares ?? 0,
           couponClicks: s?.couponClicks ?? 0,
           claims: s?.claims ?? 0,
           redemptions: s?.redemptions ?? 0,
@@ -124,7 +129,7 @@ export class InsightsService {
   ): Promise<OfferInsights> {
     const offer = await this.prisma.offer.findFirst({
       where: { id: offerId, shopId },
-      select: { id: true, title: true },
+      select: { id: true, title: true, purgedAt: true },
     });
     if (!offer) throw new AppError(ErrorCode.NOT_FOUND, 'Offer not found.', HttpStatus.NOT_FOUND);
     const w = window(range, now);
@@ -135,13 +140,13 @@ export class InsightsService {
     return {
       offerId: offer.id,
       title: offer.title,
+      deleted: offer.purgedAt !== null,
       range,
       from: w.from,
       to: w.to,
       metrics: {
         views: m('views'),
         likes: m('likes'),
-        shares: m('shares'),
         couponClicks: m('couponClicks'),
         claims: m('claims'),
         redemptions: m('redemptions'),

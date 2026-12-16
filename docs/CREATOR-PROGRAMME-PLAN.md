@@ -23,7 +23,7 @@ How we build the creator programme in [PRD.md](PRD.md) section 9a (CR-01 – CR-
 | Audit fix P1: feed cache can fill Valkey. The Videos feed must use the fixed cache pattern | Stage 1 (Videos feed) | Backend |
 | Half-day test: does YouTube oEmbed return the channel as `@handle` in `author_url` for Shorts? If not, plan the YouTube Data API fallback (needs an API key, a new outside service: ask first) | Stage 1 | Backend |
 | Creator terms (paid partnership, Adsapp not part of deals) and privacy policy text (screenshots, phone hash kept after deletion) | Stage 1 go-live; phone hash before Stage 2 go-live | Company / legal |
-| SMS OTP live (DLT approved, `SMS_ENABLED=true`): the coins need a phone verified by SMS | Stage 2 go-live | Company (DLT) + backend |
+| Phone OTP live (WhatsApp approved, `WHATSAPP_ENABLED=true`): the coins need a phone verified by a WhatsApp code | Stage 2 go-live | Company (DLT) + backend |
 | Settings values confirmed: minimum subscribers (1,000), 10 coins, 10 coins = ₹1, 7-day window, 30-day points window | Stage 1 (minimum) and Stage 2 (the rest) | Company |
 | Legal note on coins with a rupee value (RBI prepaid instrument rules, tax) | Stage 2 go-live | Company / legal |
 
@@ -233,7 +233,7 @@ Pilot support (10 – 24 Dec) and the mobile app (Phase 2a, from mid-December) c
 
 1. Deploy each stage with its switch off. Turn it on in staging, run the flows, then turn it on in production.
 2. **Stage 1 on:** posting becomes creators-only (U-25). Tell users who posted videos before that their videos stay up and they can apply. Approve a first group of local creators before announcing.
-3. **Stage 2 on:** only after the legal notes on coins and the phone hash, and once SMS OTP is live. Creators approved in Stage 1 already have codes, so they can share them on day one. Managers check spike alerts daily for the first two weeks.
+3. **Stage 2 on:** only after the legal notes on coins and the phone hash, and once phone OTP (WhatsApp) is live. Creators approved in Stage 1 already have codes, so they can share them on day one. Managers check spike alerts daily for the first two weeks.
 4. **Stage 3 on:** announce to shops in the dashboard.
 5. Each stage can be switched off again without a deploy if something goes wrong. Data stays; codes stop working while the switch is off.
 

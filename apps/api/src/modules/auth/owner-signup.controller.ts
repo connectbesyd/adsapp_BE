@@ -33,11 +33,15 @@ export class OwnerSignupController {
 
   @Post('phone')
   @HttpCode(200)
-  @ApiOperation({ summary: 'Step 1: check the phone and send an SMS OTP' })
+  @ApiOperation({
+    summary: 'Step 1: check the phone and send a WhatsApp OTP',
+    description:
+      'Once this IP or network has sent many codes, answers 403 CAPTCHA_REQUIRED { siteKey }: show the Turnstile widget and send the same body again with `captchaToken`.',
+  })
   @ApiOkResponse({ type: OtpSentDto })
   @ApiConflictResponse({ description: 'ALREADY_REGISTERED' })
   async phone(@Body() body: OwnerSignupPhoneDto, @Req() req: Request): Promise<OtpSent> {
-    return this.signup.sendPhoneOtp(body.phone, clientInfo(req));
+    return this.signup.sendPhoneOtp(body.phone, clientInfo(req), body.captchaToken);
   }
 
   @Post('phone/verify')
@@ -54,11 +58,20 @@ export class OwnerSignupController {
 
   @Post('email')
   @HttpCode(200)
-  @ApiOperation({ summary: 'Step 3: check the email and send an email OTP' })
+  @ApiOperation({
+    summary: 'Step 3: check the email and send an email OTP',
+    description:
+      'Once this IP or network has sent many codes, answers 403 CAPTCHA_REQUIRED { siteKey }: show the Turnstile widget and send the same body again with `captchaToken`.',
+  })
   @ApiOkResponse({ type: OtpSentDto })
   @ApiConflictResponse({ description: 'ALREADY_REGISTERED or EMAIL_IN_USE' })
   async email(@Body() body: OwnerSignupEmailDto, @Req() req: Request): Promise<OtpSent> {
-    return this.signup.sendEmailOtp(body.signupToken, body.email, clientInfo(req));
+    return this.signup.sendEmailOtp(
+      body.signupToken,
+      body.email,
+      clientInfo(req),
+      body.captchaToken,
+    );
   }
 
   @Post('email/verify')

@@ -21,7 +21,7 @@ function named<T extends ZodDto>(dto: T, name: string): T {
   return dto;
 }
 
-// Request bodies. SMS-or-email unions can't be classes: use @Body(new ZodValidationPipe(Dto)).
+// Request bodies. Phone-or-email unions can't be classes: use @Body(new ZodValidationPipe(Dto)).
 export const ContactSendDto = named(createZodDto(contactSendSchema), 'ContactSendDto');
 export type ContactSendBody = z.output<typeof contactSendSchema>;
 export const ContactVerifyDto = named(createZodDto(contactVerifySchema), 'ContactVerifyDto');

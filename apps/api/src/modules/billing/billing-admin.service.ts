@@ -1,6 +1,7 @@
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import {
   type AdminActionResult,
+  type AdminPackage,
   type adminCancelSubscriptionSchema,
   type AdminPaymentPage,
   type adminPaymentQuerySchema,
@@ -14,6 +15,7 @@ import {
   type grantSubscriptionSchema,
   type PlanCode,
   type refundSchema,
+  type updatePackageSchema,
   type updatePlanSchema,
 } from '@adsapp/shared';
 import type { z } from 'zod';
@@ -24,12 +26,15 @@ import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { ApprovalRequestsService } from '../approvals/approval-requests.service';
 import type { RequestUser } from '../auth/decorators';
+import { applyPackageQueueLimit } from '../appointments/appointment-queues';
+import { applyPackageStaffLimit } from '../shops/staff.service';
 import { BillingSyncService } from './billing-sync.service';
 import { grantEnd } from './billing-rules';
-import { toAdminPayment, toAdminPlan, toAdminSubscription } from './billing.mapper';
+import { toAdminPackage, toAdminPayment, toAdminPlan, toAdminSubscription } from './billing.mapper';
 import { paymentsUnavailable, RazorpayClient } from './razorpay.client';
 
 type UpdatePlan = z.output<typeof updatePlanSchema>;
+type UpdatePackage = z.output<typeof updatePackageSchema>;
 type SubQuery = z.output<typeof adminSubscriptionQuerySchema>;
 type PayQuery = z.output<typeof adminPaymentQuerySchema>;
 type Grant = z.output<typeof grantSubscriptionSchema>;
@@ -41,13 +46,16 @@ const DAY = 86_400_000;
 
 const subscriptionInclude = {
   plan: { select: { code: true } },
+  package: { select: { code: true, name: true } },
   shop: { select: { id: true, name: true, slug: true } },
 } satisfies Prisma.SubscriptionInclude;
 
 const paymentInclude = {
   shop: { select: { id: true, name: true, slug: true } },
   user: { select: { id: true, name: true } },
-  subscription: { select: { plan: { select: { name: true } } } },
+  subscription: {
+    select: { plan: { select: { name: true } }, package: { select: { name: true } } },
+  },
 } satisfies Prisma.PaymentInclude;
 
 const notFound = (what: string) =>
@@ -73,51 +81,154 @@ export class BillingAdminService {
   ) {}
 
   async plans(): Promise<AdminPlanList> {
-    const [plans, settings] = await Promise.all([
+    const [plans, packages, settings] = await Promise.all([
       this.prisma.plan.findMany({ orderBy: { sortOrder: 'asc' } }),
+      this.prisma.package.findMany({
+        orderBy: { sortOrder: 'asc' },
+        include: { plan: { select: { code: true } } },
+      }),
       this.settings.get(),
     ]);
-    return { plans: plans.map(toAdminPlan), settings };
+    return { plans: plans.map(toAdminPlan), packages: packages.map(toAdminPackage), settings };
   }
 
   /**
-   * Super admin only. A new price makes a new Razorpay plan for new
-   * subscriptions; shops already paying keep their price until they switch.
-   * Free stays at ₹0 with 0 offers, coupons and banners, and stays on.
+   * Super admin only: everything about a package (A-09): name, monthly price
+   * (excl. GST), posts, coupons, banners, staff logins, shop videos, priority
+   * ranking, follower notifications, all insights, on sale or not, and order.
+   * A new price makes a new Razorpay plan for new subscriptions; shops already
+   * paying keep their price until they switch. Lowering a limit never deletes
+   * anything (extra offers and coupons stay, new ones are blocked); a changed
+   * staff limit pauses or brings back staff logins of every shop on the
+   * package at once. Free stays at ₹0, on sale, with no offers, coupons or banners;
+   * only Premium packages can have banners.
    */
+  async updatePackage(
+    actorId: string,
+    code: string,
+    input: UpdatePackage,
+    ip: string | null,
+  ): Promise<AdminPackage> {
+    const pkg = await this.prisma.$transaction(async (tx) => {
+      const before = await tx.package.findUnique({
+        where: { code },
+        include: { plan: { select: { code: true } } },
+      });
+      if (!before) throw notFound('Package');
+      if (before.plan.code === 'free') {
+        const bad = (['priceMonthly', 'maxOffers', 'maxCoupons', 'maxBanners'] as const).filter(
+          (k) => input[k] !== undefined && input[k] !== 0,
+        );
+        if (bad.length > 0 || input.isActive === false) {
+          throw new AppError(
+            ErrorCode.VALIDATION_FAILED,
+            'Free stays at ₹0 with no offers, coupons or banners, and can’t be switched off.',
+            HttpStatus.BAD_REQUEST,
+            {
+              issues: [...bad, ...(input.isActive === false ? ['isActive'] : [])].map((path) => ({
+                path,
+                message: 'Not for Free',
+              })),
+            },
+          );
+        }
+      }
+      if (before.plan.code !== 'premium' && (input.maxBanners ?? 0) > 0) {
+        throw new AppError(
+          ErrorCode.VALIDATION_FAILED,
+          'Banners are only for Premium packages.',
+          HttpStatus.BAD_REQUEST,
+          { issues: [{ path: 'maxBanners', message: 'Only Premium packages have banners' }] },
+        );
+      }
+      if (!before.includesDelivery && (input.whatsappCreditsMonthly ?? 0) > 0) {
+        throw new AppError(
+          ErrorCode.VALIDATION_FAILED,
+          'WhatsApp order alerts are only for packages with Delivery.',
+          HttpStatus.BAD_REQUEST,
+          {
+            issues: [
+              {
+                path: 'whatsappCreditsMonthly',
+                message: 'Only packages with Delivery take orders',
+              },
+            ],
+          },
+        );
+      }
+      const deliveryOnly = (['maxItems', 'maxOrdersMonthly'] as const).filter(
+        (k) => (input[k] ?? 0) > 0,
+      );
+      if (!before.includesDelivery && deliveryOnly.length > 0) {
+        throw new AppError(
+          ErrorCode.VALIDATION_FAILED,
+          'Store items and orders are only for packages with Delivery.',
+          HttpStatus.BAD_REQUEST,
+          {
+            issues: deliveryOnly.map((path) => ({
+              path,
+              message: 'Only packages with Delivery take orders',
+            })),
+          },
+        );
+      }
+      if (!before.includesAppointments && (input.maxAppointmentQueues ?? 0) > 0) {
+        throw new AppError(
+          ErrorCode.VALIDATION_FAILED,
+          'Appointment queues are only for packages with Appointments.',
+          HttpStatus.BAD_REQUEST,
+          {
+            issues: [
+              {
+                path: 'maxAppointmentQueues',
+                message: 'Only packages with Appointments take bookings',
+              },
+            ],
+          },
+        );
+      }
+      const priceChanged =
+        input.priceMonthly !== undefined && input.priceMonthly !== before.priceMonthly;
+      const after = await tx.package.update({
+        where: { code },
+        data: { ...input, ...(priceChanged && { razorpayPlanId: null }) },
+        include: { plan: { select: { code: true } } },
+      });
+      if (input.maxStaff !== undefined && input.maxStaff !== before.maxStaff) {
+        // Every shop on the package in one statement, not a query per shop.
+        await applyPackageStaffLimit(tx, before.id);
+      }
+      if (
+        input.maxAppointmentQueues !== undefined &&
+        input.maxAppointmentQueues !== before.maxAppointmentQueues
+      ) {
+        await applyPackageQueueLimit(tx, before.id);
+      }
+      await logActivity(tx, {
+        actorId,
+        action: 'package.update',
+        targetType: 'package',
+        targetId: code,
+        before: pick(before, Object.keys(input)),
+        after: pick(after, Object.keys(input)),
+        ip,
+      });
+      return after;
+    });
+    return toAdminPackage(pkg);
+  }
+
+  /** Super admin only: a plan level's display name. Limits and prices are per package. */
   async updatePlan(
     actorId: string,
     code: PlanCode,
     input: UpdatePlan,
     ip: string | null,
   ): Promise<AdminPlan> {
-    if (code === 'free') {
-      const bad = (['priceMonthly', 'maxOffers', 'maxCoupons', 'maxBanners'] as const).filter(
-        (k) => input[k] !== undefined && input[k] !== 0,
-      );
-      if (bad.length > 0 || input.isActive === false) {
-        throw new AppError(
-          ErrorCode.VALIDATION_FAILED,
-          'Free stays at ₹0 with no offers, coupons or banners, and can’t be switched off.',
-          HttpStatus.BAD_REQUEST,
-          {
-            issues: [...bad, ...(input.isActive === false ? ['isActive'] : [])].map((path) => ({
-              path,
-              message: 'Not for Free',
-            })),
-          },
-        );
-      }
-    }
     const plan = await this.prisma.$transaction(async (tx) => {
       const before = await tx.plan.findUnique({ where: { code } });
       if (!before) throw notFound('Plan');
-      const priceChanged =
-        input.priceMonthly !== undefined && input.priceMonthly !== before.priceMonthly;
-      const after = await tx.plan.update({
-        where: { code },
-        data: { ...input, ...(priceChanged && { razorpayPlanId: null }) },
-      });
+      const after = await tx.plan.update({ where: { code }, data: input });
       await logActivity(tx, {
         actorId,
         action: 'plan.update',
@@ -158,25 +269,26 @@ export class BillingAdminService {
     };
   }
 
-  /** Super admin: a plan or the add-on without Razorpay (before KYC, or goodwill). No renewal. */
+  /** Super admin: a package without Razorpay (before KYC, or goodwill). No renewal. */
   async grant(actorId: string, input: Grant, ip: string | null): Promise<AdminSubscription> {
     const shop = await this.prisma.shop.findUnique({
       where: { id: input.shopId },
       select: { id: true },
     });
     if (!shop) throw notFound('Shop');
-    const plan =
-      input.kind === 'plan'
-        ? await this.prisma.plan.findUnique({ where: { code: input.plan! }, select: { id: true } })
-        : null;
-    if (input.kind === 'plan' && !plan) throw notFound('Plan');
+    const pkg = await this.prisma.package.findUnique({
+      where: { code: input.package },
+      select: { id: true, planId: true, plan: { select: { code: true } } },
+    });
+    if (!pkg || pkg.plan.code === 'free') throw notFound('Package');
     const now = new Date();
     const row = await this.prisma.$transaction(async (tx) => {
       const sub = await tx.subscription.create({
         data: {
           shopId: input.shopId,
-          kind: input.kind,
-          planId: plan?.id ?? null,
+          kind: 'plan',
+          planId: pkg.planId,
+          packageId: pkg.id,
           status: 'active',
           activatedAt: now,
           currentPeriodStart: now,
@@ -191,8 +303,7 @@ export class BillingAdminService {
         targetId: input.shopId,
         after: {
           subscriptionId: sub.id,
-          kind: input.kind,
-          plan: input.plan ?? null,
+          package: input.package,
           days: input.days,
           reason: input.reason,
         },
@@ -210,7 +321,7 @@ export class BillingAdminService {
     input: Extend,
     ip: string | null,
   ): Promise<AdminActionResult> {
-    await this.loadSubscription(id);
+    const sub = await this.loadSubscription(id);
     if (!ApprovalRequestsService.decidesAlone(actor)) {
       return this.approvals.request(
         actor,
@@ -218,7 +329,8 @@ export class BillingAdminService {
           type: 'extend_subscription',
           targetType: 'subscription',
           targetId: id,
-          payload: { days: input.days },
+          // `seen` lets the approval check the subscription didn't change (B5).
+          payload: { days: input.days, seen: seenOf(sub) },
           reason: input.reason,
         },
         ip,
@@ -250,6 +362,7 @@ export class BillingAdminService {
           shopId: sub.shopId,
           kind: sub.kind,
           planId: sub.planId,
+          packageId: sub.packageId,
           status: 'active',
           activatedAt: now,
           currentPeriodStart: start,
@@ -296,7 +409,7 @@ export class BillingAdminService {
           type: 'cancel_subscription',
           targetType: 'subscription',
           targetId: id,
-          payload: { atPeriodEnd: input.atPeriodEnd },
+          payload: { atPeriodEnd: input.atPeriodEnd, seen: seenOf(sub) },
           reason: input.reason,
         },
         ip,
@@ -497,6 +610,10 @@ export class BillingAdminService {
     if (!sub) throw notFound('Subscription');
     return sub;
   }
+}
+
+function seenOf(sub: { status: string; cancelAtPeriodEnd: boolean }): Prisma.InputJsonObject {
+  return { status: sub.status, cancelAtPeriodEnd: sub.cancelAtPeriodEnd };
 }
 
 function pick(row: object, keys: string[]): Prisma.InputJsonObject {

@@ -39,6 +39,10 @@ model User {
   status          UserStatus @default(active)
   /// Lost the report option after repeated dismissed reports (U-20a, A-11).
   canReport       Boolean    @default(true) @map("can_report")
+  /// A manager can stop an account posting videos (A-11a).
+  canPostVideos   Boolean    @default(true) @map("can_post_videos")
+  /// Coins (CR-09); changed only by CoinLedgerService, never below 0.
+  coinBalance     Int        @default(0) @map("coin_balance")
   /// A manager stopped this account from posting events (A-11b).
   canPostEvents   Boolean    @default(true) @map("can_post_events")
   /// DPDP consent given at first login (U-20).
@@ -51,48 +55,59 @@ model User {
   createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  adminCredential   AdminCredential?   @relation("AdminCredentialOwner")
-  adminsCreated     AdminCredential[]  @relation("AdminCreatedBy")
-  sessions          Session[]
-  addresses         Address[]
-  pushSubscriptions PushSubscription[]
-  shop              Shop?
-  staffOf           ShopStaff?         @relation("StaffMember")
-  staffAdded        ShopStaff[]        @relation("StaffAddedBy")
-  follows           Follow[]
-  offerLikes        OfferLike[]
-  localEvents       LocalEvent[]
-  eventPayments     Payment[]
-  eventLikes        EventLike[]
-  couponClaims      CouponClaim[]      @relation("ClaimUser")
-  redeemedClaims    CouponClaim[]      @relation("ClaimRedeemer")
-  notifications     Notification[]
-  orders            Order[]
-  orderEvents       OrderStatusEvent[]
-  reports           Report[]           @relation("Reporter")
-  handledReports    Report[]           @relation("ReportHandler")
-  tickets           SupportTicket[]    @relation("TicketCreator")
-  assignedTickets   SupportTicket[]    @relation("TicketAssignee")
-  ticketMessages    TicketMessage[]
-  activityLogs      ActivityLog[]
-  approvalRequests  ApprovalRequest[]  @relation("ApprovalRequester")
-  approvalDecisions ApprovalRequest[]  @relation("ApprovalDecider")
-  reviewedBanners   Banner[]
-  settingsUpdated   Setting[]
+  adminCredential     AdminCredential?     @relation("AdminCredentialOwner")
+  adminsCreated       AdminCredential[]    @relation("AdminCreatedBy")
+  sessions            Session[]
+  addresses           Address[]
+  pushSubscriptions   PushSubscription[]
+  shop                Shop?
+  staffOf             ShopStaff?           @relation("StaffMember")
+  staffAdded          ShopStaff[]          @relation("StaffAddedBy")
+  follows             Follow[]
+  offerLikes          OfferLike[]
+  savedOffers         SavedOffer[]
+  savedShops          SavedShop[]
+  localEvents         LocalEvent[]
+  eventPayments       Payment[]
+  eventLikes          EventLike[]
+  couponClaims        CouponClaim[]        @relation("ClaimUser")
+  redeemedClaims      CouponClaim[]        @relation("ClaimRedeemer")
+  notifications       Notification[]
+  orders              Order[]
+  appointments        Appointment[]
+  videos              CreatorVideo[]
+  creatorApplications CreatorApplication[]
+  creatorProfile      CreatorProfile?
+  codeSignup          CodeSignup?
+  coinTransactions    CoinTransaction[]
+  orderEvents         OrderStatusEvent[]
+  reports             Report[]             @relation("Reporter")
+  handledReports      Report[]             @relation("ReportHandler")
+  tickets             SupportTicket[]      @relation("TicketCreator")
+  assignedTickets     SupportTicket[]      @relation("TicketAssignee")
+  ticketMessages      TicketMessage[]
+  activityLogs        ActivityLog[]
+  approvalRequests    ApprovalRequest[]    @relation("ApprovalRequester")
+  approvalDecisions   ApprovalRequest[]    @relation("ApprovalDecider")
+  reviewedBanners     Banner[]
+  settingsUpdated     Setting[]
 
   @@index([role, status])
+  /// Admin user search (`contains` = ILIKE '%…%'): trigram indexes, else a full scan (LIM-19).
+  @@index([name(ops: raw("gin_trgm_ops"))], type: Gin, map: "users_name_trgm_idx")
+  @@index([phone(ops: raw("gin_trgm_ops"))], type: Gin, map: "users_phone_trgm_idx")
+  @@index([email(ops: raw("gin_trgm_ops"))], type: Gin, map: "users_email_trgm_idx")
   @@map("users")
 }
 
 /// Admin-only login factors: email + password (argon2) + OTP (A-01).
 /// passwordHash is null while an invite is pending (A-02): the admin sets it
-/// from the emailed link, then logs in normally.
+/// from the emailed link, then logs in normally. Wrong passwords are counted
+/// in Valkey (ADMIN_LOCKOUT), not here.
 model AdminCredential {
   userId            String    @id @map("user_id") @db.Uuid
   passwordHash      String?   @map("password_hash")
   otpRequired       Boolean   @default(true) @map("otp_required")
-  failedAttempts    Int       @default(0) @map("failed_attempts")
-  lockedUntil       DateTime? @map("locked_until") @db.Timestamptz(3)
   lastLoginIp       String?   @map("last_login_ip")
   lastLoginAt       DateTime? @map("last_login_at") @db.Timestamptz(3)
   passwordChangedAt DateTime? @map("password_changed_at") @db.Timestamptz(3)

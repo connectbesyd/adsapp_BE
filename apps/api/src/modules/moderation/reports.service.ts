@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import {
   type createReportSchema,
@@ -7,21 +6,26 @@ import {
   type ReportReceipt,
   type reportUploadSchema,
   type UploadTicket,
+  type Media,
+  MediaProfile,
 } from '@adsapp/shared';
 import type { z } from 'zod';
 import { AppError } from '../../common/errors/app-error';
 import { RateLimitService } from '../../common/rate-limit/rate-limit.service';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { StorageService } from '../../infra/storage/storage.module';
+import { SettingsService } from '../../common/settings/settings.service';
+import { requireCreator } from '../creators/creator-access';
 import { NotifierService } from '../notifications/notifier.service';
+import { MediaService } from '../media/media.service';
 
 type CreateReport = z.output<typeof createReportSchema>;
 type ReportUpload = z.output<typeof reportUploadSchema>;
 
 const DAY = 86_400_000;
+const reportPhotoPrefix = (userId: string) => `reports/${userId}/`;
 /** Reports per user per day, on top of the one-per-shop rule. */
 const DAILY_LIMIT = 10;
-const EXT = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp' } as const;
 
 /**
  * Reporting a fake or unwanted shop, offer, coupon or item (U-20a), or a local
@@ -38,14 +42,24 @@ export class ReportsService {
     private readonly rateLimit: RateLimitService,
     private readonly storage: StorageService,
     private readonly notifier: NotifierService,
+    private readonly settings: SettingsService,
+    private readonly media: MediaService,
   ) {}
 
-  /** A pre-signed upload for the report's photo (`reports/<userId>/…`). */
+  /** A pre-signed upload for the report's photo (`reports/<userId>/…`); then `confirmUpload`. */
   async upload(userId: string, input: ReportUpload): Promise<UploadTicket> {
     await this.rateLimit.consume(`report-upload:${userId}`, 20, 86_400);
-    const key = `reports/${userId}/${randomUUID()}.${EXT[input.contentType]}`;
-    const put = await this.storage.presignPut(key, input.contentType, input.size);
-    return { key, ...put };
+    return this.media.ticket(reportPhotoPrefix(userId), input.contentType, input.size);
+  }
+
+  /** Checks and resizes the uploaded photo; returns the key to send as `photo`. */
+  confirmUpload(userId: string, key: string): Promise<Media> {
+    return this.media.confirm(
+      `user:${userId}`,
+      key,
+      reportPhotoPrefix(userId),
+      MediaProfile.REPORT,
+    );
   }
 
   async create(userId: string, input: CreateReport): Promise<ReportReceipt> {
@@ -60,16 +74,8 @@ export class ReportsService {
         HttpStatus.FORBIDDEN,
       );
     }
-    if (input.photo && !input.photo.startsWith(`reports/${userId}/`)) {
-      throw new AppError(
-        ErrorCode.MEDIA_INVALID,
-        'Upload the photo again.',
-        HttpStatus.BAD_REQUEST,
-        {
-          field: 'photo',
-        },
-      );
-    }
+    if (input.photo)
+      await this.media.assertImages(reportPhotoPrefix(userId), [input.photo], 'photo');
     await this.rateLimit.consume(
       `reports:${userId}`,
       DAILY_LIMIT,
@@ -78,6 +84,8 @@ export class ReportsService {
     );
 
     if (input.targetType === 'event') return this.reportEvent(userId, input);
+    if (input.targetType === 'video') return this.reportVideo(userId, input);
+    if (input.targetType === 'reel_request') return this.reportReelRequest(userId, input);
 
     const shopId = await this.shopOf(input.targetType, input.targetId);
     const shop = await this.prisma.shop.findUnique({
@@ -151,33 +159,99 @@ export class ReportsService {
       select: { id: true, title: true, userId: true },
     });
     if (!event) throw notFound();
-    if (event.userId === userId) {
+    return this.reportOne(userId, input, {
+      targetId: event.id,
+      ownerId: event.userId,
+      shopId: null,
+      noun: 'event',
+      alertTitle: `event "${event.title}"`,
+      alertBody: 'Check the event in moderation and pause or remove it if it breaks the rules.',
+      link: `/moderation/events?event=${event.id}`,
+    });
+  }
+
+  /** U-27: a live video; no shop, grouped by video (A-11a). */
+  private async reportVideo(userId: string, input: CreateReport): Promise<ReportReceipt> {
+    const video = await this.prisma.creatorVideo.findFirst({
+      where: { id: input.targetId, status: 'live' },
+      select: { id: true, title: true, userId: true },
+    });
+    if (!video) throw notFound();
+    return this.reportOne(userId, input, {
+      targetId: video.id,
+      ownerId: video.userId,
+      shopId: null,
+      noun: 'video',
+      alertTitle: `video "${video.title}"`,
+      alertBody: 'Check the video in moderation and hide or remove it if it breaks the rules.',
+      link: `/moderation/videos?video=${video.id}`,
+    });
+  }
+
+  /** CR-14: an open reel request, by creators only; it carries the shop (A-11). */
+  private async reportReelRequest(userId: string, input: CreateReport): Promise<ReportReceipt> {
+    const { creatorsEnabled, reelRequestsEnabled } = await this.settings.get();
+    await requireCreator(this.prisma, userId, creatorsEnabled && reelRequestsEnabled);
+    const request = await this.prisma.reelRequest.findFirst({
+      where: { id: input.targetId, status: 'open', endsAt: { gt: new Date() } },
+      select: { id: true, title: true, shopId: true, shop: { select: { ownerId: true } } },
+    });
+    if (!request) throw notFound();
+    return this.reportOne(userId, input, {
+      targetId: request.id,
+      ownerId: request.shop.ownerId,
+      shopId: request.shopId,
+      noun: 'reel request',
+      alertTitle: `reel request "${request.title}"`,
+      alertBody: 'Check the request in moderation and remove it or pause the shop if needed.',
+      link: `/moderation?shop=${request.shopId}`,
+    });
+  }
+
+  /**
+   * One report per user per target (events, videos, reel requests). The 3rd
+   * different user with an open report alerts the managers; nothing is hidden.
+   */
+  private async reportOne(
+    userId: string,
+    input: CreateReport,
+    t: {
+      targetId: string;
+      ownerId: string;
+      shopId: string | null;
+      noun: string;
+      alertTitle: string;
+      alertBody: string;
+      link: string;
+    },
+  ): Promise<ReportReceipt> {
+    if (t.ownerId === userId) {
       throw new AppError(
         ErrorCode.FORBIDDEN,
-        "You can't report your own event.",
+        `You can't report your own ${t.noun}.`,
         HttpStatus.FORBIDDEN,
       );
     }
     const { id, reporters } = await this.prisma.$transaction(async (tx) => {
-      // One report per user per event; the lock stops a double tap.
+      // One report per user per target; the lock stops a double tap.
       await tx.$queryRaw`SELECT 1 FROM users WHERE id = ${userId}::uuid FOR UPDATE`;
       const before = await tx.report.findFirst({
-        where: { reporterId: userId, targetType: 'event', targetId: event.id },
+        where: { reporterId: userId, targetType: input.targetType, targetId: t.targetId },
         select: { id: true },
       });
       if (before) {
         throw new AppError(
           ErrorCode.ALREADY_REPORTED,
-          'You already reported this event. Our team is checking it.',
+          `You already reported this ${t.noun}. Our team is checking it.`,
           HttpStatus.CONFLICT,
         );
       }
       const report = await tx.report.create({
         data: {
           reporterId: userId,
-          shopId: null,
-          targetType: 'event',
-          targetId: event.id,
+          shopId: t.shopId,
+          targetType: input.targetType,
+          targetId: t.targetId,
           reason: input.reason,
           note: input.note ?? null,
           photo: input.photo ?? null,
@@ -185,7 +259,7 @@ export class ReportsService {
         select: { id: true },
       });
       const open = await tx.report.findMany({
-        where: { targetType: 'event', targetId: event.id, status: 'open' },
+        where: { targetType: input.targetType, targetId: t.targetId, status: 'open' },
         distinct: ['reporterId'],
         select: { reporterId: true },
       });
@@ -193,9 +267,10 @@ export class ReportsService {
     });
     if (reporters === REPORT_RULES.ALERT_REPORTERS) {
       await this.alert(
-        `Reported by ${reporters} users: event "${event.title}"`,
-        'Check the event in moderation and pause or remove it if it breaks the rules.',
-        `/moderation/events?event=${event.id}`,
+        `Reported by ${reporters} users: ${t.alertTitle}`,
+        t.alertBody,
+        t.link,
+        t.shopId ?? undefined,
       );
     }
     return { id, message: 'Thanks, our team will check.' };

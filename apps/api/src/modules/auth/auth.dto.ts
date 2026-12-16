@@ -26,7 +26,7 @@ function named<T extends ZodDto>(dto: T, name: string): T {
 }
 
 // Request bodies.
-// Union schemas (SMS or email) can't be extended as classes: controllers use
+// Union schemas (WhatsApp or email) can't be extended as classes: controllers use
 // @Body(new ZodValidationPipe(Dto)) + @ApiBody({ type: Dto }) with the *Body type.
 export const OtpSendDto = named(createZodDto(otpSendSchema), 'OtpSendDto');
 export type OtpSendBody = z.output<typeof otpSendSchema>;

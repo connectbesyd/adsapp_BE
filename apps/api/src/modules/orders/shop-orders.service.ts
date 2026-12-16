@@ -64,7 +64,9 @@ export class ShopOrdersService {
       shopId,
       ...(q.status === 'active'
         ? { status: { in: [...ACTIVE_ORDER_STATUSES] } }
-        : q.status !== 'all' && { status: q.status }),
+        : q.status === 'in_progress'
+          ? { status: { in: ACTIVE_ORDER_STATUSES.filter((st) => st !== 'placed') } }
+          : q.status !== 'all' && { status: q.status }),
       ...((q.from || q.to) && {
         createdAt: {
           ...(q.from && { gte: indiaDayStart(q.from) }),
