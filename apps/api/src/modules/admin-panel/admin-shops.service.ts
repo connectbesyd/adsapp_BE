@@ -89,6 +89,7 @@ export class AdminShopsService {
             { slug: { contains: q.q.toLowerCase() } },
             { owner: { phone: { contains: q.q.replace(/\s/g, '') } } },
             { owner: { email: { contains: q.q.toLowerCase() } } },
+            { referralCode: q.q.toUpperCase() },
           ],
         }),
         ...(q.cursor && { id: { lt: q.cursor } }),
@@ -156,6 +157,7 @@ export class AdminShopsService {
       addressLine: shop.addressLine,
       landmark: shop.landmark,
       pincode: shop.pincode,
+      referralCode: shop.referralCode,
       // Support sees the shop's numbers masked, like the owner's (rule 13).
       ...shopContacts(shop, actor.role === 'support'),
       photos: shop.photos.map((k) => this.media(k)!),

@@ -28,6 +28,7 @@ type VariantRow = ItemRow['variants'][number];
 export function toVariant(v: VariantRow): ItemVariant {
   return {
     id: v.id,
+    options: v.options,
     label: v.label,
     price: v.price,
     offerPrice: v.offerPrice,
@@ -49,6 +50,7 @@ export function toItem(row: ItemRow, url: Url): Item {
     isOfferItem: row.offerPrice !== null,
     inStock: row.inStock,
     isHidden: row.isHidden,
+    optionNames: row.optionNames,
     variants: row.variants.map(toVariant),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),

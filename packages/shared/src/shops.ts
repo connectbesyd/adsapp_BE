@@ -26,6 +26,23 @@ export const ShopWizardStep = {
   CONTACT: 4,
 } as const;
 
+// ─── Shop QR code ───────────────────────────────────────────────────
+
+/**
+ * A shop's QR code holds its id (decided 16 Dec 2026), as the link `/s/<shop id>`,
+ * so a phone camera opens it. The id never changes; the public shop endpoints
+ * take the slug or the id. A slug always ends in `-` + 4 base-36 characters
+ * (`makeSlug`), so it never looks like an id.
+ */
+export function isShopId(value: string): boolean {
+  return z.uuid().safeParse(value).success;
+}
+
+/** Path the shop's QR code opens: the web app moves it on to `/s/<slug>`. */
+export function shopQrPath(shopId: string): string {
+  return `/s/${shopId}`;
+}
+
 // ─── Timings ────────────────────────────────────────────────────────
 
 export const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const;
@@ -135,6 +152,27 @@ export const shopBasicsSchema = z.object({
   logo: mediaKey.nullish(),
 });
 export type ShopBasicsInput = z.input<typeof shopBasicsSchema>;
+
+export const REFERRAL_CODE_MAX = 30;
+
+/**
+ * Optional referral code typed when the shop is created (16 Dec 2026). Kept as
+ * typed (trimmed, upper case) so the company can see whose code it was; it is
+ * not checked against anything and can't be changed later. Empty = none.
+ */
+export const referralCodeSchema = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .max(REFERRAL_CODE_MAX)
+  .regex(/^[A-Z0-9-]*$/, 'Use letters, numbers and - only')
+  .transform((v) => v || null);
+
+/** Step 1 when it creates the shop (POST /shop): basics + the optional referral code. */
+export const createShopSchema = shopBasicsSchema.extend({
+  referralCode: referralCodeSchema.nullish(),
+});
+export type CreateShopInput = z.input<typeof createShopSchema>;
 
 /**
  * Step 2 — the pin (anywhere in India) and the address. The pincode is

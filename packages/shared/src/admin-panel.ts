@@ -61,7 +61,7 @@ export type AdminOverview = z.infer<typeof adminOverviewSchema>;
 // ─── Shops (A-04, A-05) ─────────────────────────────────────────────
 
 export const adminShopQuerySchema = z.object({
-  /** Name, slug, owner phone or email. */
+  /** Name, slug, owner phone or email, or the referral code typed at sign-up (exact, any case). */
   q: z.string().trim().min(1).max(100).optional(),
   status: z.enum(ShopStatus).optional(),
   plan: z.enum(PLAN_CODES).optional(),
@@ -128,6 +128,8 @@ export const adminShopDetailSchema = adminShopSummarySchema.extend({
   pincode: z.string().nullable(),
   whatsapp: z.string().nullable(),
   landline: z.string().nullable(),
+  /** Referral code the owner typed when creating the shop; null = none. */
+  referralCode: z.string().nullable(),
   photos: z.array(mediaSchema),
   deliveryAddonUntil: z.iso.datetime().nullable(),
   deliveryEnabled: z.boolean(),

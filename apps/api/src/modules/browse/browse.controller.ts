@@ -124,7 +124,8 @@ export class BrowseController {
   @Get('shops/:slug')
   @ApiOperation({
     summary: 'Public shop page (U-08, U-09); shared links open it (U-19)',
-    description: 'Logged in: also isFollowing and coupon.claimed.',
+    description:
+      "Logged in: also isFollowing and coupon.claimed. `:slug` may also be the shop's id: the shop's QR code holds `/s/<shop id>`.",
   })
   @ApiOkResponse({ type: PublicShopDto })
   @ApiNotFoundResponse({ description: 'NOT_FOUND: no live shop with this link' })
@@ -137,7 +138,7 @@ export class BrowseController {
   @ApiOperation({
     summary: "More of a shop's items, 50 a page (U-09, LIM-15)",
     description:
-      'The shop page carries page 1 (itemsHasMore says if there is more). Visible items, offer items first; empty when the shop does not take orders.',
+      "The shop page carries page 1 (itemsHasMore says if there is more). Visible items, offer items first; empty when the shop does not take orders. `:slug` may also be the shop's id.",
   })
   @ApiOkResponse({ type: PublicItemPageDto })
   @ApiNotFoundResponse({ description: 'NOT_FOUND: no live shop with this link' })

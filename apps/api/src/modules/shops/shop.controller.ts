@@ -35,6 +35,7 @@ import {
   DeliverySettingsDto,
   OwnerShopDto,
   PublishShopDto,
+  CreateShopDto,
   ShopBasicsDto,
   ShopContactDto,
   ShopSocialDto,
@@ -69,11 +70,11 @@ export class ShopController {
   @ApiOperation({
     summary: 'Wizard step 1 (Basics): create the shop',
     description:
-      'One shop per owner. Status starts as setting_up. WhatsApp defaults to the verified phone. Upload the logo afterwards and save it with PUT /shop/basics.',
+      'One shop per owner. Status starts as setting_up. WhatsApp defaults to the verified phone. Upload the logo afterwards and save it with PUT /shop/basics. referralCode is optional (letters, numbers, -; saved in upper case, never changed later, seen by admins).',
   })
   @ApiCreatedResponse({ type: OwnerShopDto })
   @ApiConflictResponse({ description: 'SHOP_ALREADY_EXISTS' })
-  create(@CurrentUser() user: RequestUser, @Body() body: ShopBasicsDto): Promise<OwnerShop> {
+  create(@CurrentUser() user: RequestUser, @Body() body: CreateShopDto): Promise<OwnerShop> {
     return this.profile.create(user.id, body);
   }
 

@@ -39,6 +39,8 @@ model Shop {
   facebookUrl        String?                               @map("facebook_url")
   youtubeUrl         String?                               @map("youtube_url")
   linkedinUrl        String?                               @map("linkedin_url")
+  /// Optional referral code typed when the shop was created (upper case), so the company can see whose code it was. Never changed.
+  referralCode       String?                               @map("referral_code")
   status             ShopStatus                            @default(setting_up)
   statusReason       String?                               @map("status_reason")
   /// Last completed wizard step, so the owner resumes where they stopped.
@@ -113,6 +115,7 @@ model Shop {
   @@index([status, categoryId])
   @@index([pincode, status])
   @@index([createdAt])
+  @@index([referralCode])
   /// Admin shop search (`contains` = ILIKE '%…%'): trigram indexes, else a full scan (LIM-19).
   @@index([name(ops: raw("gin_trgm_ops"))], type: Gin, map: "shops_name_trgm_idx")
   @@index([slug(ops: raw("gin_trgm_ops"))], type: Gin, map: "shops_slug_trgm_idx")
@@ -176,6 +179,9 @@ model Item {
   /// A manager removed this item (A-11): it stays hidden and the shop can't show it again.
   removedAt   DateTime? @map("removed_at") @db.Timestamptz(3)
   sortOrder   Int       @default(0) @map("sort_order")
+  /// Names of the attributes its variants differ by, 1 or 2 when it has
+  /// variants (e.g. ["Size", "Flavour"], decided 16 Dec 2026); empty otherwise.
+  optionNames String[]  @default([]) @map("option_names")
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
@@ -191,19 +197,23 @@ model Item {
 }
 
 /// Sizes or quantities of one item, each with its own price (decided 14 Dec
-/// 2026), e.g. tea powder 2 kg / 4 kg / 5 kg. An item with variants is ordered
+/// 2026), e.g. tea powder 2 kg / 4 kg / 5 kg. Since 16 Dec 2026 a variant is
+/// one combination of up to 2 attributes (the item's `optionNames`), e.g.
+/// cake "1 kg" + "Chocolate", with its own price and stock. An item with variants is ordered
 /// by variant; its own price and offer price are a copy of its cheapest
 /// variant's (for "from ₹X", sorting and offer-item badges). Variants don't
 /// count against the package's item limit.
 model ItemVariant {
-  id         String  @id @default(uuid(7)) @db.Uuid
-  itemId     String  @map("item_id") @db.Uuid
-  /// e.g. "2 kg", "500 ml", "XL".
+  id         String   @id @default(uuid(7)) @db.Uuid
+  itemId     String   @map("item_id") @db.Uuid
+  /// Its values, in the order of the item's `optionNames`, e.g. ["1 kg", "Chocolate"].
+  options    String[] @default([])
+  /// The values joined for orders and alerts, e.g. "1 kg · Chocolate" (built by the API).
   label      String
   price      Int // paise
-  offerPrice Int?    @map("offer_price") // paise, below price
-  inStock    Boolean @default(true) @map("in_stock")
-  sortOrder  Int     @default(0) @map("sort_order")
+  offerPrice Int?     @map("offer_price") // paise, below price
+  inStock    Boolean  @default(true) @map("in_stock")
+  sortOrder  Int      @default(0) @map("sort_order")
 
   item       Item        @relation(fields: [itemId], references: [id], onDelete: Cascade)
   orderItems OrderItem[]

@@ -5,6 +5,7 @@ import {
   deliveryAddonActive,
   ErrorCode,
   type OwnerShop,
+  type createShopSchema,
   type shopBasicsSchema,
   type shopContactSchema,
   type shopSocialSchema,
@@ -27,6 +28,7 @@ import { ShopMediaService } from './shop-media.service';
 import { statusCard } from './shop-status';
 
 type Basics = z.output<typeof shopBasicsSchema>;
+type NewShop = z.output<typeof createShopSchema>;
 type Location = z.output<typeof shopLocationSchema>;
 type Photos = z.output<typeof shopPhotosSchema>;
 type Contact = z.output<typeof shopContactSchema>;
@@ -53,7 +55,7 @@ export class ShopProfileService {
   }
 
   /** Step 1 creates the shop. One shop per owner; WhatsApp defaults to the verified phone. */
-  async create(ownerId: string, input: Basics): Promise<OwnerShop> {
+  async create(ownerId: string, input: NewShop): Promise<OwnerShop> {
     if (input.logo) {
       // Upload URLs need the shop id: upload the logo after this call, then save basics again.
       throw new AppError(
@@ -79,6 +81,7 @@ export class ShopProfileService {
             slug: makeSlug(input.name),
             categoryId: input.categoryId,
             description: input.description ?? null,
+            referralCode: input.referralCode ?? null,
             whatsapp: owner.phone,
             wizardStep: ShopWizardStep.BASICS,
           },

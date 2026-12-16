@@ -19,7 +19,7 @@ import { PrismaService } from '../../infra/prisma/prisma.service';
 import { INCOMING_PREFIX } from '../media/media-keys';
 import { ShopMediaService, shopMediaPrefix } from '../shops/shop-media.service';
 import { itemInclude, toItem } from './catalog.mapper';
-import { itemPrice, saveVariants } from './item-variants';
+import { itemPrice, optionNames, saveVariants } from './item-variants';
 import { PlanLimitService } from './plan-limit.service';
 
 type ItemInput = z.output<typeof itemInputSchema>;
@@ -41,8 +41,9 @@ const itemRemoved = () =>
  * customers. A shop has at most its package's `maxItems` items (Basic + Delivery
  * 50, Premium + Delivery 100 by default), never more than the admin setting
  * `maxItemsPerShop` (ITEMS_LIMIT_REACHED, audit LIM-15), and the list comes a
- * page at a time. An item can have up to 10 sizes, each with its own price
- * (`item-variants.ts`); sizes don't count against the item limit.
+ * page at a time. An item can have up to 30 variants (combinations of up to 2
+ * attributes such as Size and Flavour), each with its own price
+ * (`item-variants.ts`); variants don't count against the item limit.
  */
 @Injectable()
 export class ItemsService {
@@ -112,7 +113,13 @@ export class ItemsService {
       const cap = await this.limits.itemLimit(tx, shopId, maxItemsPerShop);
       await assertRoomForItems(tx, shopId, 1, cap);
       const item = await tx.item.create({
-        data: { shopId, ...fields(input), ...itemPrice(input), photo: input.photo ?? null },
+        data: {
+          shopId,
+          ...fields(input),
+          ...itemPrice(input),
+          optionNames: optionNames(input),
+          photo: input.photo ?? null,
+        },
       });
       await saveVariants(tx, item.id, input.variants);
       return tx.item.findUniqueOrThrow({ where: { id: item.id }, include: itemInclude });
@@ -135,7 +142,12 @@ export class ItemsService {
       await saveVariants(tx, id, input.variants);
       return tx.item.update({
         where: { id },
-        data: { ...fields(input), ...itemPrice(input), photo: input.photo ?? null },
+        data: {
+          ...fields(input),
+          ...itemPrice(input),
+          optionNames: optionNames(input),
+          photo: input.photo ?? null,
+        },
         include: itemInclude,
       });
     });

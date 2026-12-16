@@ -158,9 +158,16 @@ export const publicItemSchema = z.object({
   /** False when the item, or every one of its sizes, is out of stock. */
   inStock: z.boolean(),
   /**
-   * Sizes in display order, each with its own price (decided 14 Dec 2026); the
-   * customer picks one and the cart sends its `variantId`. Empty = one price.
-   * With sizes, `price` / `offerPrice` are the cheapest size's ("from ₹X").
+   * The attributes its variants differ by, 1 or 2, e.g. ["Size", "Flavour"]
+   * (decided 16 Dec 2026). Empty = one price.
+   */
+  optionNames: z.array(z.string()),
+  /**
+   * Variants in display order, each with its own price (decided 14 Dec 2026)
+   * and one value per attribute (`options`); the customer picks a value for
+   * each attribute and the cart sends the matching `variantId`. Only the
+   * combinations the shop sells are listed. Empty = one price. With
+   * variants, `price` / `offerPrice` are the cheapest one's ("from ₹X").
    */
   variants: z.array(itemVariantSchema),
 });

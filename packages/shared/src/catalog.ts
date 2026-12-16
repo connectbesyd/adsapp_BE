@@ -55,17 +55,43 @@ const offerBelowPriceIssue = {
 
 /**
  * Sizes or quantities of one item, each with its own price (decided 14 Dec
- * 2026), e.g. tea powder 2 kg / 4 kg / 5 kg / 6 kg. They don't count against
- * the package's item limit.
+ * 2026), e.g. tea powder 2 kg / 4 kg / 5 kg / 6 kg. Since 16 Dec 2026 a
+ * variant is one combination of up to 2 attributes, e.g. a cake by Size
+ * (500 g, 1 kg) and Flavour (Chocolate, Vanilla): "1 kg · Chocolate" has its
+ * own price and stock, and the owner leaves out combinations they don't sell.
+ * Variants don't count against the package's item limit.
  */
-export const ITEM_VARIANT_LIMITS = { MAX: 10, LABEL_MAX: 30 } as const;
+export const ITEM_VARIANT_LIMITS = {
+  /** Variants (combinations) per item. */
+  MAX: 30,
+  /** Attributes per item, e.g. Size and Flavour. */
+  OPTIONS_MAX: 2,
+  /** An attribute's name, e.g. "Flavour". */
+  OPTION_NAME_MAX: 20,
+  /** One value, e.g. "500 ml" or "Chocolate". */
+  VALUE_MAX: 30,
+} as const;
 
-/** One size in an item form. `id` keeps an existing size (carts that hold it stay valid). */
+/** How a variant's values are joined in its label, e.g. "1 kg · Chocolate". */
+export const VARIANT_LABEL_SEPARATOR = ' · ';
+
+/** A variant's label: its values in attribute order, e.g. "1 kg · Chocolate". */
+export const variantLabel = (options: readonly string[]): string =>
+  options.join(VARIANT_LABEL_SEPARATOR);
+
+/**
+ * One variant in an item form. `id` keeps an existing one (carts that hold it
+ * stay valid). `options` are its values in the order of the item's
+ * `optionNames`; the server builds the label from them.
+ */
 export const itemVariantInputSchema = z
   .object({
     id: z.uuid().optional(),
-    /** e.g. "2 kg", "500 ml", "XL". */
-    label: z.string().trim().min(1).max(ITEM_VARIANT_LIMITS.LABEL_MAX),
+    /** e.g. ["1 kg", "Chocolate"]. */
+    options: z
+      .array(z.string().trim().min(1, 'Enter a value').max(ITEM_VARIANT_LIMITS.VALUE_MAX))
+      .min(1)
+      .max(ITEM_VARIANT_LIMITS.OPTIONS_MAX),
     price: paise,
     offerPrice: paise.nullish(),
     inStock: z.boolean().default(true),
@@ -75,15 +101,22 @@ export type ItemVariantInput = z.input<typeof itemVariantInputSchema>;
 
 /**
  * Body of POST /shop/items and PUT /shop/items/:id (the whole item). With
- * `variants`, the customer picks one and each has its own price; the item's
- * `price` and `offerPrice` are then ignored (the server copies the cheapest
- * size's). Without, `price` is required.
+ * `variants`, `optionNames` names their 1 or 2 attributes (e.g. ["Size"] or
+ * ["Size", "Flavour"]), every variant has one value per attribute, the
+ * customer picks one variant and each has its own price; the item's `price`
+ * and `offerPrice` are then ignored (the server copies the cheapest
+ * variant's). Without, `price` is required and `optionNames` is ignored.
  */
 export const itemInputSchema = itemFields
   .extend({
     price: paise.nullish(),
     photo: mediaKeySchema.nullish(),
-    /** Up to ITEM_VARIANT_LIMITS.MAX sizes, in display order; none = one price. */
+    /** The attributes' names, e.g. ["Size", "Flavour"]; needed with variants. */
+    optionNames: z
+      .array(z.string().trim().min(1, 'Name this option').max(ITEM_VARIANT_LIMITS.OPTION_NAME_MAX))
+      .max(ITEM_VARIANT_LIMITS.OPTIONS_MAX)
+      .default([]),
+    /** Up to ITEM_VARIANT_LIMITS.MAX variants, in display order; none = one price. */
     variants: z.array(itemVariantInputSchema).max(ITEM_VARIANT_LIMITS.MAX).default([]),
   })
   .superRefine((i, ctx) => {
@@ -95,21 +128,49 @@ export const itemInputSchema = itemFields
       }
       return;
     }
+    if (i.optionNames.length === 0) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['optionNames'],
+        message: 'Name the option, e.g. Size',
+      });
+      return;
+    }
+    const names = new Set<string>();
+    i.optionNames.forEach((name, n) => {
+      const key = name.toLowerCase();
+      if (names.has(key)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['optionNames', n],
+          message: 'This option is listed twice',
+        });
+      }
+      names.add(key);
+    });
     const seen = new Set<string>();
     i.variants.forEach((v, n) => {
-      const key = v.label.toLowerCase();
+      if (v.options.length !== i.optionNames.length) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['variants', n, 'options'],
+          message: `Give a value for ${i.optionNames.join(' and ')}`,
+        });
+        return;
+      }
+      const key = v.options.map((o) => o.toLowerCase()).join('\u0000');
       if (seen.has(key)) {
         ctx.addIssue({
           code: 'custom',
-          path: ['variants', n, 'label'],
-          message: 'This size is listed twice',
+          path: ['variants', n, 'options'],
+          message: `${variantLabel(v.options)} is listed twice`,
         });
       }
       seen.add(key);
     });
     const ids = i.variants.flatMap((v) => (v.id ? [v.id] : []));
     if (new Set(ids).size !== ids.length) {
-      ctx.addIssue({ code: 'custom', path: ['variants'], message: 'A size is listed twice' });
+      ctx.addIssue({ code: 'custom', path: ['variants'], message: 'A variant is listed twice' });
     }
   });
 export type ItemInput = z.input<typeof itemInputSchema>;
@@ -122,6 +183,9 @@ export type ImportItemsInput = z.input<typeof importItemsSchema>;
 
 export const itemVariantSchema = z.object({
   id: z.string(),
+  /** Its values in the order of the item's `optionNames`, e.g. ["1 kg", "Chocolate"]. */
+  options: z.array(z.string()),
+  /** The values joined, e.g. "1 kg · Chocolate"; what orders show. */
   label: z.string(),
   price: z.number().int(),
   offerPrice: z.number().int().nullable(),
@@ -145,7 +209,9 @@ export const itemSchema = z.object({
   isOfferItem: z.boolean(),
   inStock: z.boolean(),
   isHidden: z.boolean(),
-  /** Sizes in display order; empty = one price. */
+  /** The attributes its variants differ by, e.g. ["Size", "Flavour"]; empty = one price. */
+  optionNames: z.array(z.string()),
+  /** Variants in display order; empty = one price. */
   variants: z.array(itemVariantSchema),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),

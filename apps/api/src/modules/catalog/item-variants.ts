@@ -1,5 +1,5 @@
 import { HttpStatus } from '@nestjs/common';
-import { ErrorCode, type itemInputSchema } from '@adsapp/shared';
+import { ErrorCode, type itemInputSchema, variantLabel } from '@adsapp/shared';
 import type { z } from 'zod';
 import { AppError } from '../../common/errors/app-error';
 import type { Prisma } from '../../generated/prisma/client';
@@ -35,6 +35,11 @@ export function itemPrice(input: Pick<ItemInput, 'price' | 'offerPrice' | 'varia
   return { price: input.price!, offerPrice: input.offerPrice ?? null };
 }
 
+/** The attribute names to store: the input's with variants, none without. */
+export function optionNames(input: Pick<ItemInput, 'optionNames' | 'variants'>): string[] {
+  return input.variants.length > 0 ? input.optionNames : [];
+}
+
 /**
  * Makes the item's sizes match the form: sizes sent with their `id` are
  * updated (carts holding them stay valid), new ones are added, and the rest
@@ -61,7 +66,8 @@ export async function saveVariants(
   if (removed.length > 0) await tx.itemVariant.deleteMany({ where: { id: { in: removed } } });
   for (const [sortOrder, v] of variants.entries()) {
     const data = {
-      label: v.label,
+      options: v.options,
+      label: variantLabel(v.options),
       price: v.price,
       offerPrice: v.offerPrice ?? null,
       inStock: v.inStock,

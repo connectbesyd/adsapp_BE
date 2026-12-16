@@ -4,6 +4,7 @@ import {
   shopDeliverySchema,
   ownerShopSchema,
   publishShopSchema,
+  createShopSchema,
   shopBasicsSchema,
   shopContactSchema,
   shopSocialSchema,
@@ -22,6 +23,7 @@ import { createZodDto } from 'nestjs-zod';
 
 // Request bodies
 export class ShopBasicsDto extends createZodDto(shopBasicsSchema) {}
+export class CreateShopDto extends createZodDto(createShopSchema) {}
 export class ShopLocationDto extends createZodDto(shopLocationSchema) {}
 export class ShopPhotosDto extends createZodDto(shopPhotosSchema) {}
 export class ShopContactDto extends createZodDto(shopContactSchema) {}

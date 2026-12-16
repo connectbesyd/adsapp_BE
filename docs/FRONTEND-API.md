@@ -78,7 +78,7 @@ Useful for frontend work:
 - **Body:** JSON (`Content-Type: application/json`). Every response is JSON except the two invoice pages (HTML) and `GET /admin/revenue?format=csv`.
 - **Auth header:** `Authorization: Bearer <accessToken>` on every route that needs login.
 - **Cookies:** send `credentials: 'include'` on the `/auth/*` calls (login, refresh, logout), so the httpOnly refresh cookie is set and sent. Including it on every call is harmless.
-- **IDs** are UUID strings. Shops also have a `slug` used in public URLs (`/browse/shops/{slug}`).
+- **IDs** are UUID strings. Shops also have a `slug` used in public URLs (`/browse/shops/{slug}`, which also takes the shop's id, for shop QR codes).
 - **Dates and times:** the API sends ISO 8601 date-times in **UTC** (`2026-12-10T04:30:00.000Z`). **Show them in India time (Asia/Kolkata).** Plain days are `YYYY-MM-DD` (India days). Clock times in timings and sessions are `"HH:MM"` 24-hour (`"24:00"` allowed as a closing time).
 - **Money is integer paise.** `29900` = ₹299.00. Divide by 100 only for display. Package and pack prices are **excluding GST** unless the field says `WithGst` (e.g. `priceWithGst`). Never send prices to the API; it always calculates them itself.
 - **Phone numbers:** send a 10-digit Indian mobile with or without `+91`, `91` or `0`; spaces and dashes are fine. The API stores and returns `+919876543210`.
@@ -1620,7 +1620,7 @@ Live events that have not ended, 20 per page. sort=popular (default): likes, nea
 
 🌐 **Public, login optional** — send the access token when logged in to get personal fields (an *expired* token still answers `TOKEN_EXPIRED`, so refresh first).
 
-Logged in: also isFollowing and coupon.claimed.
+Logged in: also isFollowing and coupon.claimed. `{slug}` may also be the shop's id: the shop's QR code holds `/s/<shop id>` (`shopQrPath`, `isShopId` in `@adsapp/shared`), and the web app moves it on to `/s/<slug>`. `/browse/shops/{slug}/items` takes the id too.
 
 **Path parameters**
 
@@ -4950,7 +4950,7 @@ PUT the file there, then send the key to POST /reports/uploads/confirm.
 
 🔒 **Login required** — roles: `owner`.
 
-One shop per owner. Status starts as setting_up. WhatsApp defaults to the verified phone. Upload the logo afterwards and save it with PUT /shop/basics.
+One shop per owner. Status starts as setting_up. WhatsApp defaults to the verified phone. Upload the logo afterwards and save it with PUT /shop/basics. Optional `referralCode` (letters, numbers, `-`, at most 30; saved in upper case, `""` = none; `createShopSchema` in `@adsapp/shared`): kept on the shop, never changed later, shown to admins on the shop and found by the admin shop search. `PUT /shop/basics` ignores it.
 
 **Request body**
 

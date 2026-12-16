@@ -1,4 +1,4 @@
-import { ErrorCode, shopSocialSchema } from '@adsapp/shared';
+import { createShopSchema, ErrorCode, shopBasicsSchema, shopSocialSchema } from '@adsapp/shared';
 import { AppError } from '../../common/errors/app-error';
 import type { PrismaService } from '../../infra/prisma/prisma.service';
 import { argOf } from '../../testing/mock-args';
@@ -112,6 +112,26 @@ describe('ShopProfileService (S-02)', () => {
         deliveryLive: false,
         itemsEnabled: false,
       });
+    });
+
+    it('saves the referral code typed at creation, upper case', async () => {
+      const input = createShopSchema.parse({ ...basics, referralCode: '  ravi-42-m ' });
+      await service.create('owner', input);
+      expect(argOf(shop.create)).toMatchObject({ data: { referralCode: 'RAVI-42-M' } });
+    });
+
+    it('saves no referral code when none or an empty one is typed', async () => {
+      await service.create('owner', createShopSchema.parse({ ...basics, referralCode: '' }));
+      expect(argOf(shop.create)).toMatchObject({ data: { referralCode: null } });
+    });
+
+    it('refuses a referral code with other characters or over 30 long', () => {
+      expect(createShopSchema.safeParse({ ...basics, referralCode: 'RAVI 42' }).success).toBe(false);
+      expect(createShopSchema.safeParse({ ...basics, referralCode: 'A'.repeat(31) }).success).toBe(false);
+    });
+
+    it('never changes the referral code after creation (PUT /shop/basics drops it)', () => {
+      expect(shopBasicsSchema.parse({ ...basics, referralCode: 'X1' })).not.toHaveProperty('referralCode');
     });
 
     it('allows one shop per owner', async () => {

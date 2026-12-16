@@ -82,7 +82,14 @@ describe('Store items only for shops that take delivery orders (S-06)', () => {
   );
   const error = (p: Promise<unknown>) =>
     p.then(() => 'ok').catch((e: AppError) => ({ code: e.code, details: e.details }));
-  const item = { name: 'Bangles', price: 100, inStock: true, isHidden: false, variants: [] };
+  const item = {
+    name: 'Bangles',
+    price: 100,
+    inStock: true,
+    isHidden: false,
+    optionNames: [],
+    variants: [],
+  };
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -115,9 +122,10 @@ describe('Store items only for shops that take delivery orders (S-06)', () => {
       ...item,
       name: 'Tea powder',
       price: null,
+      optionNames: ['Size'],
       variants: [
-        { label: '5 kg', price: 110000, inStock: true },
-        { label: '2 kg', price: 50000, offerPrice: 45000, inStock: true },
+        { options: ['5 kg'], price: 110000, inStock: true },
+        { options: ['2 kg'], price: 50000, offerPrice: 45000, inStock: true },
       ],
     };
     await expect(error(service.create('s1', tea))).resolves.toBe('ok');
@@ -125,6 +133,7 @@ describe('Store items only for shops that take delivery orders (S-06)', () => {
       name: 'Tea powder',
       price: 50000,
       offerPrice: 45000,
+      optionNames: ['Size'],
     });
     expect(db.itemVariant.create).toHaveBeenCalledTimes(2);
   });

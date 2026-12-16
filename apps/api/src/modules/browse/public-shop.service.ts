@@ -5,6 +5,7 @@ import {
   discountLabel,
   ErrorCode,
   isDeliveringAt,
+  isShopId,
   isOpenAt,
   ITEM_LIMITS,
   type Media,
@@ -56,6 +57,11 @@ const offerInclude = {
 
 type OfferRow = Prisma.OfferGetPayload<{ include: typeof offerInclude }>;
 
+/** A live shop by its slug, or by its id (the shop's QR code holds the id). */
+export function liveShopWhere(slugOrId: string): Prisma.ShopWhereInput {
+  return isShopId(slugOrId) ? { id: slugOrId, status: 'live' } : { slug: slugOrId, status: 'live' };
+}
+
 /**
  * The public shop page (U-08, U-09) and a shared offer (U-19). Only `live`
  * shops and live offers are shown; anything else is NOT_FOUND. Logged-in
@@ -71,7 +77,7 @@ export class PublicShopService {
   async shop(slug: string, userId?: string): Promise<PublicShop> {
     const now = new Date();
     const shop = await this.prisma.shop.findFirst({
-      where: { slug, status: 'live' },
+      where: liveShopWhere(slug),
       include: {
         category: { select: { slug: true, name: true } },
         offers: {
@@ -159,7 +165,7 @@ export class PublicShopService {
   /** More items of a live shop that takes orders (LIM-15); none otherwise. */
   async items(slug: string, page: number): Promise<PublicItemPage> {
     const shop = await this.prisma.shop.findFirst({
-      where: { slug, status: 'live' },
+      where: liveShopWhere(slug),
       select: { id: true, deliveryAddonUntil: true, deliveryEnabled: true },
     });
     if (!shop) throw notFound('This shop is not on Adsapp right now.');
@@ -180,9 +186,10 @@ export class PublicShopService {
         price: number;
         offer_price: number | null;
         in_stock: boolean;
+        option_names: string[];
       }[]
     >`
-      SELECT id, name, description, category, photo, price, offer_price, in_stock
+      SELECT id, name, description, category, photo, price, offer_price, in_stock, option_names
       FROM items WHERE shop_id = ${shopId}::uuid AND NOT is_hidden
       ORDER BY (offer_price IS NULL), sort_order, name, id
       LIMIT ${size + 1} OFFSET ${(page - 1) * size}`;
@@ -206,6 +213,7 @@ export class PublicShopService {
         discountPercent: discountPercent(i.price, i.offer_price),
         isOfferItem: i.offer_price !== null,
         inStock: i.in_stock && (sizes.length === 0 || sizes.some((v) => v.inStock)),
+        optionNames: sizes.length > 0 ? i.option_names : [],
         variants: sizes.map(toVariant),
       };
     });

@@ -10,7 +10,7 @@ const V9 = '0196f2a0-0000-7000-8000-0000000000c9';
 
 describe('Item sizes, each with its own price (decided 14 Dec 2026)', () => {
   const size = (label: string, price: number, offerPrice: number | null = null) => ({
-    label,
+    options: [label],
     price,
     offerPrice,
     inStock: true,
@@ -30,8 +30,8 @@ describe('Item sizes, each with its own price (decided 14 Dec 2026)', () => {
     });
   });
 
-  it('the form: a price without sizes; with sizes, unique labels, offer below price, at most 10', () => {
-    const base = { name: 'Tea powder' };
+  it('the form: a price without sizes; with sizes, unique values, offer below price, at most 30', () => {
+    const base = { name: 'Tea powder', optionNames: ['Size'] };
     expect(itemInputSchema.safeParse(base).success).toBe(false);
     expect(itemInputSchema.safeParse({ ...base, price: 100 }).success).toBe(true);
     expect(itemInputSchema.safeParse({ ...base, variants: [size('2 kg', 500)] }).success).toBe(
@@ -48,6 +48,34 @@ describe('Item sizes, each with its own price (decided 14 Dec 2026)', () => {
       size(`${n} kg`, 100),
     );
     expect(itemInputSchema.safeParse({ ...base, variants: many }).success).toBe(false);
+    // Variants need the attribute named.
+    expect(
+      itemInputSchema.safeParse({ name: 'Tea', optionNames: [], variants: [size('2 kg', 500)] })
+        .success,
+    ).toBe(false);
+  });
+
+  it('two attributes (16 Dec 2026): one value each, unique combinations, unique names', () => {
+    const cake = (...v: [string, string, number][]) => ({
+      name: 'Cake',
+      optionNames: ['Size', 'Flavour'],
+      variants: v.map(([s, f, price]) => ({ options: [s, f], price })),
+    });
+    const ok = (body: unknown) => itemInputSchema.safeParse(body).success;
+    expect(ok(cake(['1 kg', 'Chocolate', 450], ['1 kg', 'Vanilla', 400]))).toBe(true);
+    // The same combination twice, case ignored.
+    expect(ok(cake(['1 kg', 'Chocolate', 450], ['1 KG', 'chocolate', 400]))).toBe(false);
+    // A value missing for one attribute.
+    expect(ok({ ...cake(), variants: [{ options: ['1 kg'], price: 450 }] })).toBe(false);
+    // More than 2 attributes, or the same name twice.
+    expect(ok({ ...cake(['1 kg', 'Chocolate', 450]), optionNames: ['Size', 'size'] })).toBe(false);
+    expect(
+      ok({
+        name: 'Cake',
+        optionNames: ['Size', 'Flavour', 'Shape'],
+        variants: [{ options: ['1 kg', 'Chocolate', 'Heart'], price: 450 }],
+      }),
+    ).toBe(false);
   });
 
   describe('saveVariants', () => {
@@ -72,10 +100,17 @@ describe('Item sizes, each with its own price (decided 14 Dec 2026)', () => {
       expect(tx.itemVariant.deleteMany).toHaveBeenCalledWith({ where: { id: { in: [V1] } } });
       expect(argOf(tx.itemVariant.update)).toMatchObject({
         where: { id: V2 },
-        data: { label: '4 kg', price: 90000, sortOrder: 0 },
+        data: { options: ['4 kg'], label: '4 kg', price: 90000, sortOrder: 0 },
       });
       expect(argOf(tx.itemVariant.create)).toMatchObject({
         data: { itemId: 'i1', label: '6 kg', sortOrder: 1 },
+      });
+    });
+
+    it('builds the label from two values', async () => {
+      await run([{ options: ['1 kg', 'Chocolate'], price: 45000, inStock: true }]);
+      expect(argOf(tx.itemVariant.create)).toMatchObject({
+        data: { options: ['1 kg', 'Chocolate'], label: '1 kg · Chocolate' },
       });
     });
 

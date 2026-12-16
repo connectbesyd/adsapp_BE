@@ -123,7 +123,7 @@ export class AdminShopsController {
   @Get()
   @ApiOperation({
     summary:
-      'Search and filter shops by name, owner contact, status, plan, pincode, district, state, category; pincodeSuspect=true lists shops whose pin is far from their pincode',
+      'Search and filter shops by name, owner contact, referral code, status, plan, pincode, district, state, category; pincodeSuspect=true lists shops whose pin is far from their pincode',
   })
   @ApiOkResponse({ type: AdminShopPageDto })
   list(@CurrentUser() actor: RequestUser, @Query() q: AdminShopQueryDto): Promise<AdminShopPage> {
