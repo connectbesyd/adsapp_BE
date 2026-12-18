@@ -11,6 +11,7 @@ import {
   type Ticket,
   type TicketList,
   type TicketMessage,
+  ticketRef,
 } from '@adsapp/shared';
 import type { z } from 'zod';
 import { logActivity } from '../../common/activity-log/activity-log';
@@ -180,7 +181,7 @@ export class TicketsService {
         {
           userId: ticket.createdById,
           type: 'ticket_reply',
-          title: `Reply to ticket #${ticket.number}`,
+          title: `Reply to ticket ${ticketRef(ticket.number)}`,
           body: input.body.length > 120 ? `${input.body.slice(0, 117)}…` : input.body,
           link: `/help/tickets/${id}`,
         },

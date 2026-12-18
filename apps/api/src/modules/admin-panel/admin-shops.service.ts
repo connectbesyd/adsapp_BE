@@ -5,6 +5,7 @@ import {
   type adminShopEditSchema,
   type AdminShopPage,
   type adminShopQuerySchema,
+  type newShopsQuerySchema,
   type AdminShopSummary,
   ErrorCode,
   maskEmail,
@@ -25,6 +26,7 @@ import { ShopStatusService, type ShopStatusAction } from '../moderation/shop-sta
 import { shopContacts } from './contact-mask';
 
 type Query = z.output<typeof adminShopQuerySchema>;
+type NewShopsQuery = z.output<typeof newShopsQuerySchema>;
 type Edit = z.output<typeof adminShopEditSchema>;
 
 const DAY = 86_400_000;
@@ -105,26 +107,52 @@ export class AdminShopsService {
     };
   }
 
-  /** A-04: waiting to go live first, then live in the last 7 days. */
-  async newShops(actor: RequestUser): Promise<NewShops> {
+  /**
+   * A-04: waiting to go live first, then live in the last 7 days, 50 a page
+   * each. `list` asks for the next page of one of them.
+   */
+  async newShops(actor: RequestUser, q: NewShopsQuery): Promise<NewShops> {
     const since = new Date(Date.now() - 7 * DAY);
+    const pageOf = async (
+      where: Prisma.ShopWhereInput,
+      orderBy: Prisma.ShopOrderByWithRelationInput[],
+      cursor: string | undefined,
+    ) => {
+      const rows = await this.prisma.shop.findMany({
+        where,
+        orderBy,
+        ...(cursor && { cursor: { id: cursor }, skip: 1 }),
+        take: q.limit + 1,
+        include: summaryInclude,
+      });
+      const page = rows.slice(0, q.limit);
+      return {
+        shops: await this.summaries(actor, page),
+        next: rows.length > q.limit ? (page[page.length - 1]?.id ?? null) : null,
+      };
+    };
+    const none = { shops: [], next: null };
     const [waiting, recent] = await Promise.all([
-      this.prisma.shop.findMany({
-        where: { status: 'going_live' },
-        orderBy: { publishedAt: 'asc' },
-        take: 100,
-        include: summaryInclude,
-      }),
-      this.prisma.shop.findMany({
-        where: { wentLiveAt: { gte: since } },
-        orderBy: { wentLiveAt: 'desc' },
-        take: 200,
-        include: summaryInclude,
-      }),
+      q.list === 'recent'
+        ? none
+        : pageOf(
+            { status: 'going_live' },
+            [{ publishedAt: 'asc' }, { id: 'asc' }],
+            q.list === 'waiting' ? q.cursor : undefined,
+          ),
+      q.list === 'waiting'
+        ? none
+        : pageOf(
+            { wentLiveAt: { gte: since } },
+            [{ wentLiveAt: 'desc' }, { id: 'desc' }],
+            q.list === 'recent' ? q.cursor : undefined,
+          ),
     ]);
     return {
-      waiting: await this.summaries(actor, waiting),
-      recent: await this.summaries(actor, recent),
+      waiting: waiting.shops,
+      recent: recent.shops,
+      waitingNextCursor: waiting.next,
+      recentNextCursor: recent.next,
     };
   }
 

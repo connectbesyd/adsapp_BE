@@ -247,6 +247,25 @@ describe('ShopProfileService (S-02)', () => {
     });
   });
 
+  describe('updateBasics category', () => {
+    it('keeps a category that was suspended after the shop picked it', async () => {
+      shop.findUniqueOrThrow.mockResolvedValue({ ...shopRow, categoryId: basics.categoryId });
+      places.findActiveCategory.mockResolvedValue(null);
+      await service.updateBasics(SHOP, basics);
+      expect(places.findActiveCategory).not.toHaveBeenCalled();
+      expect(shop.update).toHaveBeenCalled();
+    });
+
+    it('refuses a move to a suspended category', async () => {
+      shop.findUniqueOrThrow.mockResolvedValue({ ...shopRow, categoryId: 'other' });
+      places.findActiveCategory.mockResolvedValue(null);
+      await expect(errorCode(service.updateBasics(SHOP, basics))).resolves.toBe(
+        ErrorCode.CATEGORY_INVALID,
+      );
+      expect(shop.update).not.toHaveBeenCalled();
+    });
+  });
+
   it('blocks edits while the shop is suspended', async () => {
     shop.findUniqueOrThrow.mockResolvedValue({ ...shopRow, status: 'suspended' });
     await expect(errorCode(service.updateBasics(SHOP, basics))).resolves.toBe(

@@ -24,7 +24,12 @@ describe('SubscriptionEventsService: late payments and scheduled packages (audit
   };
   const remoteCancel = { cancel: jest.fn().mockResolvedValue(true) };
   const latePayments = { reject: jest.fn() };
-  const buyer = { buyerName: 'Ravi Stores', buyerContact: 'Ravi', buyerAddress: 'MG Road, 682001', placeOfSupply: 'Kerala' };
+  const buyer = {
+    buyerName: 'Ravi Stores',
+    buyerContact: 'Ravi',
+    buyerAddress: 'MG Road, 682001',
+    placeOfSupply: 'Kerala',
+  };
   const invoices = {
     nextNumber: jest.fn().mockResolvedValue('INV-1'),
     buyer: jest.fn().mockResolvedValue(buyer),
@@ -86,6 +91,20 @@ describe('SubscriptionEventsService: late payments and scheduled packages (audit
       tx.payment.findUnique.mockResolvedValue({ id: 'payment', status: 'paid' });
       await service.activate('new', period, charge);
       expect(latePayments.reject).toHaveBeenCalledWith(expect.anything(), charge, false);
+    });
+
+    it('a retried webhook for a charge already invoiced on a replaced subscription is not refunded (H1)', async () => {
+      const old = row({ status: 'cancelled', razorpaySubscriptionId: 'sub_old' });
+      tx.subscription.findUniqueOrThrow.mockResolvedValue(old);
+      tx.payment.findUnique.mockResolvedValue({
+        id: 'payment',
+        status: 'paid',
+        invoiceNumber: 'ADS/26-27/000004',
+      });
+      await service.activate('old', period, charge);
+      expect(tx.payment.update).not.toHaveBeenCalled();
+      // No charge handed over: the subscription is only cancelled at Razorpay, nothing refunded.
+      expect(latePayments.reject).toHaveBeenCalledWith(old, null, false);
     });
 
     it('a first activation ends the plan it replaces and a scheduled package', async () => {

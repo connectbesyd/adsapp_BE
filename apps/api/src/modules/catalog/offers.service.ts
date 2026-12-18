@@ -167,6 +167,17 @@ export class OffersService {
           'Someone already claimed this coupon, so the discount, terms and dates can no longer change.',
         );
       }
+      // An expired offer took no slot; new dates that bring it back to life
+      // take one now, like publishing it would (audit H2).
+      const now = new Date();
+      if (
+        current.kind === 'offer' &&
+        current.status === 'active' &&
+        current.validTo <= now &&
+        input.validTo > now
+      ) {
+        await this.limits.assertCanAdd(tx, shopId, 'offer', { excludeId: id });
+      }
       if (input.itemIds.length > 0) await this.limits.assertItemsAllowed(tx, shopId);
       await assertShopItems(tx, shopId, input.itemIds);
       await tx.offerItem.deleteMany({ where: { offerId: id } });
@@ -276,7 +287,8 @@ export class OffersService {
           );
         }
       }
-      if (!coupon?.isActive) {
+      // An expired coupon takes no slot, so bringing it back needs one (audit H3).
+      if (!coupon?.isActive || coupon.expiresAt <= new Date()) {
         await this.limits.assertCanAdd(tx, shopId, 'coupon', { excludeId: coupon?.id });
       }
       if (coupon) {

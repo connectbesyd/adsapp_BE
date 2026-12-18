@@ -82,6 +82,8 @@ export class BannersService {
           offerId: input.offerId ?? null,
           startsAt: input.startsAt,
           endsAt: input.endsAt,
+          // No review (decided 18 Dec 2026): it shows from its start; managers can still pause or remove it.
+          status: 'active',
         },
         select: ownerBannerSelect,
       });
@@ -89,7 +91,7 @@ export class BannersService {
     return toOwnerBanner(row, this.url);
   }
 
-  /** Any change sends the banner back to review (BANNER_STATE_INVALID once paused, removed or ended). */
+  /** Saves the change; it shows at once, no review (BANNER_STATE_INVALID once paused, removed or ended). */
   async update(shopId: string, id: string, input: Input): Promise<OwnerBanner> {
     await this.assertShopCanAdvertise(shopId);
     await this.media.assertKeys(shopId, ShopMediaKind.AREA_BANNER, [input.image], 'image');
@@ -115,7 +117,8 @@ export class BannersService {
           offerId: input.offerId ?? null,
           startsAt: input.startsAt,
           endsAt: input.endsAt,
-          status: 'pending_review',
+          // A banner made before 18 Dec 2026 that was waiting or rejected goes live too.
+          status: 'active',
           statusReason: null,
           reviewedAt: null,
           reviewedById: null,

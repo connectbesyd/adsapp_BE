@@ -45,13 +45,19 @@ export class ApprovalsService {
   ) {}
 
   async list(actor: RequestUser, q: Query): Promise<ApprovalList> {
+    const dir = q.status === 'pending' ? 'asc' : 'desc';
     const rows = await this.prisma.approvalRequest.findMany({
       where: { status: q.status, ...(actor.role !== 'super_admin' && { requestedById: actor.id }) },
-      orderBy: { createdAt: q.status === 'pending' ? 'asc' : 'desc' },
-      take: q.limit,
+      orderBy: [{ createdAt: dir }, { id: dir }],
+      ...(q.cursor && { cursor: { id: q.cursor }, skip: 1 }),
+      take: q.limit + 1,
       include,
     });
-    return { approvals: rows.map(toApproval) };
+    const page = rows.slice(0, q.limit);
+    return {
+      approvals: page.map(toApproval),
+      nextCursor: rows.length > q.limit ? (page[page.length - 1]?.id ?? null) : null,
+    };
   }
 
   async approve(

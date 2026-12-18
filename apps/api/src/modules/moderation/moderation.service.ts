@@ -69,6 +69,7 @@ export class ModerationService {
   async queue(q: QueueQuery): Promise<ModerationQueue> {
     const since = new Date(Date.now() - 30 * DAY);
     // Shop content only: event reports have no shop and have their own queue (A-11b).
+    // Ranked and paged in the database: one page of shops, never every reported shop.
     const grouped = await this.prisma.report.groupBy({
       by: ['shopId'],
       where: {
@@ -79,8 +80,17 @@ export class ModerationService {
       },
       _count: { _all: true },
       _max: { createdAt: true, handledAt: true },
+      orderBy:
+        q.view === 'handled'
+          ? [{ _max: { handledAt: 'desc' } }, { shopId: 'asc' }]
+          : [{ _count: { shopId: 'desc' } }, { _max: { createdAt: 'desc' } }, { shopId: 'asc' }],
+      skip: (q.page - 1) * q.limit,
+      take: q.limit + 1,
     });
-    const counts = grouped.flatMap((c) => (c.shopId ? [{ ...c, shopId: c.shopId }] : []));
+    const nextPage = grouped.length > q.limit ? q.page + 1 : null;
+    const counts = grouped
+      .slice(0, q.limit)
+      .flatMap((c) => (c.shopId ? [{ ...c, shopId: c.shopId }] : []));
     const shops = await this.prisma.shop.findMany({
       where: { id: { in: counts.map((c) => c.shopId) } },
       select: {
@@ -92,17 +102,7 @@ export class ModerationService {
       },
     });
     const byId = new Map(shops.map((s) => [s.id, s]));
-    const ordered = counts
-      .filter((c) => byId.has(c.shopId))
-      .sort((a, b) => {
-        if (q.view === 'handled')
-          return (b._max.handledAt?.getTime() ?? 0) - (a._max.handledAt?.getTime() ?? 0);
-        return (
-          b._count._all - a._count._all ||
-          (b._max.createdAt?.getTime() ?? 0) - (a._max.createdAt?.getTime() ?? 0)
-        );
-      })
-      .slice(0, q.limit);
+    const ordered = counts.filter((c) => byId.has(c.shopId));
 
     const reports = await this.prisma.report.findMany({
       where: {
@@ -123,6 +123,7 @@ export class ModerationService {
           titles,
         ),
       ),
+      nextPage,
     };
   }
 

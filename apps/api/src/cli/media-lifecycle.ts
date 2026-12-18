@@ -1,7 +1,7 @@
 // Sets the media bucket's lifecycle rules: uploads that were never confirmed
 // (`private/incoming/`) expire after 1 day (audit LIM-10), private originals of
 // processed photos (`private/originals/`) after MEDIA_LIMITS.ORIGINAL_KEEP_DAYS
-// (30, audit OE-4), and unfinished multipart uploads are cleaned up after
+// (3, audit OE-4), and unfinished multipart uploads are cleaned up after
 // 1 day. Safe to run again: it replaces the bucket's lifecycle rules with
 // exactly these.
 //

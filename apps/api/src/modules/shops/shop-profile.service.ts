@@ -120,7 +120,8 @@ export class ShopProfileService {
 
   async updateBasics(shopId: string, input: Basics): Promise<OwnerShop> {
     const current = await this.editable(shopId);
-    await this.assertCategory(input.categoryId);
+    // A shop may keep a category that admins have since suspended; it can't pick one.
+    if (input.categoryId !== current.categoryId) await this.assertCategory(input.categoryId);
     if (input.logo) await this.media.assertKeys(shopId, ShopMediaKind.LOGO, [input.logo], 'logo');
     await this.save(shopId, current, ShopWizardStep.BASICS, {
       name: input.name,
@@ -213,10 +214,12 @@ export class ShopProfileService {
     return this.get(shopId);
   }
 
-  private async editable(shopId: string): Promise<{ wizardStep: number }> {
+  private async editable(
+    shopId: string,
+  ): Promise<{ wizardStep: number; categoryId: string | null }> {
     const shop = await this.prisma.shop.findUniqueOrThrow({
       where: { id: shopId },
-      select: { status: true, wizardStep: true },
+      select: { status: true, wizardStep: true, categoryId: true },
     });
     if (shop.status === 'suspended') throw shopSuspended();
     return shop;

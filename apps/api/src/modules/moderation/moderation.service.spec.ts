@@ -133,4 +133,32 @@ describe('ModerationService (A-11)', () => {
         .catch((e: AppError) => e.code),
     ).resolves.toBe(ErrorCode.FORBIDDEN);
   });
+
+  it('ranks and pages the queue in the database, one page of shops at a time', async () => {
+    const groupBy = jest.fn().mockResolvedValue(
+      ['s1', 's2', 's3'].map((shopId) => ({
+        shopId,
+        _count: { _all: 2 },
+        _max: { createdAt: new Date(), handledAt: null },
+      })),
+    );
+    const list = { findMany: jest.fn().mockResolvedValue([]) };
+    Object.assign(db.report, { groupBy });
+    Object.assign(db.shop, {
+      findMany: jest.fn().mockResolvedValue([
+        { id: 's1', name: 'A', slug: 'a', status: 'live', statusReason: null },
+        { id: 's2', name: 'B', slug: 'b', status: 'live', statusReason: null },
+      ]),
+    });
+    Object.assign(db.offer, list);
+    Object.assign(db.coupon, list);
+    Object.assign(db.item, list);
+    db.report.findMany.mockResolvedValueOnce([]);
+
+    const page = await service.queue({ view: 'open', page: 2, limit: 2 });
+
+    expect(groupBy).toHaveBeenCalledWith(expect.objectContaining({ skip: 2, take: 3 }));
+    expect(page.groups.map((g) => g.shop.id)).toEqual(['s1', 's2']);
+    expect(page.nextPage).toBe(3);
+  });
 });

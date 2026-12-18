@@ -41,6 +41,7 @@ import {
   lookupQuerySchema,
   lookupResultSchema,
   type NewShops,
+  newShopsQuerySchema,
   newShopsSchema,
   reportOptionSchema,
   shopRestoreSchema,
@@ -60,6 +61,7 @@ class AdminOverviewDto extends createZodDto(adminOverviewSchema) {}
 class AdminShopQueryDto extends createZodDto(adminShopQuerySchema) {}
 class AdminShopPageDto extends createZodDto(adminShopPageSchema) {}
 class AdminNewShopsDto extends createZodDto(newShopsSchema) {}
+class AdminNewShopsQueryDto extends createZodDto(newShopsQuerySchema) {}
 class AdminShopDetailDto extends createZodDto(adminShopDetailSchema) {}
 class AdminShopStatusDto extends createZodDto(shopStatusActionSchema) {}
 class AdminShopRestoreDto extends createZodDto(shopRestoreSchema) {}
@@ -136,8 +138,11 @@ export class AdminShopsController {
     summary: 'Waiting to go live (first), live in the last 7 days',
   })
   @ApiOkResponse({ type: AdminNewShopsDto })
-  newShops(@CurrentUser() actor: RequestUser): Promise<NewShops> {
-    return this.shops.newShops(actor);
+  newShops(
+    @CurrentUser() actor: RequestUser,
+    @Query() q: AdminNewShopsQueryDto,
+  ): Promise<NewShops> {
+    return this.shops.newShops(actor, q);
   }
 
   @Roles(...ALL)

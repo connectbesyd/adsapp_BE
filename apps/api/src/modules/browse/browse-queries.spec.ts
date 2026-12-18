@@ -48,7 +48,12 @@ describe('browse SQL: Premium label (13 Dec 2026)', () => {
 
 describe('browse SQL: offer type filter (14 Dec 2026)', () => {
   it('keeps only posts with that discount, inside the candidate query', () => {
-    const q = feedQuery(p, 5000, { type: 'all', discountType: 'buy_x_get_y' }, { sort: 'distance' });
+    const q = feedQuery(
+      p,
+      5000,
+      { type: 'all', discountType: 'buy_x_get_y' },
+      { sort: 'distance' },
+    );
     expect(q.sql).toContain('o.discount_type::text = ?');
     expect(q.values).toContain('buy_x_get_y');
     // Before the candidate cut, not on the final rows.
@@ -58,5 +63,30 @@ describe('browse SQL: offer type filter (14 Dec 2026)', () => {
   it('adds nothing without it', () => {
     const sql = feedQuery(p, 5000, { type: 'all' }, { sort: 'distance' }).sql;
     expect(sql).not.toContain('o.discount_type::text =');
+  });
+});
+
+describe('browse SQL: text search (audit H5)', () => {
+  const count = (s: string, part: string) => s.split(part).length - 1;
+
+  it('3+ letters: each match branch keeps to live shops in the circle, so the planner can pick circle or word first', () => {
+    const feed = feedQuery(p, 5000, { q: 'tea', type: 'all' }, { sort: 'distance' }).sql;
+    // The outer circle + one per branch (title, shop name, item name).
+    expect(count(feed, 'ST_DWithin(')).toBe(4);
+    expect(count(feed, 'UNION')).toBe(2);
+    const shops = shopsQuery(p, 5000, { q: 'tea' }, 'distance').sql;
+    expect(count(shops, 'ST_DWithin(')).toBe(4);
+    expect(shops).toContain('s.id IN (');
+  });
+
+  it('2 letters ("AC", "TV") search shop names in the circle only', () => {
+    for (const sql of [
+      feedQuery(p, 5000, { q: 'ac', type: 'all' }, { sort: 'distance' }).sql,
+      shopsQuery(p, 5000, { q: 'ac' }, 'distance').sql,
+    ]) {
+      expect(sql).toContain('s.name ILIKE');
+      expect(sql).not.toContain('UNION');
+      expect(sql).not.toContain('items i');
+    }
   });
 });

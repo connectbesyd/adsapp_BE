@@ -9,7 +9,7 @@ import type { FeedRankSettings } from './browse-ranking';
  * the whole circle (`candidateIds`); filtering on opening hours, the exact
  * ranking and paging happen in the services.
  */
-export const MAX_CANDIDATES = 1000;
+export const MAX_CANDIDATES = 200;
 
 /** The order a list is shown in; `popular` carries the admin's score settings (A-09). */
 export type CandidateOrder =
@@ -136,12 +136,6 @@ export const point = (p: Point) =>
 /** A coupon anyone can still claim. */
 const LIVE_COUPON = Prisma.sql`c.is_active AND c.expires_at > now() AND c.claimed_count < c.total_limit`;
 
-/**
- * The shop takes orders, so its items are public (S-06): home delivery switched
- * on and a package with Delivery paid for.
- */
-const ITEMS_SHOWN = Prisma.sql`s.delivery_enabled AND s.delivery_addon_until > now()`;
-
 /** The shop's package has priority ranking (A-09); no package = Free = none. */
 const PRIORITY = Prisma.sql`COALESCE((SELECT pk.priority_ranking FROM packages pk WHERE pk.id = s.package_id), false)`;
 
@@ -189,20 +183,51 @@ const TAKES_APPOINTMENTS = Prisma.sql`(s.appointments_until > now()
 /** The shop takes delivery orders: `shopTakesOrders` (Delivery paid and switched on). */
 const DELIVERS = Prisma.sql`(s.delivery_addon_until > now() AND s.delivery_enabled)`;
 
+/** Shorter searches make no pg_trgm trigram: they match shop names only. */
+export const SEARCH_TRIGRAM_MIN = 3;
+
 function shopFilters(p: Point, radiusM: number, f: Filters, scope: 'offer' | 'shop'): Prisma.Sql {
   const pattern = f.q ? `%${escapeLike(f.q)}%` : null;
+  // Every branch of a search keeps to live shops in the circle, so the planner
+  // can start from whichever is smaller: the circle (GiST) for a common word,
+  // or the word (pg_trgm GIN on shop names, offer titles, item names) for a
+  // rare one. An OR of per-row subqueries could use neither index (audit H5).
+  const nearShop = (a: string) => {
+    const t = Prisma.raw(a);
+    return Prisma.sql`${t}.status = 'live' AND ${t}.location IS NOT NULL
+      AND ST_DWithin(${t}.location, ${point(p)}, ${radiusM})`;
+  };
   const search = !pattern
     ? Prisma.empty
-    : scope === 'offer'
-      ? Prisma.sql`AND (s.name ILIKE ${pattern} OR o.title ILIKE ${pattern}
-          OR (${ITEMS_SHOWN} AND EXISTS (SELECT 1 FROM offer_items oi JOIN items i ON i.id = oi.item_id
-                     WHERE oi.offer_id = o.id AND NOT i.is_hidden AND i.name ILIKE ${pattern})))`
-      : Prisma.sql`AND (s.name ILIKE ${pattern}
-          OR EXISTS (SELECT 1 FROM offers so WHERE so.shop_id = s.id AND so.status = 'active'
-                     AND so.valid_from <= now() AND so.valid_to > now() AND so.title ILIKE ${pattern}
-                     AND ${postShown('so')})
-          OR (${ITEMS_SHOWN} AND EXISTS (SELECT 1 FROM items i WHERE i.shop_id = s.id
-                     AND NOT i.is_hidden AND i.name ILIKE ${pattern})))`;
+    : // Two letters ("AC", "TV") make no trigram, so no index helps: shop names
+      // in the circle only, which stays cheap.
+      f.q!.length < SEARCH_TRIGRAM_MIN
+      ? Prisma.sql`AND s.name ILIKE ${pattern}`
+      : scope === 'offer'
+        ? Prisma.sql`AND o.id IN (
+          SELECT o2.id FROM offers o2 JOIN shops s2 ON s2.id = o2.shop_id
+            WHERE o2.title ILIKE ${pattern} AND o2.status = 'active' AND ${nearShop('s2')}
+          UNION
+          SELECT o2.id FROM shops s2 JOIN offers o2 ON o2.shop_id = s2.id
+            WHERE s2.name ILIKE ${pattern} AND o2.status = 'active' AND o2.valid_to > now()
+              AND ${nearShop('s2')}
+          UNION
+          SELECT oi.offer_id FROM items i
+            JOIN shops s3 ON s3.id = i.shop_id
+            JOIN offer_items oi ON oi.item_id = i.id
+            WHERE i.name ILIKE ${pattern} AND NOT i.is_hidden
+              AND s3.delivery_enabled AND s3.delivery_addon_until > now() AND ${nearShop('s3')})`
+        : Prisma.sql`AND s.id IN (
+          SELECT s2.id FROM shops s2 WHERE s2.name ILIKE ${pattern} AND ${nearShop('s2')}
+          UNION
+          SELECT so.shop_id FROM offers so JOIN shops s2 ON s2.id = so.shop_id
+            WHERE so.title ILIKE ${pattern} AND so.status = 'active'
+              AND so.valid_from <= now() AND so.valid_to > now() AND ${postShown('so')}
+              AND ${nearShop('s2')}
+          UNION
+          SELECT i.shop_id FROM items i JOIN shops s3 ON s3.id = i.shop_id
+            WHERE i.name ILIKE ${pattern} AND NOT i.is_hidden
+              AND s3.delivery_enabled AND s3.delivery_addon_until > now() AND ${nearShop('s3')})`;
   return Prisma.sql`
     s.status = 'live' AND s.location IS NOT NULL
     AND ST_DWithin(s.location, ${point(p)}, ${radiusM})

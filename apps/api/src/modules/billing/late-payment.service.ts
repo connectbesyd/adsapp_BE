@@ -5,6 +5,8 @@ import { AlertService } from '../../infra/alerts/alerts.module';
 import { RazorpayClient, RazorpayError } from './razorpay.client';
 import { RemoteCancelService } from './remote-cancel.service';
 
+type RefundOutcome = 'refunded' | 'invoiced' | 'refused';
+
 export interface LateCharge {
   razorpayPaymentId: string;
   amount: number;
@@ -50,28 +52,40 @@ export class LatePaymentService {
     if (!charge) return alert('no payment came with it');
 
     const paid = `the payment of ₹${formatRupees(charge.amount)} (${charge.razorpayPaymentId})`;
-    let refunded: boolean;
+    let outcome: RefundOutcome;
     try {
-      refunded = await this.refund(sub.id, charge);
+      outcome = await this.refund(sub.id, charge);
     } catch (error) {
       await alert(`${paid} is not refunded yet: Razorpay is not answering, the refund is retried`);
       throw error;
     }
     await alert(
-      refunded
+      outcome === 'refunded'
         ? `${paid} was refunded automatically`
-        : `${paid} could NOT be refunded: refund it in the Razorpay dashboard`,
+        : outcome === 'invoiced'
+          ? `${paid} has a GST invoice, so it was kept (not refunded): check it by hand`
+          : `${paid} could NOT be refunded: refund it in the Razorpay dashboard`,
     );
   }
 
-  /** Full refund unless already refunded. Returns false if Razorpay refused for another reason. */
-  private async refund(subscriptionId: string, charge: LateCharge): Promise<boolean> {
+  /**
+   * Full refund unless already refunded. Never refunds a payment that has a GST
+   * invoice: that one was taken while the plan was live (audit H1), and only a
+   * person decides about it. 'refused' when Razorpay refused for another reason.
+   */
+  private async refund(subscriptionId: string, charge: LateCharge): Promise<RefundOutcome> {
     const payment = await this.prisma.payment.findUnique({
       where: { razorpayPaymentId: charge.razorpayPaymentId },
-      select: { amount: true, refundedAmount: true },
+      select: { amount: true, refundedAmount: true, invoiceNumber: true },
     });
+    if (payment?.invoiceNumber) {
+      this.logger.warn(
+        `Not refunding ${charge.razorpayPaymentId}: it has GST invoice ${payment.invoiceNumber}`,
+      );
+      return 'invoiced';
+    }
     const left = (payment?.amount ?? charge.amount) - (payment?.refundedAmount ?? 0);
-    if (left <= 0) return true;
+    if (left <= 0) return 'refunded';
     try {
       await this.razorpay.refund(charge.razorpayPaymentId, left, {
         reason: 'Payment for a subscription that had already ended',
@@ -80,12 +94,12 @@ export class LatePaymentService {
       this.logger.warn(
         `Refunded ₹${formatRupees(left)} of ${charge.razorpayPaymentId} (late payment)`,
       );
-      return true;
+      return 'refunded';
     } catch (error) {
       // 4xx: Razorpay refuses, e.g. it was already refunded by an earlier try.
       if (error instanceof RazorpayError && error.razorpayStatus < 500) {
         this.logger.warn(`Refund of ${charge.razorpayPaymentId} refused: ${error.message}`);
-        return false;
+        return 'refused';
       }
       throw error; // Razorpay down: the webhook is retried, and so is the refund.
     }

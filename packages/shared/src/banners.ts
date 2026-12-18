@@ -24,13 +24,13 @@ export function bannerLimitFor(planCode: PlanCode, maxBanners: number): number {
 
 /** Values of the `banner_status` database enum. */
 export const BannerStatus = {
-  /** New or edited: a manager hasn't decided yet. */
+  /** Before 18 Dec 2026: waiting for a manager. Banners now go live without review; none are left. */
   PENDING_REVIEW: 'pending_review',
-  /** Approved: shows between `startsAt` and `endsAt`. */
+  /** Shows between `startsAt` and `endsAt` (set when the owner saves it, no review). */
   ACTIVE: 'active',
   /** Paused by Adsapp; a manager can restore it. */
   PAUSED: 'paused',
-  /** Not approved; the owner can edit it and send it again. */
+  /** Before 18 Dec 2026: not approved; editing it makes it live. */
   REJECTED: 'rejected',
   /** Removed by Adsapp, for good. */
   REMOVED: 'removed',
@@ -40,7 +40,7 @@ export type BannerStatus = (typeof BannerStatus)[keyof typeof BannerStatus];
 /** What the owner sees: the status, plus `scheduled` / `ended` from the dates. */
 export const BannerState = {
   ...BannerStatus,
-  /** Approved, starts later. */
+  /** Live, starts later. */
   SCHEDULED: 'scheduled',
   /** Past its end date (or ended by the owner). */
   ENDED: 'ended',
@@ -60,10 +60,10 @@ export function bannerState(
 /** Statuses that take one of the package's banner slots (while not ended). */
 export const BANNER_SLOT_STATUSES = ['pending_review', 'active', 'paused'] as const;
 
-/** The owner can edit (and so send again for review) only these. */
+/** The owner can edit only these; a saved edit shows at once. */
 export const BANNER_EDITABLE_STATUSES = ['pending_review', 'active', 'rejected'] as const;
 
-/** Moves a manager can make (A-11c): from → to. */
+/** Moves a manager can make (A-11c): from → to. approve/reject only for banners left from before 18 Dec 2026. */
 export const BANNER_ACTIONS = {
   approve: { from: ['pending_review'], to: 'active' },
   reject: { from: ['pending_review'], to: 'rejected' },
@@ -124,8 +124,8 @@ export type OwnerBannerList = z.infer<typeof ownerBannerListSchema>;
 
 /** GET /admin/banners. */
 export const adminBannerQuerySchema = z.object({
-  /** Default: waiting for review, oldest first. Any other status: newest first. */
-  status: z.enum(BannerStatus).default('pending_review'),
+  /** Default: live banners, newest first (no review since 18 Dec 2026). `pending_review`: oldest first. */
+  status: z.enum(BannerStatus).default('active'),
   shopId: z.uuid().optional(),
   cursor: z.uuid().optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),

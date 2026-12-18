@@ -114,10 +114,22 @@ export const adminShopPageSchema = z.object({
 });
 export type AdminShopPage = z.infer<typeof adminShopPageSchema>;
 
+/**
+ * A-04 query. Without `list` both lists come, first page each; with it only
+ * that list, from `cursor` (the other list comes back empty).
+ */
+export const newShopsQuerySchema = z.object({
+  list: z.enum(['waiting', 'recent']).optional(),
+  ...page,
+});
+export type NewShopsQuery = z.input<typeof newShopsQuerySchema>;
+
 /** A-04: waiting to go live (first), live in the last 7 days. */
 export const newShopsSchema = z.object({
   waiting: z.array(adminShopSummarySchema),
   recent: z.array(adminShopSummarySchema),
+  waitingNextCursor: z.string().nullable(),
+  recentNextCursor: z.string().nullable(),
 });
 export type NewShops = z.infer<typeof newShopsSchema>;
 

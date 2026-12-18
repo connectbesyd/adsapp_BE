@@ -1,7 +1,8 @@
 // Demo data for local testing: `pnpm --filter api demo:data <shop-slug>`.
 // Never in production. Fills one live shop with offer posts (with generated
-// photos), coupon-only posts in all 5 coupon designs, local events around the
-// shop, and a few follows and likes from the test customers (OTP_TEST_PHONES).
+// photos), coupon-only posts in all 5 coupon designs, store items with sizes,
+// flavours and colours (`demo-items.ts`), local events around the shop, and a
+// few follows and likes from the test customers (OTP_TEST_PHONES).
 // Idempotent: every demo row has an id derived from the shop and its name, so
 // a second run replaces the demo rows and leaves everything else alone.
 //
@@ -17,6 +18,7 @@ import { config as loadEnv } from 'dotenv';
 import { PrismaClient } from '../generated/prisma/client';
 import { imageVariantKey } from '../infra/storage/media-url';
 import { processImage } from '../modules/media/image-processor';
+import { DEMO_ITEMS, seedItems } from './demo-items';
 import {
   type DemoEvent,
   type DemoPost,
@@ -207,10 +209,12 @@ async function main() {
       lat: number;
       lng: number;
       max_coupons: number | null;
+      takes_orders: boolean;
     }[]
   >`
     SELECT s.id, s.name, s.owner_id, ST_Y(s.location::geometry) AS lat, ST_X(s.location::geometry) AS lng,
-      pk.max_coupons
+      pk.max_coupons,
+      (s.delivery_enabled AND COALESCE(s.delivery_addon_until > now(), false)) AS takes_orders
     FROM shops s LEFT JOIN packages pk ON pk.id = s.package_id
     WHERE s.slug = ${slug} AND s.status = 'live' AND s.location IS NOT NULL`;
   const shop = rows[0];
@@ -225,6 +229,7 @@ async function main() {
 
   const postIds: string[] = [];
   for (const p of DEMO_POSTS) postIds.push(await seedPost(ctx, p));
+  await seedItems(prisma, shop.id, (name) => demoId(shop.id, name));
   const customers = await testCustomers();
   for (const e of DEMO_EVENTS) await seedEvent(ctx, customers[0], e);
 
@@ -246,8 +251,13 @@ async function main() {
 
   const coupons = DEMO_POSTS.filter((p) => p.coupon).length;
   console.log(
-    `${shop.name}: ${DEMO_POSTS.length} posts (${DEMO_POSTS.filter((p) => p.kind === 'coupon').length} coupon-only), ${coupons} coupons, ${DEMO_EVENTS.length} events, ${customers.length} test customers following.`,
+    `${shop.name}: ${DEMO_POSTS.length} posts (${DEMO_POSTS.filter((p) => p.kind === 'coupon').length} coupon-only), ${coupons} coupons, ${DEMO_ITEMS.length} items, ${DEMO_EVENTS.length} events, ${customers.length} test customers following.`,
   );
+  if (!shop.takes_orders) {
+    console.log(
+      "Note: the shop doesn't take orders (no paid Delivery, or delivery off), so its items are hidden from customers.",
+    );
+  }
   if (shop.max_coupons != null && coupons > shop.max_coupons) {
     console.log(
       `Note: the shop's package allows ${shop.max_coupons} coupons switched on; the demo switches on ${coupons}. Turning on another coupon will say the limit is reached.`,

@@ -256,7 +256,7 @@ model Banner {
   image        String
   startsAt     DateTime     @map("starts_at") @db.Timestamptz(3)
   endsAt       DateTime     @map("ends_at") @db.Timestamptz(3)
-  status       BannerStatus @default(pending_review)
+  status       BannerStatus @default(active)
   statusReason String?      @map("status_reason")
   sortOrder    Int          @default(0) @map("sort_order")
   reviewedById String?      @map("reviewed_by_id") @db.Uuid

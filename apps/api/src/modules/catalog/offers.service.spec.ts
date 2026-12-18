@@ -240,6 +240,29 @@ describe('OffersService (S-08, S-09)', () => {
     });
   });
 
+  it('an expired live offer given new dates takes a live-offer slot again (H2)', async () => {
+    offer = row({
+      status: 'active',
+      validFrom: new Date(now - 10 * day),
+      validTo: new Date(now - day),
+    });
+    await service.replace('s1', 'o1', input);
+    expect(limits.assertCanAdd).toHaveBeenCalledWith(db, 's1', 'offer', { excludeId: 'o1' });
+    limits.assertCanAdd.mockClear();
+    offer = row({ status: 'active' });
+    await service.replace('s1', 'o1', { ...input, title: 'New title' });
+    expect(limits.assertCanAdd).not.toHaveBeenCalled();
+  });
+
+  it('an expired coupon switched on again takes a coupon slot (H3)', async () => {
+    offer = row({
+      status: 'active',
+      coupon: coupon({ lockedAt: null, expiresAt: new Date(now - day) }),
+    });
+    await service.setCoupon('s1', 'o1', { totalLimit: 20, expiresAt: input.validTo });
+    expect(limits.assertCanAdd).toHaveBeenCalledWith(db, 's1', 'coupon', { excludeId: 'c1' });
+  });
+
   it('checks the coupon plan limit when switching a coupon on', async () => {
     await service.setCoupon('s1', 'o1', { totalLimit: 20 });
     expect(limits.assertCanAdd).toHaveBeenCalledWith(db, 's1', 'coupon', { excludeId: undefined });

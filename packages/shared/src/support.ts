@@ -35,9 +35,18 @@ export const ticketMessageSchema = z.object({
 });
 export type TicketMessage = z.infer<typeof ticketMessageSchema>;
 
+/**
+ * A ticket's id as people see it (decided 18 Dec 2026): `TKT-000012` from its
+ * running `number`, padded to 6 digits (longer once past 999,999). Use it on
+ * every screen and message, never the bare number.
+ */
+export function ticketRef(number: number | bigint): string {
+  return `TKT-${String(number).padStart(6, '0')}`;
+}
+
 export const ticketSummarySchema = z.object({
   id: z.string(),
-  /** "#1024" on screen. */
+  /** Running number; show it as `ticketRef(number)` ("TKT-001024"). */
   number: z.number().int(),
   subject: z.string(),
   status: z.enum(TicketStatus),

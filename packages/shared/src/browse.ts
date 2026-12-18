@@ -33,7 +33,7 @@ export const browseQuerySchema = z.object({
   appointments: queryBool.optional(),
   /** Only shops that take home-delivery orders now (Delivery paid and switched on). */
   delivery: queryBool.optional(),
-  /** Search shop names, item names and offer titles. */
+  /** Search shop names, item names and offer titles; 2 letters ("AC", "TV") search shop names only. */
   q: z.string().trim().min(2).max(60).optional(),
   sort: z.enum(['distance', 'newest']).default('distance'),
   page: z.coerce.number().int().min(1).max(50).default(1),

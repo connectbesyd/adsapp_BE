@@ -62,7 +62,7 @@ describe('BannersService (U-04, S-05)', () => {
     image,
     startsAt: new Date(),
     endsAt: new Date(Date.now() + 7 * day),
-    status: 'pending_review',
+    status: 'active',
     statusReason: null,
     reviewedAt: null,
     createdAt: new Date(),
@@ -110,11 +110,11 @@ describe('BannersService (U-04, S-05)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     shop = { status: 'live', pincode: '682030' };
-    current = { status: 'pending_review', endsAt: new Date(Date.now() + day) };
+    current = { status: 'active', endsAt: new Date(Date.now() + day) };
     offer = { status: 'active', validTo: new Date(Date.now() + 10 * day) };
   });
 
-  it('adds a banner around the shop, waiting for review, after the package check', async () => {
+  it('adds a banner around the shop, live at once (no review), after the package check', async () => {
     const out = await service.create('s1', input({ offerId: 'o1' }));
     expect(media.assertKeys).toHaveBeenCalledWith(
       's1',
@@ -125,12 +125,12 @@ describe('BannersService (U-04, S-05)', () => {
     expect(limits.assertCanAdd).toHaveBeenCalledWith(db, 's1', 'banner');
     expect(db.banner.create).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: expect.objectContaining({ shopId: 's1', offerId: 'o1' }) as object,
+        data: expect.objectContaining({ shopId: 's1', offerId: 'o1', status: 'active' }) as object,
       }),
     );
     expect(out).toMatchObject({
       id: 'b1',
-      state: 'pending_review',
+      state: 'active',
       image: { url: `cdn/${image}` },
     });
   });
@@ -171,7 +171,7 @@ describe('BannersService (U-04, S-05)', () => {
     expect(db.banner.create).not.toHaveBeenCalled();
   });
 
-  it('an edit sends the banner back to review and checks the slot without itself', async () => {
+  it('an edit (even of a rejected banner) goes live at once and checks the slot without itself', async () => {
     current = { status: 'rejected', endsAt: new Date(Date.now() + day) };
     await service.update('s1', 'b1', input());
     expect(limits.assertCanAdd).toHaveBeenCalledWith(db, 's1', 'banner', { excludeId: 'b1' });
@@ -183,7 +183,7 @@ describe('BannersService (U-04, S-05)', () => {
           status: { in: ['pending_review', 'active', 'rejected'] },
         }) as object,
         data: expect.objectContaining({
-          status: 'pending_review',
+          status: 'active',
           statusReason: null,
           reviewedById: null,
         }) as object,

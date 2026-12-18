@@ -109,7 +109,7 @@ export const MEDIA_LIMITS = {
    * after an upload. Keeping them forever would be ~15 TB at India scale
    * (audit OE-4).
    */
-  ORIGINAL_KEEP_DAYS: 30,
+  ORIGINAL_KEEP_DAYS: 3,
 } as const;
 
 /** POST …/uploads/confirm: the `key` from the upload ticket, after the PUT succeeded. */

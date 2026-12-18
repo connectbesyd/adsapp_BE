@@ -157,4 +157,22 @@ describe('ApprovalsService (A-15)', () => {
       expect(billing.doCancel).toHaveBeenCalledWith('sa', 's1', false, 'Goodwill', null);
     });
   });
+
+  it('lists approvals a page at a time with a cursor', async () => {
+    const findMany = jest.fn().mockResolvedValue([
+      { ...row, id: 'a1' },
+      { ...row, id: 'a2' },
+      { ...row, id: 'a3' },
+    ]);
+    Object.assign(prisma.approvalRequest, { findMany });
+
+    const page = await service.list(superAdmin, { status: 'pending', limit: 2, cursor: 'a0' });
+
+    expect(findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ cursor: { id: 'a0' }, skip: 1, take: 3 }),
+    );
+    expect(page.approvals.map((a) => a.id)).toEqual(['a1', 'a2']);
+    expect(page.nextCursor).toBe('a2');
+  });
 });
+

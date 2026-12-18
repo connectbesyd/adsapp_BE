@@ -74,10 +74,22 @@ export class SubscriptionEventsService {
         },
       });
       if (sub.status === 'cancelled' || sub.status === 'expired') {
+        // A retried webhook for a charge that was already recorded with its GST
+        // invoice while the subscription was live (then replaced by an upgrade):
+        // a real, invoiced payment. Only cancel at Razorpay, never refund (H1).
+        const invoiced = charge
+          ? await tx.payment.findUnique({
+              where: { razorpayPaymentId: charge.razorpayPaymentId },
+              select: { invoiceNumber: true },
+            })
+          : null;
+        if (invoiced?.invoiceNumber) {
+          return { late: sub, firstTime: false, keepPayment: true } as const;
+        }
         const recorded = charge
           ? await this.recordPaid(tx, sub.id, sub.shopId, charge, period, false)
           : null;
-        return { late: sub, firstTime: !charge || recorded !== null } as const;
+        return { late: sub, firstTime: !charge || recorded !== null, keepPayment: false } as const;
       }
       await tx.subscription.update({
         where: { id: sub.id },
@@ -115,7 +127,11 @@ export class SubscriptionEventsService {
     });
 
     if (result.late) {
-      await this.latePayments.reject(result.late, charge, result.firstTime);
+      await this.latePayments.reject(
+        result.late,
+        result.keepPayment ? null : charge,
+        result.firstTime,
+      );
       return;
     }
     for (const old of result.replaced) {
@@ -153,7 +169,10 @@ export class SubscriptionEventsService {
           shopId: sub.shopId,
           kind: 'plan',
           id: { not: sub.id },
-          OR: [{ status: { in: ['active', 'past_due'] }, cancelAtPeriodEnd: false }, scheduledWhere],
+          OR: [
+            { status: { in: ['active', 'past_due'] }, cancelAtPeriodEnd: false },
+            scheduledWhere,
+          ],
         },
         select: { id: true, status: true, razorpaySubscriptionId: true },
       });

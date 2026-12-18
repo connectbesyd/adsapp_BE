@@ -123,6 +123,8 @@ export type ReportReceipt = z.infer<typeof reportReceiptSchema>;
 export const moderationQueueQuerySchema = z.object({
   /** open = shops with open reports (most reporters first); handled = recently resolved. */
   view: z.enum(['open', 'handled']).default('open'),
+  /** 1-based. The queue is ranked by report counts, so it pages by number, not cursor. */
+  page: z.coerce.number().int().min(1).max(1000).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(50),
 });
 export type ModerationQueueQuery = z.input<typeof moderationQueueQuerySchema>;
@@ -161,7 +163,11 @@ export const moderationGroupSchema = z.object({
 });
 export type ModerationGroup = z.infer<typeof moderationGroupSchema>;
 
-export const moderationQueueSchema = z.object({ groups: z.array(moderationGroupSchema) });
+export const moderationQueueSchema = z.object({
+  groups: z.array(moderationGroupSchema),
+  /** The next `page` to ask for; null on the last page. */
+  nextPage: z.number().int().nullable(),
+});
 export type ModerationQueue = z.infer<typeof moderationQueueSchema>;
 
 export const ModerationAction = {
@@ -230,6 +236,8 @@ export type EventModerationGroup = z.infer<typeof eventModerationGroupSchema>;
 
 export const eventModerationQueueSchema = z.object({
   events: z.array(eventModerationGroupSchema),
+  /** The next `page` to ask for; null on the last page. */
+  nextPage: z.number().int().nullable(),
 });
 export type EventModerationQueue = z.infer<typeof eventModerationQueueSchema>;
 
@@ -279,6 +287,7 @@ export type ApprovalType = (typeof ApprovalType)[keyof typeof ApprovalType];
 
 export const approvalQuerySchema = z.object({
   status: z.enum(['pending', 'approved', 'rejected']).default('pending'),
+  cursor: z.uuid().optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
 });
 export type ApprovalQuery = z.input<typeof approvalQuerySchema>;
@@ -300,7 +309,10 @@ export const approvalSchema = z.object({
 });
 export type Approval = z.infer<typeof approvalSchema>;
 
-export const approvalListSchema = z.object({ approvals: z.array(approvalSchema) });
+export const approvalListSchema = z.object({
+  approvals: z.array(approvalSchema),
+  nextCursor: z.string().nullable(),
+});
 export type ApprovalList = z.infer<typeof approvalListSchema>;
 
 export const approvalDecisionSchema = z.object({

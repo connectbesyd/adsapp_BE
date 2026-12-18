@@ -42,6 +42,18 @@ describe('LatePaymentService (audit B1): payment for a subscription that already
     expect(razorpay.refund).not.toHaveBeenCalled();
   });
 
+  it('never refunds a payment that has a GST invoice (H1 guard)', async () => {
+    prisma.payment.findUnique.mockResolvedValue({
+      amount: 58_882,
+      refundedAmount: 0,
+      invoiceNumber: 'ADS/26-27/000004',
+    });
+    await service.reject(sub, charge, true);
+    expect(remoteCancel.cancel).toHaveBeenCalledWith('sub_old', false);
+    expect(razorpay.refund).not.toHaveBeenCalled();
+    expect(alertText()).toMatch(/GST invoice, so it was kept/);
+  });
+
   it('a refund Razorpay refuses asks the team to refund by hand', async () => {
     razorpay.refund.mockRejectedValue(new RazorpayError(400, 'already refunded'));
     await service.reject(sub, charge, true);

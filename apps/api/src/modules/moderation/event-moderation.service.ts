@@ -81,26 +81,27 @@ export class EventModerationService {
       q.view === 'open'
         ? { status: 'open' }
         : { status: { not: 'open' }, handledAt: { gte: since } };
-    const counts = await this.prisma.report.groupBy({
+    // Ranked and paged in the database: one page of events, never every reported one.
+    const grouped = await this.prisma.report.groupBy({
       by: ['targetId'],
       where: { targetType: 'event', ...view },
       _count: { _all: true },
       _max: { createdAt: true, handledAt: true },
+      orderBy:
+        q.view === 'handled'
+          ? [{ _max: { handledAt: 'desc' } }, { targetId: 'asc' }]
+          : [{ _count: { targetId: 'desc' } }, { _max: { createdAt: 'desc' } }, { targetId: 'asc' }],
+      skip: (q.page - 1) * q.limit,
+      take: q.limit + 1,
     });
+    const nextPage = grouped.length > q.limit ? q.page + 1 : null;
+    const counts = grouped.slice(0, q.limit);
     const events = await this.prisma.localEvent.findMany({
       where: { id: { in: counts.map((c) => c.targetId) } },
       include: eventInclude,
     });
     const byId = new Map(events.map((e) => [e.id, e]));
-    const ordered = counts
-      .filter((c) => byId.has(c.targetId))
-      .sort((a, b) =>
-        q.view === 'handled'
-          ? (b._max.handledAt?.getTime() ?? 0) - (a._max.handledAt?.getTime() ?? 0)
-          : b._count._all - a._count._all ||
-            (b._max.createdAt?.getTime() ?? 0) - (a._max.createdAt?.getTime() ?? 0),
-      )
-      .slice(0, q.limit);
+    const ordered = counts.filter((c) => byId.has(c.targetId));
     const reports = await this.prisma.report.findMany({
       where: { targetType: 'event', targetId: { in: ordered.map((c) => c.targetId) }, ...view },
       orderBy: { createdAt: 'desc' },
@@ -113,6 +114,7 @@ export class EventModerationService {
           reports.filter((r) => r.targetId === c.targetId),
         ),
       ),
+      nextPage,
     };
   }
 
