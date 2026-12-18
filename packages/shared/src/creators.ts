@@ -178,13 +178,18 @@ export const creatorDashboardSchema = z.object({
     categories: z.array(ref),
     approvedAt: iso,
   }),
-  /** Null while creator codes are switched off (`creatorCodesEnabled`). */
+  /**
+   * The creator's code; null only before one is issued. Shown even while user codes are
+   * closed, because shops can type it as their referral code any time (18 Dec 2026).
+   */
   code: z
     .object({
       code: z.string(),
       /** adsapp.in/c/<code> */
       link: z.string(),
       active: z.boolean(),
+      /** New users can join with it (setting `creatorCodesEnabled`); false = shops only for now. */
+      usersOpen: z.boolean(),
     })
     .nullable(),
   /** New users who joined with the code and got their coins, last `pointsWindowDays` days. */
@@ -203,8 +208,21 @@ export const creatorDashboardSchema = z.object({
     /** Used the code but haven't verified a phone yet: no coins or point until they do. */
     waiting: z.number().int(),
   }),
-  /** Code sign-ups per India day for the chosen period, oldest first. */
-  series: z.array(z.object({ date: z.string(), count: z.number().int() })),
+  /**
+   * Shops created with one of the creator's codes as their referral code (18 Dec 2026).
+   * They bring no coins or points; `live` = those shops open to customers now.
+   */
+  shops: z.object({
+    today: z.number().int(),
+    last30Days: z.number().int(),
+    total: z.number().int(),
+    live: z.number().int(),
+  }),
+  /**
+   * Per India day for the chosen period, oldest first: `count` = user sign-ups with the code
+   * (credited), `shops` = shops created with it.
+   */
+  series: z.array(z.object({ date: z.string(), count: z.number().int(), shops: z.number().int() })),
   liveReels: z.number().int(),
 });
 export type CreatorDashboard = z.infer<typeof creatorDashboardSchema>;

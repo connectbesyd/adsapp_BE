@@ -24,10 +24,11 @@ const DAY = 86_400_000;
 
 /**
  * The Creator dashboard (CR-03) and the public creator page (CR-04). The
- * dashboard shows the code and sign-up link (once codes are switched on),
+ * dashboard shows the code (the sign-up link works once user codes are switched on),
  * points, the creator's position among active creators of the same home
  * district by points (ties share a position), code sign-ups (today, 30 days,
- * total, and those waiting for a phone), a daily chart and live reels.
+ * total, and those waiting for a phone), shops created with the code, a daily chart of both,
+ * and live reels.
  */
 @Injectable()
 export class CreatorDashboardService {
@@ -48,8 +49,18 @@ export class CreatorDashboardService {
     const todayStart = indiaDayStart(today);
     const from = indiaDayStart(addDaysToDate(today, 1 - days));
     const credited = { creatorId: userId, status: 'credited' as const };
-    const [user, home, categories, code, rank, todayCount, last30, total, waiting, perDay, reels] =
-      await Promise.all([
+    // Shops count when their referral code is any of this creator's codes, old ones included.
+    const keys = (
+      await this.prisma.creatorCode.findMany({
+        where: { creatorId: userId },
+        select: { codeKey: true },
+      })
+    ).map((c) => c.codeKey);
+    const [
+      [user, home, categories, code, rank, todayCount, last30, total, waiting, perDay, reels],
+      shops,
+    ] = await Promise.all([
+      Promise.all([
         this.prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { name: true } }),
         placeRefs(this.prisma, [profile.homePincode]).then((m) =>
           profile.homePincode ? (m.get(profile.homePincode) ?? null) : null,
@@ -75,11 +86,13 @@ export class CreatorDashboardService {
           WHERE creator_id = ${userId}::uuid AND status = 'credited' AND credited_at >= ${from}
           GROUP BY 1`,
         this.prisma.creatorVideo.count({ where: { creatorId: userId, status: 'live' } }),
-      ]);
+      ]),
+      this.shopCounts(keys, todayStart, new Date(now.getTime() - 30 * DAY), from),
+    ]);
     const counts = new Map(perDay.map((d) => [d.day, Number(d.count)]));
     const series = Array.from({ length: days }, (_, i) => {
       const date = addDaysToDate(today, i + 1 - days);
-      return { date, count: counts.get(date) ?? 0 };
+      return { date, count: counts.get(date) ?? 0, shops: shops.perDay.get(date) ?? 0 };
     });
     return {
       profile: {
@@ -92,19 +105,59 @@ export class CreatorDashboardService {
         categories: inOrder(profile.categoryIds, categories),
         approvedAt: profile.approvedAt.toISOString(),
       },
-      code:
-        s.creatorCodesEnabled && code
-          ? {
-              code: code.code,
-              link: `${this.webUrl}/c/${code.code}`,
-              active: code.status === 'active',
-            }
-          : null,
+      // Shown even while user codes are closed: shops can type it at any time.
+      code: code
+        ? {
+            code: code.code,
+            link: `${this.webUrl}/c/${code.code}`,
+            active: code.status === 'active',
+            usersOpen: s.creatorCodesEnabled,
+          }
+        : null,
       points: profile.points,
       rank,
       signups: { today: todayCount, last30Days: last30, total, waiting },
+      shops: shops.counts,
       series,
       liveReels: reels,
+    };
+  }
+
+  /**
+   * Shops whose referral code is one of the creator's code keys: today, last 30 days, total,
+   * live now, and per India day since `from`. Served by shops(referral_code_key, created_at).
+   */
+  private async shopCounts(
+    keys: string[],
+    todayStart: Date,
+    since30: Date,
+    from: Date,
+  ): Promise<{ counts: CreatorDashboard['shops']; perDay: Map<string, number> }> {
+    if (keys.length === 0) {
+      return { counts: { today: 0, last30Days: 0, total: 0, live: 0 }, perDay: new Map() };
+    }
+    const [[row], days] = await Promise.all([
+      this.prisma.$queryRaw<{ today: bigint; last30: bigint; total: bigint; live: bigint }[]>`
+        SELECT count(*) FILTER (WHERE created_at >= ${todayStart}) AS today,
+               count(*) FILTER (WHERE created_at >= ${since30}) AS last30,
+               count(*) AS total,
+               count(*) FILTER (WHERE status = 'live') AS live
+        FROM shops
+        WHERE referral_code_key = ANY(${keys}::text[])`,
+      this.prisma.$queryRaw<{ day: string; count: bigint }[]>`
+        SELECT to_char(created_at AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD') AS day, count(*) AS count
+        FROM shops
+        WHERE referral_code_key = ANY(${keys}::text[]) AND created_at >= ${from}
+        GROUP BY 1`,
+    ]);
+    return {
+      counts: {
+        today: Number(row?.today ?? 0),
+        last30Days: Number(row?.last30 ?? 0),
+        total: Number(row?.total ?? 0),
+        live: Number(row?.live ?? 0),
+      },
+      perDay: new Map(days.map((d) => [d.day, Number(d.count)])),
     };
   }
 

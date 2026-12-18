@@ -115,6 +115,10 @@ export const feedItemSchema = z.object({
   liked: z.boolean().nullable(),
   /** Whether the caller saved this offer (U-39); null for guests. */
   saved: z.boolean().nullable(),
+  /** Whether the caller follows this offer's shop (U-12; the post's "+ Follow"); null for guests. */
+  following: z.boolean().nullable(),
+  /** The caller owns this shop: no Follow button (owners can't follow their own shop). */
+  ownShop: z.boolean(),
 });
 export type FeedItem = z.infer<typeof feedItemSchema>;
 

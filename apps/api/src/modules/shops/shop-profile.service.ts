@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import {
   deliveryAddonActive,
   ErrorCode,
+  normaliseCreatorCode,
   type OwnerShop,
   type createShopSchema,
   type shopBasicsSchema,
@@ -82,6 +83,8 @@ export class ShopProfileService {
             categoryId: input.categoryId,
             description: input.description ?? null,
             referralCode: input.referralCode ?? null,
+            // Matched to creator codes for the creator's dashboard (shops that used their code).
+            referralCodeKey: input.referralCode ? normaliseCreatorCode(input.referralCode) : null,
             whatsapp: owner.phone,
             wizardStep: ShopWizardStep.BASICS,
           },

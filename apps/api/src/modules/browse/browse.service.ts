@@ -91,9 +91,11 @@ export class BrowseService {
       },
     );
     const ids = page.items.map((i) => i.offer.id);
-    const [liked, saved] = await Promise.all([
+    const shopIds = [...new Set(page.items.map((i) => i.shop.id))];
+    const [liked, saved, follows] = await Promise.all([
       this.likedOffers(userId, ids),
       savedOfferIds(this.prisma, userId, ids),
+      this.followedShops(userId, shopIds),
     ]);
     return {
       ...page,
@@ -101,8 +103,33 @@ export class BrowseService {
         ...i,
         liked: liked ? liked.has(i.offer.id) : null,
         saved: saved ? saved.has(i.offer.id) : null,
+        following: follows ? follows.following.has(i.shop.id) : null,
+        ownShop: follows?.own === i.shop.id,
       })),
     };
+  }
+
+  /**
+   * Of these shops, the ones the caller follows, and the caller's own shop among them (owners
+   * can't follow their own). Null for guests.
+   */
+  private async followedShops(
+    userId: string | undefined,
+    shopIds: string[],
+  ): Promise<{ following: Set<string>; own: string | null } | null> {
+    if (!userId) return null;
+    if (shopIds.length === 0) return { following: new Set(), own: null };
+    const [rows, own] = await Promise.all([
+      this.prisma.follow.findMany({
+        where: { userId, shopId: { in: shopIds } },
+        select: { shopId: true },
+      }),
+      this.prisma.shop.findFirst({
+        where: { ownerId: userId, id: { in: shopIds } },
+        select: { id: true },
+      }),
+    ]);
+    return { following: new Set(rows.map((r) => r.shopId)), own: own?.id ?? null };
   }
 
   /** The popular order's admin settings (A-09). */
@@ -239,6 +266,8 @@ export class BrowseService {
       shop: this.shopSummary(r, now),
       liked: null,
       saved: null,
+      following: null,
+      ownShop: false,
     };
   }
 

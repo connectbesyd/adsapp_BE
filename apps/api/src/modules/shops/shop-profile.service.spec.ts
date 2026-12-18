@@ -117,12 +117,12 @@ describe('ShopProfileService (S-02)', () => {
     it('saves the referral code typed at creation, upper case', async () => {
       const input = createShopSchema.parse({ ...basics, referralCode: '  ravi-42-m ' });
       await service.create('owner', input);
-      expect(argOf(shop.create)).toMatchObject({ data: { referralCode: 'RAVI-42-M' } });
+      expect(argOf(shop.create)).toMatchObject({ data: { referralCode: 'RAVI-42-M', referralCodeKey: 'RAVI42M' } });
     });
 
     it('saves no referral code when none or an empty one is typed', async () => {
       await service.create('owner', createShopSchema.parse({ ...basics, referralCode: '' }));
-      expect(argOf(shop.create)).toMatchObject({ data: { referralCode: null } });
+      expect(argOf(shop.create)).toMatchObject({ data: { referralCode: null, referralCodeKey: null } });
     });
 
     it('refuses a referral code with other characters or over 30 long', () => {

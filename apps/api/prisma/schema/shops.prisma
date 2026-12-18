@@ -41,6 +41,8 @@ model Shop {
   linkedinUrl        String?                               @map("linkedin_url")
   /// Optional referral code typed when the shop was created (upper case), so the company can see whose code it was. Never changed.
   referralCode       String?                               @map("referral_code")
+  /// referralCode without dashes (normaliseCreatorCode), to match it to a creator code's codeKey: the creator's dashboard counts these shops.
+  referralCodeKey    String?                               @map("referral_code_key")
   status             ShopStatus                            @default(setting_up)
   statusReason       String?                               @map("status_reason")
   /// Last completed wizard step, so the owner resumes where they stopped.
@@ -116,6 +118,7 @@ model Shop {
   @@index([pincode, status])
   @@index([createdAt])
   @@index([referralCode])
+  @@index([referralCodeKey, createdAt])
   /// Admin shop search (`contains` = ILIKE '%…%'): trigram indexes, else a full scan (LIM-19).
   @@index([name(ops: raw("gin_trgm_ops"))], type: Gin, map: "shops_name_trgm_idx")
   @@index([slug(ops: raw("gin_trgm_ops"))], type: Gin, map: "shops_slug_trgm_idx")

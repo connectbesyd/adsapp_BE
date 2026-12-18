@@ -158,7 +158,9 @@ export const REFERRAL_CODE_MAX = 30;
 /**
  * Optional referral code typed when the shop is created (16 Dec 2026). Kept as
  * typed (trimmed, upper case) so the company can see whose code it was; it is
- * not checked against anything and can't be changed later. Empty = none.
+ * not checked when typed and can't be changed later. Empty = none. When it is a
+ * creator's code (dashes ignored, `shops.referral_code_key`), the shop counts on
+ * that creator's dashboard; it brings no coins or points (18 Dec 2026).
  */
 export const referralCodeSchema = z
   .string()
