@@ -14,6 +14,18 @@ enum LocalEventStatus {
   @@map("local_event_status")
 }
 
+/// What kind of event it is (19 Dec 2026): a tag on the event page, picked by the poster.
+enum LocalEventCategory {
+  contest
+  sale
+  workshop
+  music
+  festival
+  other
+
+  @@map("local_event_category")
+}
+
 /// A local event posted by an end user or a shop owner (not staff). Only
 /// `live` events that haven't ended show in the feed. The place can be anywhere
 /// in India. Date, time and
@@ -31,6 +43,7 @@ model LocalEvent {
   /// Set with SQL (PostGIS); see schema.prisma.
   location     Unsupported("geography(Point,4326)")?
   placeName    String                                @map("place_name")
+  category     LocalEventCategory                    @default(other)
   /// 1 to 3 photo keys in display order (`events/<userId>/…`); the first is the cover.
   images       String[]                              @default([])
   status       LocalEventStatus                      @default(draft)
@@ -38,14 +51,17 @@ model LocalEvent {
   statusReason String?                               @map("status_reason")
   /// Likes (U-29), changed in the same transaction as EventLike rows.
   likeCount    Int                                   @default(0) @map("like_count")
+  /// People who tapped "I'm going", changed in the same transaction as EventGoing rows.
+  goingCount   Int                                   @default(0) @map("going_count")
   /// When its payment was verified: the start of its feed freshness (U-34).
   wentLiveAt   DateTime?                             @map("went_live_at") @db.Timestamptz(3)
   createdAt    DateTime                              @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt    DateTime                              @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  user     User        @relation(fields: [userId], references: [id], onDelete: Cascade)
-  shop     Shop?       @relation(fields: [shopId], references: [id], onDelete: SetNull)
+  user     User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  shop     Shop?        @relation(fields: [shopId], references: [id], onDelete: SetNull)
   likes    EventLike[]
+  goings   EventGoing[]
   payments Payment[]
 
   @@index([location], type: Gist)
@@ -68,4 +84,19 @@ model EventLike {
   @@id([userId, eventId])
   @@index([eventId])
   @@map("event_likes")
+}
+
+/// "I'm going" (19 Dec 2026): one per user per event; LocalEvent.goingCount
+/// changes in the same transaction. Public only as a count.
+model EventGoing {
+  userId    String   @map("user_id") @db.Uuid
+  eventId   String   @map("event_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user  User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  event LocalEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@id([userId, eventId])
+  @@index([eventId])
+  @@map("event_goings")
 }

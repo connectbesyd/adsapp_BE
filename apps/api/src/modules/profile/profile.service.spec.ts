@@ -50,6 +50,7 @@ describe('ProfileService (U-18, U-20)', () => {
     follow: { deleteMany: jest.fn() },
     offerLike: { deleteMany: jest.fn() },
     eventLike: { deleteMany: jest.fn() },
+    eventGoing: { deleteMany: jest.fn() },
     savedOffer: { deleteMany: jest.fn() },
     savedShop: { deleteMany: jest.fn() },
     localEvent: { deleteMany: jest.fn() },
@@ -158,23 +159,23 @@ describe('ProfileService (U-18, U-20)', () => {
 
   it('blocks deleting the account of a shop owner', async () => {
     me = { ...me, shop: { id: 's1' } };
-    await expect(errorCode(service.sendDeleteCode('u1', 'whatsapp', 'delete Rahul K', null))).resolves.toBe(
-      ErrorCode.ACCOUNT_DELETE_BLOCKED,
-    );
+    await expect(
+      errorCode(service.sendDeleteCode('u1', 'whatsapp', 'delete Rahul K', null)),
+    ).resolves.toBe(ErrorCode.ACCOUNT_DELETE_BLOCKED);
     expect(otp.send).not.toHaveBeenCalled();
   });
 
   it('needs a contact to send the delete code to', async () => {
     me = { ...me, email: null };
-    await expect(errorCode(service.sendDeleteCode('u1', 'email', 'delete Rahul K', null))).resolves.toBe(
-      ErrorCode.CONTACT_MISSING,
-    );
+    await expect(
+      errorCode(service.sendDeleteCode('u1', 'email', 'delete Rahul K', null)),
+    ).resolves.toBe(ErrorCode.CONTACT_MISSING);
   });
 
   it('needs "delete <name>" typed before a code is sent or checked', async () => {
-    await expect(
-      errorCode(service.sendDeleteCode('u1', 'whatsapp', 'delete', null)),
-    ).resolves.toBe(ErrorCode.VALIDATION_FAILED);
+    await expect(errorCode(service.sendDeleteCode('u1', 'whatsapp', 'delete', null))).resolves.toBe(
+      ErrorCode.VALIDATION_FAILED,
+    );
     expect(otp.send).not.toHaveBeenCalled();
     await expect(
       errorCode(service.deleteAccount('u1', 'whatsapp', '123456', 'delete Someone')),

@@ -45,11 +45,13 @@ export function toMyEvent(
     endsAt: row.endsAt.toISOString(),
     location,
     placeName: row.placeName,
+    category: row.category,
     poster: images[0] ?? null,
     images,
     state: eventState(row, now),
     statusReason: row.status === 'paused' || row.status === 'removed' ? row.statusReason : null,
     likeCount: row.likeCount,
+    goingCount: row.goingCount,
     shop: row.shop
       ? {
           id: row.shop.id,

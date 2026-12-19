@@ -14,7 +14,13 @@ describe('shop QR code: a live shop by slug or id', () => {
   });
 
   it('never takes a slug for an id, whatever the shop is called', () => {
-    for (const name of [id, '019b2a7e 4c1d 7f3a 9b2e 5d6c7a8b9c0d', 'abcdef01-2345-6789-abcd-ef0123456789', '', 'Café ☕']) {
+    for (const name of [
+      id,
+      '019b2a7e 4c1d 7f3a 9b2e 5d6c7a8b9c0d',
+      'abcdef01-2345-6789-abcd-ef0123456789',
+      '',
+      'Café ☕',
+    ]) {
       expect(isShopId(makeSlug(name))).toBe(false);
     }
   });

@@ -1,3 +1,4 @@
+import type { EventCategory } from '@adsapp/shared';
 import { Prisma } from '../../generated/prisma/client';
 import { type CandidateOrder, candidateIds, escapeLike, point, type Point } from './browse-queries';
 
@@ -9,8 +10,10 @@ export interface EventRow {
   starts_at: Date;
   ends_at: Date;
   place_name: string;
+  category: EventCategory;
   images: string[] | null;
   like_count: number;
+  going_count: number;
   /** When its payment was verified (U-34 freshness). */
   live_at: Date;
   lat: number;
@@ -76,7 +79,8 @@ const LIVE_EVENT = Prisma.sql`e.status = 'live' AND e.ends_at > now() AND e.loca
 
 function eventColumns(p: Point | null): Prisma.Sql {
   return Prisma.sql`
-    e.id, e.title, e.description, e.starts_at, e.ends_at, e.place_name, e.images, e.like_count,
+    e.id, e.title, e.description, e.starts_at, e.ends_at, e.place_name, e.category, e.images,
+    e.like_count, e.going_count,
     COALESCE(e.went_live_at, e.created_at) AS live_at,
     ST_Y(e.location::geometry) AS lat, ST_X(e.location::geometry) AS lng,
     ${p ? Prisma.sql`ST_Distance(e.location, ${point(p)})` : Prisma.sql`0`} AS distance_m,

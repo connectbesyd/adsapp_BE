@@ -72,10 +72,24 @@ export class EventsBrowseService {
         HttpStatus.NOT_FOUND,
       );
     }
-    const liked = await this.likedEvents(userId, [row.id]);
+    const [liked, going] = await Promise.all([
+      this.likedEvents(userId, [row.id]),
+      userId
+        ? this.prisma.eventGoing.findUnique({
+            where: { userId_eventId: { userId, eventId: row.id } },
+            select: { userId: true },
+          })
+        : null,
+    ]);
     // The page shows no distance: the location of the visitor isn't sent.
     const { distanceM: _distance, ...card } = this.card(row);
-    return { ...card, description: row.description, liked: liked ? liked.has(row.id) : null };
+    return {
+      ...card,
+      description: row.description,
+      liked: liked ? liked.has(row.id) : null,
+      goingCount: Number(row.going_count),
+      going: userId ? going !== null : null,
+    };
   }
 
   private async likedEvents(
@@ -99,6 +113,7 @@ export class EventsBrowseService {
       startsAt: r.starts_at.toISOString(),
       endsAt: r.ends_at.toISOString(),
       placeName: r.place_name,
+      category: r.category,
       location: { lat: r.lat, lng: r.lng },
       distanceM: Math.round(Number(r.distance_m)),
       poster: images[0] ?? null,

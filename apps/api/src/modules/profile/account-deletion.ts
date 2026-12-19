@@ -4,7 +4,7 @@ type Tx = Prisma.TransactionClient;
 
 /**
  * Removes an account's personal data (U-20, rule 13, DPDP Act 2023), inside
- * the caller's transaction. Follows, likes, saved offers and shops, events, saved locations, push tokens,
+ * the caller's transaction. Follows, likes, "I'm going" marks, saved offers and shops, events, saved locations, push tokens,
  * notifications and staff access are deleted; unused coupons expire; the
  * address and contact copied onto past orders, and order notes, are cleared;
  * upcoming appointment tokens are cancelled and every booking's name and
@@ -29,6 +29,11 @@ export async function anonymizeUser(tx: Tx, userId: string, now = new Date()): P
     UPDATE local_events SET like_count = GREATEST(like_count - 1, 0)
     WHERE id IN (SELECT event_id FROM event_likes WHERE user_id = ${userId}::uuid)`;
   await tx.eventLike.deleteMany({ where: { userId } });
+  // "I'm going" too, and each event's going count drops with it.
+  await tx.$executeRaw`
+    UPDATE local_events SET going_count = GREATEST(going_count - 1, 0)
+    WHERE id IN (SELECT event_id FROM event_goings WHERE user_id = ${userId}::uuid)`;
+  await tx.eventGoing.deleteMany({ where: { userId } });
   // Saved offers and shops (U-39) are private and simply go.
   await tx.savedOffer.deleteMany({ where: { userId } });
   await tx.savedShop.deleteMany({ where: { userId } });

@@ -19,6 +19,7 @@ const input = {
   endsAt: new Date(now + 2 * DAY),
   location: { lat: 10.0, lng: 76.3 },
   placeName: 'Town hall grounds',
+  category: 'contest' as const,
   images: [photo],
   tagMyShop: false,
 };
@@ -163,7 +164,7 @@ describe('LocalEventsService (U-31, U-32)', () => {
     });
   });
 
-  it('once paid, only title, description and photos can change', async () => {
+  it('once paid, only title, description, photos and type can change', async () => {
     event = row({ status: 'live', wentLiveAt: new Date() });
     await expect(
       errorCode(service.replace(user, 'e1', { ...input, placeName: 'Somewhere else' })),
@@ -174,10 +175,20 @@ describe('LocalEventsService (U-31, U-32)', () => {
     expect(db.localEvent.update).not.toHaveBeenCalled();
 
     const photo2 = 'events/u1/0195a1b2-0000-7000-8000-0000000000bb';
-    await service.replace(user, 'e1', { ...input, title: 'Onam fair 2026', images: [photo2] });
+    await service.replace(user, 'e1', {
+      ...input,
+      title: 'Onam fair 2026',
+      images: [photo2],
+      category: 'music',
+    });
     expect(db.localEvent.update).toHaveBeenCalledWith({
       where: { id: 'e1' },
-      data: { title: 'Onam fair 2026', description: input.description, images: [photo2] },
+      data: {
+        title: 'Onam fair 2026',
+        description: input.description,
+        images: [photo2],
+        category: 'music',
+      },
     });
     // The date check doesn't run again on a paid event.
     expect(settings.get).not.toHaveBeenCalled();

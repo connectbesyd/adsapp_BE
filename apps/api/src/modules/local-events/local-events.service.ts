@@ -107,6 +107,7 @@ export class LocalEventsService {
           startsAt: input.startsAt,
           endsAt: input.endsAt,
           placeName: input.placeName,
+          category: input.category,
           images: input.images,
         },
         select: { id: true },
@@ -119,7 +120,7 @@ export class LocalEventsService {
 
   /**
    * Replaces the event. A draft can change anything; a paid event only its
-   * title, description and photos. A removed event can't be edited.
+   * title, description, photos and type. A removed event can't be edited.
    */
   async replace(
     user: { id: string; role: UserRole },
@@ -147,7 +148,12 @@ export class LocalEventsService {
       }
       await this.prisma.localEvent.update({
         where: { id },
-        data: { title: input.title, description: input.description, images: input.images },
+        data: {
+          title: input.title,
+          description: input.description,
+          images: input.images,
+          category: input.category,
+        },
       });
       return this.get(user.id, id);
     }
@@ -165,6 +171,7 @@ export class LocalEventsService {
           startsAt: input.startsAt,
           endsAt: input.endsAt,
           placeName: input.placeName,
+          category: input.category,
           images: input.images,
         },
       });

@@ -70,6 +70,7 @@ model User {
   localEvents         LocalEvent[]
   eventPayments       Payment[]
   eventLikes          EventLike[]
+  eventGoings         EventGoing[]
   couponClaims        CouponClaim[]        @relation("ClaimUser")
   redeemedClaims      CouponClaim[]        @relation("ClaimRedeemer")
   notifications       Notification[]

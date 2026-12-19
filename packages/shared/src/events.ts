@@ -1,5 +1,5 @@
 import { z } from 'zod';
-  import { RADII_KM, DEFAULT_RADIUS_KM, FEED_SORTS, BROWSE_MAX_PAGES } from './browse.js';
+import { RADII_KM, DEFAULT_RADIUS_KM, FEED_SORTS, BROWSE_MAX_PAGES } from './browse.js';
 import { postPhotosSchema } from './catalog.js';
 import { IMAGE_CONTENT_TYPES, mediaSchema, SHOP_LIMITS } from './shops.js';
 
@@ -18,6 +18,25 @@ export const EVENT_LIMITS = {
   /** Drafts a person can start per day. */
   DRAFTS_PER_DAY: 10,
 } as const;
+
+/** What kind of event it is (19 Dec 2026): a tag on the event page. */
+export const EVENT_CATEGORIES = [
+  'contest',
+  'sale',
+  'workshop',
+  'music',
+  'festival',
+  'other',
+] as const;
+export type EventCategory = (typeof EVENT_CATEGORIES)[number];
+export const EVENT_CATEGORY_LABELS: Record<EventCategory, string> = {
+  contest: 'Contest',
+  sale: 'Sale',
+  workshop: 'Workshop',
+  music: 'Music',
+  festival: 'Festival',
+  other: 'Other',
+};
 
 /** Stored status + time → what the poster sees: a live or paused event past its end is `ended`. */
 export const EventState = {
@@ -47,6 +66,8 @@ export const eventInputSchema = z
       lng: z.number().min(-180).max(180),
     }),
     placeName: z.string().trim().min(2).max(EVENT_LIMITS.PLACE_NAME_MAX),
+    /** The event's type; older clients that don't send it get "other". Can change after paying. */
+    category: z.enum(EVENT_CATEGORIES).default('other'),
     /** 1 to 3 photo keys from POST /events/uploads, cover first. */
     images: postPhotosSchema,
     /** Shop owners only: show the event on their own shop's page. */
@@ -89,6 +110,7 @@ export const myEventSchema = z.object({
   endsAt: z.iso.datetime(),
   location: latLng.nullable(),
   placeName: z.string(),
+  category: z.enum(EVENT_CATEGORIES),
   /** The cover: the first of `images`. */
   poster: mediaSchema.nullable(),
   images: z.array(mediaSchema),
@@ -96,6 +118,7 @@ export const myEventSchema = z.object({
   /** Why a manager paused or removed it. */
   statusReason: z.string().nullable(),
   likeCount: z.number().int(),
+  goingCount: z.number().int(),
   shop: eventShopTag.nullable(),
   /** Paid: title, description and photos can still change, but not the dates or the place. */
   paid: z.boolean(),
@@ -125,6 +148,7 @@ export const eventCardSchema = z.object({
   startsAt: z.iso.datetime(),
   endsAt: z.iso.datetime(),
   placeName: z.string(),
+  category: z.enum(EVENT_CATEGORIES),
   location: latLng,
   /** Metres from the searched location (rounded to ~1 km for caching). */
   distanceM: z.number().int(),
@@ -148,6 +172,10 @@ export type EventFeedPage = z.infer<typeof eventFeedPageSchema>;
 /** A shared event link (U-19, U-30): the card plus the description. */
 export const eventPageSchema = eventCardSchema.omit({ distanceM: true }).extend({
   description: z.string(),
+  /** People who tapped "I'm going". */
+  goingCount: z.number().int(),
+  /** Whether the caller is going; null for guests. */
+  going: z.boolean().nullable(),
 });
 export type EventPage = z.infer<typeof eventPageSchema>;
 
@@ -167,6 +195,13 @@ export const eventFeedQuerySchema = z.object({
   page: z.coerce.number().int().min(1).max(BROWSE_MAX_PAGES).default(1),
 });
 export type EventFeedQuery = z.output<typeof eventFeedQuerySchema>;
+
+/** Answer of PUT/DELETE /events/:id/going: redraw the button and the count from it. */
+export const eventGoingStateSchema = z.object({
+  going: z.boolean(),
+  goingCount: z.number().int(),
+});
+export type EventGoingState = z.infer<typeof eventGoingStateSchema>;
 
 /** GET /events/pricing: what posting an event costs now (U-31). */
 export const eventPricingSchema = z.object({
