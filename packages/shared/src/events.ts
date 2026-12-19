@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { RADII_KM, DEFAULT_RADIUS_KM, FEED_SORTS, BROWSE_MAX_PAGES } from './browse.js';
+  import { RADII_KM, DEFAULT_RADIUS_KM, FEED_SORTS, BROWSE_MAX_PAGES } from './browse.js';
 import { postPhotosSchema } from './catalog.js';
 import { IMAGE_CONTENT_TYPES, mediaSchema, SHOP_LIMITS } from './shops.js';
 
