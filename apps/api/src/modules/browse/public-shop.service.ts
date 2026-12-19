@@ -264,6 +264,7 @@ export class PublicShopService {
             planCode: true,
             deliveryAddonUntil: true,
             deliveryEnabled: true,
+            ownerId: true,
             package: { select: { premiumBadge: true } },
           },
         },
@@ -271,11 +272,17 @@ export class PublicShopService {
     });
     if (!offer) throw notFound('This offer has ended or is not available.');
     const itemsShown = this.takesOrders(offer.shop);
-    const [location, claimed, liked, saved] = await Promise.all([
+    const [location, claimed, liked, saved, follow] = await Promise.all([
       this.location(offer.shop.id),
       this.claimedCoupons(userId, [offer]),
       this.likedOffers(userId, [offer]),
       savedOfferIds(this.prisma, userId, [offer.id]),
+      userId
+        ? this.prisma.follow.findUnique({
+            where: { userId_shopId: { userId, shopId: offer.shop.id } },
+            select: { userId: true },
+          })
+        : null,
     ]);
     if (!postShown(offer, now, claimed)) {
       throw notFound('This coupon has ended or is not available.');
@@ -298,6 +305,8 @@ export class PublicShopService {
         addressLine: offer.shop.addressLine,
         location,
         isOpenNow: isOpenAt(parseTimings(offer.shop.timings), now),
+        following: userId ? follow !== null : null,
+        ownShop: userId === offer.shop.ownerId,
       },
     };
   }
@@ -341,6 +350,7 @@ export class PublicShopService {
               remaining: Math.max(0, c.totalLimit - c.claimedCount),
               expiresAt: c.expiresAt.toISOString(),
               claimed: claimed ? claimed.has(c.id) : null,
+              limit: c.totalLimit,
             }
           : null,
     };

@@ -205,6 +205,8 @@ export const publicOfferSchema = offerCard.extend({
     .extend({
       /** Null for guests; true if the logged-in user already has it. */
       claimed: z.boolean().nullable(),
+      /** How many the shop gives out in all ("98 of 100 left"). */
+      limit: z.number().int(),
     })
     .nullable(),
 });
@@ -279,6 +281,10 @@ export const offerPageSchema = publicOfferSchema.extend({
     addressLine: z.string().nullable(),
     location: latLng.nullable(),
     isOpenNow: z.boolean(),
+    /** Whether the caller follows the shop; null for guests. */
+    following: z.boolean().nullable(),
+    /** The caller owns this shop: no Follow button. */
+    ownShop: z.boolean(),
   }),
 });
 export type OfferPage = z.infer<typeof offerPageSchema>;
