@@ -1,4 +1,9 @@
-import type { CouponDesign, DiscountType } from '@adsapp/shared';
+import {
+  BROWSE_MAX_PAGES,
+  BROWSE_PAGE_SIZE,
+  type CouponDesign,
+  type DiscountType,
+} from '@adsapp/shared';
 import { Prisma } from '../../generated/prisma/client';
 import type { FeedRankSettings } from './browse-ranking';
 
@@ -9,7 +14,8 @@ import type { FeedRankSettings } from './browse-ranking';
  * the whole circle (`candidateIds`); filtering on opening hours, the exact
  * ranking and paging happen in the services.
  */
-export const MAX_CANDIDATES = 200;
+/** 200: every page a list can have (BROWSE_MAX_PAGES), cut from 1,000 (audit H4). */
+export const MAX_CANDIDATES = BROWSE_PAGE_SIZE * BROWSE_MAX_PAGES;
 
 /** The order a list is shown in; `popular` carries the admin's score settings (A-09). */
 export type CandidateOrder =

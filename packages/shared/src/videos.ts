@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { RADII_KM, DEFAULT_RADIUS_KM } from './browse.js';
+import { RADII_KM, DEFAULT_RADIUS_KM, BROWSE_MAX_PAGES } from './browse.js';
 
 /**
  * Videos (U-24 – U-27, S-20, A-11a). Adsapp never hosts video files: only
@@ -124,7 +124,7 @@ export const videoFeedQuerySchema = z.object({
     })
     .default(DEFAULT_RADIUS_KM),
   sort: z.enum(['popular', 'distance', 'newest']).optional(),
-  page: z.coerce.number().int().min(1).max(50).default(1),
+  page: z.coerce.number().int().min(1).max(BROWSE_MAX_PAGES).default(1),
 });
 export type VideoFeedQuery = z.output<typeof videoFeedQuerySchema>;
 

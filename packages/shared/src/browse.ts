@@ -13,6 +13,11 @@ import { mediaSchema, shopTimingsSchema } from './shops.js';
 export const RADII_KM = [1, 3, 5, 10, 20, 30] as const;
 export const DEFAULT_RADIUS_KM = 5;
 export const BROWSE_PAGE_SIZE = 20;
+/**
+ * Pages a nearby list (offers feed, shops, events, videos) can have: the API
+ * keeps the best BROWSE_PAGE_SIZE × BROWSE_MAX_PAGES (200) of a circle (audit H4).
+ */
+export const BROWSE_MAX_PAGES = 10;
 
 const queryBool = z.enum(['true', 'false']).transform((v) => v === 'true');
 
@@ -36,7 +41,7 @@ export const browseQuerySchema = z.object({
   /** Search shop names, item names and offer titles; 2 letters ("AC", "TV") search shop names only. */
   q: z.string().trim().min(2).max(60).optional(),
   sort: z.enum(['distance', 'newest']).default('distance'),
-  page: z.coerce.number().int().min(1).max(50).default(1),
+  page: z.coerce.number().int().min(1).max(BROWSE_MAX_PAGES).default(1),
 });
 export type BrowseQuery = z.output<typeof browseQuerySchema>;
 

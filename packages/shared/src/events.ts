@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { RADII_KM, DEFAULT_RADIUS_KM, FEED_SORTS } from './browse.js';
+import { RADII_KM, DEFAULT_RADIUS_KM, FEED_SORTS, BROWSE_MAX_PAGES } from './browse.js';
 import { postPhotosSchema } from './catalog.js';
 import { IMAGE_CONTENT_TYPES, mediaSchema, SHOP_LIMITS } from './shops.js';
 
@@ -164,7 +164,7 @@ export const eventFeedQuerySchema = z.object({
   /** Search event titles and place names. */
   q: z.string().trim().min(2).max(60).optional(),
   sort: z.enum(FEED_SORTS).default('popular'),
-  page: z.coerce.number().int().min(1).max(50).default(1),
+  page: z.coerce.number().int().min(1).max(BROWSE_MAX_PAGES).default(1),
 });
 export type EventFeedQuery = z.output<typeof eventFeedQuerySchema>;
 

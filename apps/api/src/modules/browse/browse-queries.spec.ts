@@ -1,4 +1,10 @@
-import { feedQuery, shopsQuery } from './browse-queries';
+import {
+  browseQuerySchema,
+  eventFeedQuerySchema,
+  feedQuerySchema,
+  videoFeedQuerySchema,
+} from '@adsapp/shared';
+import { feedQuery, MAX_CANDIDATES, shopsQuery } from './browse-queries';
 
 const p = { lat: 9.97, lng: 76.28 };
 
@@ -87,6 +93,25 @@ describe('browse SQL: text search (audit H5)', () => {
       expect(sql).toContain('s.name ILIKE');
       expect(sql).not.toContain('UNION');
       expect(sql).not.toContain('items i');
+    }
+  });
+});
+
+describe('browse lists end at page 10 (audit H4)', () => {
+  it('keeps 200 candidates, exactly 10 pages of 20', () => {
+    expect(MAX_CANDIDATES).toBe(200);
+  });
+
+  it('refuses page 11 of the feed, shops, events and videos', () => {
+    const at = { lat: 9.97, lng: 76.28 };
+    for (const schema of [
+      browseQuerySchema,
+      feedQuerySchema,
+      eventFeedQuerySchema,
+      videoFeedQuerySchema,
+    ]) {
+      expect(schema.safeParse({ ...at, page: '10' }).success).toBe(true);
+      expect(schema.safeParse({ ...at, page: '11' }).success).toBe(false);
     }
   });
 });
