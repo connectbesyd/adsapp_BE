@@ -21,7 +21,8 @@ export function hasVerifiedPhone(user: {
 /**
  * Placing an order, booking an appointment and posting or paying for an event
  * need a phone proved with a WhatsApp code (decided 16 Dec 2026), so a shop
- * or an event's visitors can always reach a real person. Signing up with an
+ * or an event's visitors can always reach a real person. Claiming a coupon
+ * needs one too (19 Dec 2026), so fake accounts can't empty a shop's coupons. Signing up with an
  * email (or Google) is enough for everything else; the phone is added and
  * verified from the profile (`/me/contact/otp` + `/me/contact/verify`).
  * Read fresh each time, never cached, so it counts the moment it is verified.

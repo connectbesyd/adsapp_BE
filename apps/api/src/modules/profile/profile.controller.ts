@@ -165,7 +165,7 @@ export class ProfileController {
     @Body() body: DeleteAccountSendDto,
     @Req() req: Request,
   ): Promise<OtpSent> {
-    return this.profile.sendDeleteCode(user.id, body.channel, clientInfo(req).ip);
+    return this.profile.sendDeleteCode(user.id, body.channel, body.confirm, clientInfo(req).ip);
   }
 
   @Post('delete')
@@ -175,7 +175,7 @@ export class ProfileController {
   })
   @ApiNoContentResponse()
   deleteAccount(@CurrentUser() user: RequestUser, @Body() body: DeleteAccountDto): Promise<void> {
-    return this.profile.deleteAccount(user.id, body.channel, body.code);
+    return this.profile.deleteAccount(user.id, body.channel, body.code, body.confirm);
   }
 }
 

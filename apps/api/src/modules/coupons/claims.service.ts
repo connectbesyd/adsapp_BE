@@ -1,5 +1,6 @@
 import { randomBytes, randomInt } from 'node:crypto';
 import { HttpStatus, Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import {
   type ClaimStatus,
   COUPON_CODE_ALPHABET,
@@ -12,12 +13,15 @@ import {
   type WalletCoupon,
 } from '@adsapp/shared';
 import { AppError } from '../../common/errors/app-error';
+import type { Env } from '../../config/env.schema';
 import { isUniqueViolation } from '../../common/errors/prisma-errors';
 import { RateLimitService } from '../../common/rate-limit/rate-limit.service';
 import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { StorageService } from '../../infra/storage/storage.module';
 import { EventsService } from '../analytics/events.service';
+import { hasVerifiedPhone, phoneNotVerified } from '../auth/verified-phone';
+import { phoneHash } from '../coins/coin-ledger';
 
 /** Claims per user per hour: stops scripted hoarding. */
 const CLAIM_LIMIT = { limit: 30, windowSeconds: 3600 };
@@ -73,14 +77,28 @@ const unavailable = () =>
  */
 @Injectable()
 export class ClaimsService {
+  private readonly phoneSecret: string;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly rateLimit: RateLimitService,
     private readonly storage: StorageService,
     private readonly events: EventsService,
-  ) {}
+    config: ConfigService<Env, true>,
+  ) {
+    this.phoneSecret = config.get('PHONE_HASH_SECRET', { infer: true });
+  }
 
   async claim(userId: string, couponId: string): Promise<WalletCoupon> {
+    // A verified phone per claimer (19 Dec 2026): email and Google accounts
+    // are cheap to make, so without it a script could empty a shop's coupons.
+    const claimer = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { phone: true, phoneVerifiedAt: true },
+    });
+    if (!claimer || !hasVerifiedPhone(claimer)) throw phoneNotVerified();
+    // One claim per phone too, so a deleted and re-made account can't claim again.
+    const claimerPhone = phoneHash(this.phoneSecret, claimer.phone!);
     await this.rateLimit.consume(
       `claim:${userId}`,
       CLAIM_LIMIT.limit,
@@ -124,8 +142,8 @@ export class ClaimsService {
             HttpStatus.FORBIDDEN,
           );
         }
-        const existing = await tx.couponClaim.findUnique({
-          where: { couponId_userId: { couponId, userId } },
+        const existing = await tx.couponClaim.findFirst({
+          where: { couponId, OR: [{ userId }, { phoneHash: claimerPhone }] },
           select: { id: true },
         });
         if (existing) throw alreadyClaimed();
@@ -153,6 +171,7 @@ export class ClaimsService {
             shopId: coupon.shopId,
             code: await uniqueCode(tx),
             qrToken: randomBytes(24).toString('base64url'),
+            phoneHash: claimerPhone,
             expiresAt: coupon.expiresAt,
           },
           select: { id: true },
@@ -171,7 +190,7 @@ export class ClaimsService {
       });
       return this.toWallet(row, await this.locations([claimId]));
     } catch (error) {
-      // A parallel claim by the same user won; the transaction (and the count) rolled back.
+      // A parallel claim by the same user or phone won; the transaction (and the count) rolled back.
       if (isUniqueViolation(error)) throw alreadyClaimed();
       throw error;
     }

@@ -1,5 +1,6 @@
 import { ErrorCode } from '@adsapp/shared';
 import type { AppError } from '../../common/errors/app-error';
+import type { RateLimitService } from '../../common/rate-limit/rate-limit.service';
 import type { PrismaService } from '../../infra/prisma/prisma.service';
 import { RedeemService } from './redeem.service';
 import type { EventsService } from '../analytics/events.service';
@@ -9,6 +10,11 @@ const day = 86_400_000;
 describe('RedeemService (S-13, rule 5)', () => {
   let claim: Record<string, unknown> | null;
   let updated: number;
+  let misses: number;
+  const rateLimit = {
+    peek: jest.fn(() => Promise.resolve({ count: misses, retryAfter: 600 })),
+    hit: jest.fn(),
+  };
   const db = {
     couponClaim: {
       findUnique: jest.fn(() => Promise.resolve(claim)),
@@ -23,6 +29,7 @@ describe('RedeemService (S-13, rule 5)', () => {
   const service = new RedeemService(
     prisma as unknown as PrismaService,
     { record: jest.fn() } as unknown as EventsService,
+    rateLimit as unknown as RateLimitService,
   );
   const errorCode = (p: Promise<unknown>) => p.catch((e: AppError) => e.code);
   const row = (extra: Record<string, unknown> = {}) => ({
@@ -53,6 +60,7 @@ describe('RedeemService (S-13, rule 5)', () => {
     jest.clearAllMocks();
     claim = row();
     updated = 1;
+    misses = 0;
   });
 
   it('finds a typed code however it is written, or a QR token', async () => {
@@ -118,6 +126,26 @@ describe('RedeemService (S-13, rule 5)', () => {
       ErrorCode.NOT_YOUR_COUPON,
     );
     expect(db.couponClaim.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('counts wrong codes per shop and stops guessing past the limit', async () => {
+    claim = null;
+    await errorCode(service.preview('s1', 'ZZZZ9999'));
+    expect(rateLimit.hit).toHaveBeenCalledWith('redeem-miss:s1', 20, 900);
+
+    // A right code is never counted.
+    rateLimit.hit.mockClear();
+    claim = row();
+    await service.preview('s1', 'ABCD2345');
+    expect(rateLimit.hit).not.toHaveBeenCalled();
+
+    // At the limit even a right code waits, and nothing is looked up.
+    misses = 20;
+    db.couponClaim.findUnique.mockClear();
+    await expect(errorCode(service.redeem('s1', 'u', 'ABCD2345'))).resolves.toBe(
+      ErrorCode.RATE_LIMITED,
+    );
+    expect(db.couponClaim.findUnique).not.toHaveBeenCalled();
   });
 
   it("counts today's redemptions on the server, not just the 20 listed", async () => {

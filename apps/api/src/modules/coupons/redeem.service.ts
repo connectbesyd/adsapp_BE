@@ -10,7 +10,8 @@ import {
   type RedeemPreview,
   type Redemption,
 } from '@adsapp/shared';
-import { AppError } from '../../common/errors/app-error';
+import { AppError, rateLimited } from '../../common/errors/app-error';
+import { RateLimitService } from '../../common/rate-limit/rate-limit.service';
 import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../../infra/prisma/prisma.service';
 import { EventsService } from '../analytics/events.service';
@@ -34,6 +35,12 @@ const claimInclude = {
 
 type ClaimRow = Prisma.CouponClaimGetPayload<{ include: typeof claimInclude }>;
 
+/**
+ * Wrong codes a shop may look up per 15 minutes (preview and redeem together).
+ * Right codes never count, so a busy counter is never slowed; only guessing is.
+ */
+const MISS_LIMIT = { limit: 20, windowSeconds: 900 };
+
 const notYours = () =>
   new AppError(
     ErrorCode.NOT_YOUR_COUPON,
@@ -52,11 +59,11 @@ export class RedeemService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly events: EventsService,
+    private readonly rateLimit: RateLimitService,
   ) {}
 
   async preview(shopId: string, code: string): Promise<RedeemPreview> {
-    const claim = await this.find(code);
-    if (!claim || claim.shopId !== shopId) throw notYours();
+    const claim = await this.lookup(shopId, code);
     const offer = claim.coupon.offer;
     return {
       claimId: claim.id,
@@ -75,8 +82,7 @@ export class RedeemService {
   }
 
   async redeem(shopId: string, actorId: string, code: string): Promise<Redemption> {
-    const claim = await this.find(code);
-    if (!claim || claim.shopId !== shopId) throw notYours();
+    const claim = await this.lookup(shopId, code);
 
     const now = new Date();
     const redeemed = await this.prisma.$transaction(async (tx) => {
@@ -140,6 +146,24 @@ export class RedeemService {
       }),
     ]);
     return { redemptions: rows.map(toRedemption), todayCount };
+  }
+
+  /**
+   * This shop's claim for a typed code or scanned QR. A code that isn't one
+   * of the shop's counts as a miss; past MISS_LIMIT the shop waits (429).
+   */
+  private async lookup(shopId: string, code: string): Promise<ClaimRow> {
+    const key = `redeem-miss:${shopId}`;
+    const { count, retryAfter } = await this.rateLimit.peek(key);
+    if (count >= MISS_LIMIT.limit) {
+      throw rateLimited(retryAfter, 'Too many wrong codes. Wait a few minutes, then try again.');
+    }
+    const claim = await this.find(code);
+    if (!claim || claim.shopId !== shopId) {
+      await this.rateLimit.hit(key, MISS_LIMIT.limit, MISS_LIMIT.windowSeconds);
+      throw notYours();
+    }
+    return claim;
   }
 
   /** An 8-character short code, or the longer QR token. */

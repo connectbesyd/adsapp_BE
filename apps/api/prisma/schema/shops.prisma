@@ -378,6 +378,11 @@ model CouponClaim {
   code         String            @unique
   /// Opaque token encoded in the QR (never the raw claim id).
   qrToken      String            @unique @map("qr_token")
+  /// HMAC of the claimer's phone (PHONE_HASH_SECRET, like CR-08): one claim per
+  /// coupon per phone, kept when the account is deleted, so deleting and
+  /// signing up again with the same phone can't claim it twice (19 Dec 2026).
+  /// Null on claims made before then.
+  phoneHash    String?           @map("phone_hash")
   status       CouponClaimStatus @default(issued)
   expiresAt    DateTime          @map("expires_at") @db.Timestamptz(3)
   redeemedById String?           @map("redeemed_by_id") @db.Uuid
@@ -390,6 +395,7 @@ model CouponClaim {
   redeemedBy User?  @relation("ClaimRedeemer", fields: [redeemedById], references: [id], onDelete: SetNull)
 
   @@unique([couponId, userId])
+  @@unique([couponId, phoneHash])
   @@index([userId, status])
   @@index([shopId, redeemedAt])
   /// The 15-minute rollup reads claims by time (P5). The partial index on

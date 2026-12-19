@@ -1,6 +1,8 @@
 import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import {
   type contactSendSchema,
+  deleteConfirmMatches,
+  deleteConfirmText,
   ErrorCode,
   isAdminRole,
   type OtpSent,
@@ -155,8 +157,13 @@ export class ProfileService {
   }
 
   /** Step 1 of deleting the account: a code to one of the user's own contacts. */
-  async sendDeleteCode(userId: string, channel: Channel, ip: string | null): Promise<OtpSent> {
-    const to = await this.deletableContact(userId, channel);
+  async sendDeleteCode(
+    userId: string,
+    channel: Channel,
+    confirm: string,
+    ip: string | null,
+  ): Promise<OtpSent> {
+    const to = await this.deletableContact(userId, channel, confirm);
     const otpTarget = { purpose: 'account_delete' as const, channel, to };
     await this.otp.assertCanSend(otpTarget);
     await this.rateLimit.consumePerIp('delete-otp', ip, SEND_LIMIT);
@@ -169,8 +176,13 @@ export class ProfileService {
    * copied onto past orders; unused coupons expire; every session ends.
    * The same phone or email can sign up again later as a new account.
    */
-  async deleteAccount(userId: string, channel: Channel, code: string): Promise<void> {
-    const to = await this.deletableContact(userId, channel);
+  async deleteAccount(
+    userId: string,
+    channel: Channel,
+    code: string,
+    confirm: string,
+  ): Promise<void> {
+    const to = await this.deletableContact(userId, channel, confirm);
     await this.otp.verify({ purpose: 'account_delete', channel, to }, code);
 
     await this.prisma.$transaction(async (tx) => {
@@ -181,12 +193,30 @@ export class ProfileService {
     await this.tokens.revokeAllForUser(userId);
   }
 
-  private async deletableContact(userId: string, channel: Channel): Promise<string> {
+  /**
+   * The contact the delete code goes to, after the owner check and the typed
+   * confirmation ("delete <name>", `deleteConfirmText`), so a wrong text never
+   * sends a code or uses up a code attempt.
+   */
+  private async deletableContact(
+    userId: string,
+    channel: Channel,
+    confirm: string,
+  ): Promise<string> {
     const user = await this.prisma.user.findUniqueOrThrow({
       where: { id: userId },
-      select: { phone: true, email: true, shop: { select: { id: true } } },
+      select: { name: true, phone: true, email: true, shop: { select: { id: true } } },
     });
     if (user.shop) throw ownerBlocked();
+    const expected = deleteConfirmText(user);
+    if (!deleteConfirmMatches(confirm, expected)) {
+      throw new AppError(
+        ErrorCode.VALIDATION_FAILED,
+        `Type "${expected}" to confirm.`,
+        HttpStatus.BAD_REQUEST,
+        { issues: [{ path: 'confirm', message: `Type "${expected}" exactly` }] },
+      );
+    }
     const to = channel === 'whatsapp' ? user.phone : user.email;
     if (!to) {
       throw new AppError(

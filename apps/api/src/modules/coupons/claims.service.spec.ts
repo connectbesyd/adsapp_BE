@@ -1,9 +1,11 @@
 import { COUPON_CODE_ALPHABET, ErrorCode } from '@adsapp/shared';
+import type { ConfigService } from '@nestjs/config';
 import type { AppError } from '../../common/errors/app-error';
 import type { RateLimitService } from '../../common/rate-limit/rate-limit.service';
 import type { PrismaService } from '../../infra/prisma/prisma.service';
 import type { StorageService } from '../../infra/storage/storage.module';
 import { argOf } from '../../testing/mock-args';
+import { phoneHash } from '../coins/coin-ledger';
 import { ClaimsService, claimStatus, generateCouponCode } from './claims.service';
 import type { EventsService } from '../analytics/events.service';
 
@@ -14,12 +16,14 @@ describe('ClaimsService (U-14, rule 5)', () => {
   let coupon: Record<string, unknown> | null;
   let existing: unknown;
   let updated: number;
+  let claimer: { phone: string | null; phoneVerifiedAt: Date | null } | null;
   const db = {
+    user: { findUnique: jest.fn(() => Promise.resolve(claimer)) },
     coupon: { findUnique: jest.fn(() => Promise.resolve(coupon)) },
     couponClaim: {
-      findUnique: jest.fn(({ where }: { where: { code?: string } }) =>
-        Promise.resolve(where.code ? null : existing),
-      ),
+      // Only the code-uniqueness check uses findUnique: codes are always free here.
+      findUnique: jest.fn(() => Promise.resolve(null)),
+      findFirst: jest.fn(() => Promise.resolve(existing)),
       create: jest.fn().mockResolvedValue({ id: 'cl1' }),
       findUniqueOrThrow: jest.fn(),
     },
@@ -35,6 +39,7 @@ describe('ClaimsService (U-14, rule 5)', () => {
     { consume: jest.fn() } as unknown as RateLimitService,
     { publicUrl: (k: string) => k } as unknown as StorageService,
     { record: jest.fn() } as unknown as EventsService,
+    { get: () => 'test-secret' } as unknown as ConfigService<never, true>,
   );
   const errorCode = (p: Promise<unknown>) => p.catch((e: AppError) => e.code);
   const live = (extra: Record<string, unknown> = {}) => ({
@@ -51,6 +56,7 @@ describe('ClaimsService (U-14, rule 5)', () => {
     coupon = live();
     existing = null;
     updated = 1;
+    claimer = { phone: '+919876543210', phoneVerifiedAt: new Date(now - day) };
     db.couponClaim.findUniqueOrThrow.mockResolvedValue({
       id: 'cl1',
       code: 'ABCDEFGH',
@@ -92,6 +98,21 @@ describe('ClaimsService (U-14, rule 5)', () => {
     expect(result.status).toBe('active');
   });
 
+  it('needs a verified phone before anything else', async () => {
+    for (const c of [
+      { phone: null, phoneVerifiedAt: null },
+      { phone: '+919876543210', phoneVerifiedAt: null },
+      null,
+    ]) {
+      claimer = c;
+      await expect(errorCode(service.claim('u1', 'c1'))).resolves.toBe(
+        ErrorCode.PHONE_NOT_VERIFIED,
+      );
+    }
+    expect(db.coupon.findUnique).not.toHaveBeenCalled();
+    expect(db.$executeRaw).not.toHaveBeenCalled();
+  });
+
   it('is sold out when the conditional UPDATE changes nothing', async () => {
     updated = 0;
     await expect(errorCode(service.claim('u1', 'c1'))).resolves.toBe(ErrorCode.COUPON_SOLD_OUT);
@@ -102,6 +123,16 @@ describe('ClaimsService (U-14, rule 5)', () => {
     existing = { id: 'cl0' };
     await expect(errorCode(service.claim('u1', 'c1'))).resolves.toBe(ErrorCode.ALREADY_CLAIMED);
     expect(db.$executeRaw).not.toHaveBeenCalled();
+  });
+
+  it('allows one coupon per phone, also across deleted and new accounts', async () => {
+    const hash = phoneHash('test-secret', '+919876543210');
+    await service.claim('u1', 'c1');
+    const { where } = argOf<{ where: unknown }>(db.couponClaim.findFirst);
+    expect(where).toEqual({ couponId: 'c1', OR: [{ userId: 'u1' }, { phoneHash: hash }] });
+    const { data } = argOf<{ data: { phoneHash: string } }>(db.couponClaim.create);
+    expect(data.phoneHash).toBe(hash);
+    expect(data.phoneHash).not.toContain('9876543210');
   });
 
   it("is unavailable when the offer, coupon or shop isn't live", async () => {

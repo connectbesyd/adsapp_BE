@@ -1,4 +1,4 @@
-import { ErrorCode } from '@adsapp/shared';
+import { deleteConfirmText, ErrorCode } from '@adsapp/shared';
 import { Prisma } from '../../generated/prisma/client';
 import type { AppError } from '../../common/errors/app-error';
 import type { RateLimitService } from '../../common/rate-limit/rate-limit.service';
@@ -22,7 +22,12 @@ const uniqueViolation = (index: string) =>
 
 describe('ProfileService (U-18, U-20)', () => {
   let byContact: { id: string; role?: string } | null;
-  let me: { phone: string | null; email: string | null; shop: { id: string } | null };
+  let me: {
+    name: string | null;
+    phone: string | null;
+    email: string | null;
+    shop: { id: string } | null;
+  };
   let ownShop: { id: string } | null;
   const db = {
     user: {
@@ -88,7 +93,7 @@ describe('ProfileService (U-18, U-20)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     byContact = null;
-    me = { phone: PHONE, email: 'a@example.com', shop: null };
+    me = { name: 'Rahul K', phone: PHONE, email: 'a@example.com', shop: null };
     ownShop = null;
   });
 
@@ -153,7 +158,7 @@ describe('ProfileService (U-18, U-20)', () => {
 
   it('blocks deleting the account of a shop owner', async () => {
     me = { ...me, shop: { id: 's1' } };
-    await expect(errorCode(service.sendDeleteCode('u1', 'whatsapp', null))).resolves.toBe(
+    await expect(errorCode(service.sendDeleteCode('u1', 'whatsapp', 'delete Rahul K', null))).resolves.toBe(
       ErrorCode.ACCOUNT_DELETE_BLOCKED,
     );
     expect(otp.send).not.toHaveBeenCalled();
@@ -161,13 +166,35 @@ describe('ProfileService (U-18, U-20)', () => {
 
   it('needs a contact to send the delete code to', async () => {
     me = { ...me, email: null };
-    await expect(errorCode(service.sendDeleteCode('u1', 'email', null))).resolves.toBe(
+    await expect(errorCode(service.sendDeleteCode('u1', 'email', 'delete Rahul K', null))).resolves.toBe(
       ErrorCode.CONTACT_MISSING,
     );
   });
 
+  it('needs "delete <name>" typed before a code is sent or checked', async () => {
+    await expect(
+      errorCode(service.sendDeleteCode('u1', 'whatsapp', 'delete', null)),
+    ).resolves.toBe(ErrorCode.VALIDATION_FAILED);
+    expect(otp.send).not.toHaveBeenCalled();
+    await expect(
+      errorCode(service.deleteAccount('u1', 'whatsapp', '123456', 'delete Someone')),
+    ).resolves.toBe(ErrorCode.VALIDATION_FAILED);
+    expect(otp.verify).not.toHaveBeenCalled();
+    expect(db.user.update).not.toHaveBeenCalled();
+  });
+
+  it('uses the phone or email when the account has no name', async () => {
+    expect(deleteConfirmText({ name: null, phone: PHONE, email: null })).toBe(`delete ${PHONE}`);
+    expect(deleteConfirmText({ name: ' ', phone: null, email: 'a@example.com' })).toBe(
+      'delete a@example.com',
+    );
+    me = { ...me, name: null };
+    await service.sendDeleteCode('u1', 'whatsapp', `delete ${PHONE}`, null);
+    expect(otp.send).toHaveBeenCalled();
+  });
+
   it('deletes personal data, keeps an anonymous row and logs out everywhere', async () => {
-    await service.deleteAccount('u1', 'whatsapp', '123456');
+    await service.deleteAccount('u1', 'whatsapp', '123456', '  DELETE  rahul k ');
     expect(otp.verify).toHaveBeenCalledWith(
       { purpose: 'account_delete', channel: 'whatsapp', to: PHONE },
       '123456',

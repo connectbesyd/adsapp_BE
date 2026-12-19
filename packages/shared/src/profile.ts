@@ -111,9 +111,35 @@ export type FollowingList = z.infer<typeof followingListSchema>;
 
 // ─── Account deletion (U-20, DPDP Act 2023) ─────────────────────────
 
+/**
+ * What the user types before deleting (decided 19 Dec 2026): "delete" and the
+ * account's name, or its phone or email when it has no name. Checked by the
+ * server on both steps; the screen shows the same text.
+ */
+export function deleteConfirmText(account: {
+  name: string | null;
+  phone: string | null;
+  email: string | null;
+}): string {
+  const who = account.name?.trim() || account.phone || account.email || '';
+  return `delete ${who}`.trim();
+}
+
+/** Typed text matches when equal ignoring case and extra spaces. */
+export function deleteConfirmMatches(typed: string, expected: string): boolean {
+  const norm = (t: string) => t.trim().replace(/\s+/g, ' ').toLowerCase();
+  return norm(typed) === norm(expected);
+}
+
+const deleteConfirmField = z.string().trim().min(1, 'Type the words shown to confirm').max(200);
+
 /** Which of the user's own contacts gets the confirmation code. */
-export const deleteAccountSendSchema = z.object({ channel: z.enum(['whatsapp', 'email']) });
+export const deleteAccountSendSchema = z.object({
+  channel: z.enum(['whatsapp', 'email']),
+  confirm: deleteConfirmField,
+});
 export const deleteAccountSchema = z.object({
   channel: z.enum(['whatsapp', 'email']),
   code: otpCodeSchema,
+  confirm: deleteConfirmField,
 });
